@@ -1,0 +1,176 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
+)
+
+// DecisionRecorder receives the controller's decisions for the audit record
+// (internal/audit). *audit.Recorder implements it.
+type DecisionRecorder interface {
+	// Record queues an entry; it fails only when the queue is full or closed.
+	Record(ev audit.Event) error
+	// Flush writes every queued entry to the store.
+	Flush(ctx context.Context) error
+}
+
+// Audit entry kinds the controller writes.
+const (
+	// auditKindPhase is a deployment's phase change. Decision is the new
+	// phase; a change to Serving is a promotion and is written to the store
+	// before traffic may reach the pod.
+	auditKindPhase = "deployment.phase"
+	// auditKindApproval is an operator's approve-promotion annotation being
+	// consumed after the eval gate paused promotion.
+	auditKindApproval = "deployment.approval"
+	// auditKindImage is a model image passing signature verification.
+	auditKindImage = "image.verification"
+
+	auditActorController = "controller"
+
+	// auditFlushTimeout bounds the synchronous write of a promotion.
+	auditFlushTimeout = 10 * time.Second
+	// auditRetryInterval is how soon a promotion that could not be recorded
+	// is retried.
+	auditRetryInterval = 10 * time.Second
+	// auditMessageMax caps free-text messages copied into entries.
+	auditMessageMax = 512
+
+	conditionPromotionRecorded = "PromotionRecorded"
+	reasonRecorded             = "Recorded"
+	reasonAuditUnavailable     = "AuditUnavailable"
+)
+
+// Keys of audit entry details.
+const (
+	auditDetailFrom         = "from"
+	auditDetailPod          = "pod"
+	auditDetailNode         = "node"
+	auditDetailMessage      = "message"
+	auditDetailEndpoint     = "endpoint"
+	auditDetailQuality      = "quality"
+	auditDetailPackingMode  = "packingMode"
+	auditDetailGeneration   = "generation"
+	auditDetailImage        = "image"
+	auditDetailTenancyClass = "tenancyClass"
+	auditDetailEvalFailures = "evalFailures"
+)
+
+var auditRecordFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Namespace: metricsNamespace,
+	Subsystem: metricsSubsystem,
+	Name:      "audit_record_failures_total",
+	Help:      "Decisions that could not be added to the audit record, by entry kind.",
+}, []string{"kind"})
+
+func init() {
+	ctrlmetrics.Registry.MustRegister(auditRecordFailures)
+}
+
+// auditEvent returns an entry about md with the details every entry carries.
+func auditEvent(md *amphorav1alpha1.ModelDeployment, kind, decision, reason string) audit.Event {
+	return audit.Event{
+		Kind:     kind,
+		Subject:  md.Namespace + "/" + md.Name,
+		Actor:    auditActorController,
+		Decision: decision,
+		Reason:   reason,
+		Details: map[string]string{
+			auditDetailGeneration:   strconv.FormatInt(md.Generation, 10),
+			auditDetailImage:        md.Spec.Image,
+			auditDetailTenancyClass: string(md.Spec.TenancyClass),
+		},
+	}
+}
+
+// recordDecision queues ev without waiting for it to be written. It is used
+// for decisions that take traffic away or refuse something: those must never
+// wait on the audit store. A failure is logged and counted.
+func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, ev audit.Event) {
+	if r.Audit == nil {
+		return
+	}
+	if err := r.Audit.Record(ev); err != nil {
+		auditRecordFailures.WithLabelValues(ev.Kind).Inc()
+		log.FromContext(ctx).Error(err, "decision not added to the audit record", "kind", ev.Kind,
+			"subject", ev.Subject, "decision", ev.Decision)
+	}
+}
+
+// recordPhaseChange queues a phase change of md (not a promotion: see
+// recordPromotion). cause, when set, is why.
+func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	from, packingMode string, cause error) {
+	ev := auditEvent(md, auditKindPhase, md.Status.Phase, "")
+	ev.Details[auditDetailFrom] = from
+	if md.Status.ActivePod != "" {
+		ev.Details[auditDetailPod] = md.Status.ActivePod
+	}
+	if packingMode != "" {
+		ev.Details[auditDetailPackingMode] = packingMode
+	}
+	if cause != nil {
+		ev.Details[auditDetailMessage] = truncate(cause.Error(), auditMessageMax)
+	}
+	r.recordDecision(ctx, ev)
+}
+
+// recordPromotion writes the promotion of md's pod to Serving to the audit
+// store and waits for it. No traffic may reach a model whose promotion is
+// not on record, so an error here must stop the promotion. It is a no-op
+// when the audit record is off.
+func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	node, packingMode, endpoint, quality string) error {
+	if r.Audit == nil {
+		return nil
+	}
+	ev := auditEvent(md, auditKindPhase, PhaseServing, "EvalGatePassed")
+	ev.Details[auditDetailFrom] = md.Status.Phase
+	ev.Details[auditDetailPod] = md.Status.ActivePod
+	ev.Details[auditDetailNode] = node
+	ev.Details[auditDetailPackingMode] = packingMode
+	ev.Details[auditDetailEndpoint] = endpoint
+	ev.Details[auditDetailQuality] = quality
+	if err := r.Audit.Record(ev); err != nil {
+		auditRecordFailures.WithLabelValues(ev.Kind).Inc()
+		return err
+	}
+	fctx, cancel := context.WithTimeout(ctx, auditFlushTimeout)
+	defer cancel()
+	if err := r.Audit.Flush(fctx); err != nil {
+		auditRecordFailures.WithLabelValues(ev.Kind).Inc()
+		return fmt.Errorf("writing the audit record: %w", err)
+	}
+	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
+		Type: conditionPromotionRecorded, Status: metav1.ConditionTrue, Reason: reasonRecorded,
+		Message: "promotion written to the audit record", ObservedGeneration: md.Generation,
+	})
+	return nil
+}

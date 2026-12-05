@@ -17,9 +17,11 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"os"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
@@ -31,12 +33,14 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 	metricsfilters "sigs.k8s.io/controller-runtime/pkg/metrics/filters"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/controller"
 	"github.com/ramin-fazli/amphora/internal/imageverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
@@ -84,6 +88,8 @@ func main() {
 	flag.StringVar(&imageSigningKey, "image-signing-public-key", "",
 		"PEM public key (cosign) every model image must be signed with. When set, images must be pinned by digest "+
 			"and a deployment whose image signature does not verify never runs")
+	var auditFlags audit.Flags
+	auditFlags.Bind(flag.CommandLine)
 	opts := zap.Options{
 		Development: true,
 	}
@@ -178,6 +184,25 @@ func main() {
 		setupLog.Info("model image signature verification enabled", "publicKey", imageSigningKey)
 	}
 
+	// Typed as the interface so that "off" is a true nil, not a nil pointer.
+	var auditRecorder controller.DecisionRecorder
+	rec, err := auditFlags.Open(context.Background(), "controller")
+	if err != nil {
+		setupLog.Error(err, "opening the audit record")
+		os.Exit(1)
+	}
+	if rec != nil {
+		auditRecorder = rec
+		if err := mgr.Add(auditRunnable{rec}); err != nil {
+			setupLog.Error(err, "unable to start the audit recorder")
+			os.Exit(1)
+		}
+		setupLog.Info("audit record enabled: promotions are withheld while they cannot be recorded",
+			"bucket", auditFlags.S3.Bucket, "dir", auditFlags.Dir)
+	} else {
+		setupLog.Info("audit record disabled (set --audit-signing-key to enable)")
+	}
+
 	if err = (&controller.ModelDeploymentReconciler{
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
@@ -188,6 +213,7 @@ func main() {
 		PodTLS:        podTLS,
 		APIReader:     mgr.GetAPIReader(),
 		ImageVerifier: imageVerifier,
+		Audit:         auditRecorder,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ModelDeployment")
 		os.Exit(1)
@@ -233,3 +259,26 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// auditFlushInterval is how often queued audit entries are written.
+const auditFlushInterval = 5 * time.Second
+
+// auditRunnable writes the audit record in the background for as long as the
+// manager runs, then ends the chain cleanly. It runs on every replica, not
+// only the leader, so each process's chain is complete.
+type auditRunnable struct{ rec *audit.Recorder }
+
+func (a auditRunnable) Start(ctx context.Context) error {
+	log := ctrl.Log.WithName("audit")
+	a.rec.Run(ctx, auditFlushInterval, func(err error) { log.Error(err, "writing the audit record") })
+	closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := a.rec.Close(closeCtx); err != nil {
+		log.Error(err, "closing the audit record; its last entries may be missing")
+	}
+	return nil
+}
+
+func (auditRunnable) NeedLeaderElection() bool { return false }
+
+var _ manager.LeaderElectionRunnable = auditRunnable{}

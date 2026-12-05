@@ -16,13 +16,15 @@ model is allowed to run, and whether a new version may take traffic. Every check
   out of region is evicted and re-placed.
 - **Image signatures (opt-in):** with a trusted public key configured, a model image runs only if it
   is pinned by digest and that digest is signed by the key.
+- **Audit record (opt-in):** the controller's decisions go into a hash-chained, signed record that can be
+  kept in an S3 Object Lock bucket, and a model goes live only once its promotion is written there.
 - **Release:** a new pod takes traffic only after passing a health probe and exact-match canary
   prompts. Failures roll back, and repeated failures pause promotion until an operator approves.
 
 > Status: **early development, not production-ready.** The control path works end to end on a
 > real Kubernetes cluster (admission, placement, pod assignment, quality gate, routing), but it
 > has only ever run against a GPU-less stub model: nothing here has been validated on real GPUs,
-> MIG, or large models yet, and the storage/streaming layer and the audit trail are not built. See [What works today](#what-works-today) and the
+> MIG, or large models yet, the storage/streaming layer is not built, and the audit record covers controller decisions only. See [What works today](#what-works-today) and the
 > [roadmap](#roadmap).
 
 ## Architecture
@@ -69,9 +71,10 @@ flowchart TB
     class Storage planned;
 ```
 
-A **Cost & Audit Plane** cuts across all four components in the Technical Specification. Only its
-first piece exists today: the proxy tags each routed request with model/tenant headers. The WORM
-audit trail, cost accounting, and region tagging are not built.
+A **Cost & Audit Plane** cuts across all four components in the Technical Specification. Today the
+proxy tags each routed request with model/tenant headers, and the controller writes its decisions to
+a tamper-evident audit record (opt-in). Proxy access decisions are not in the record yet, and cost
+accounting and region tagging are not built.
 
 The Proxy and Controller are decoupled through the `ModelDeployment` status rather than a
 separate RPC channel: the controller publishes `status.endpoint` only while a deployment is
@@ -144,6 +147,19 @@ manifests with a real cert-manager):
   an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
   pod already running the deployment is deleted. The result is the `ImageVerified` condition and
   `amphora_controller_image_verifications_total`. A passing check is kept until the spec changes.
+- **Audit record** (opt-in, `--audit-signing-key`): the controller writes each decision about a
+  deployment (every phase change, with its reason, plus image signature passes and promotion
+  approvals) to a hash-chained record. Entries are sealed into numbered segments, each signed with an
+  Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold metadata
+  only. Segments go to an S3-compatible bucket with Object Lock (`--audit-s3-bucket`), each locked in
+  compliance mode for `--audit-retention` (default one year), and the manager refuses to start against
+  a bucket without Object Lock. A **promotion to `Serving` is written and confirmed before traffic may
+  reach the pod**: while the store cannot be written, a pod that passed the eval gate stays `Warming`
+  (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. Models
+  already serving keep serving, and decisions that stop traffic (rollback, eviction, rejection) never
+  wait for the store. `amphora-audit verify` checks a record independently and reports any segment that
+  was overwritten, marked deleted or not locked. Failures to queue an entry are counted in
+  `amphora_controller_audit_record_failures_total`.
 - **Model-pod egress policy**: `config/networkpolicy/model-pod-egress.yaml` blocks every outbound
   connection from model pods and idle pause-pool pods (DNS included), so a compromised or malicious
   model image cannot send data out or fetch more code. Serving, the eval gate and health probes
@@ -203,6 +219,12 @@ manifests with a real cert-manager):
   when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
   that already passed until its spec changes. Registry credentials come from the manager's Docker config
   (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
+- **The audit record covers the controller only.** Proxy access decisions are not recorded. The
+  signing key is a file the manager reads (no KMS or HSM), and anyone holding it can sign new segments,
+  though not change ones already locked in the bucket. A chain that ends without a `chain.stop` entry
+  (crash, or the record could not be written before shutdown) may be missing its last entries, and
+  verification says so. `--audit-dir` writes to a local directory with no protection against deletion;
+  use it for testing only.
 - **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
   the model's namespace. A single client certificate cannot span several tenants.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
@@ -283,6 +305,28 @@ the ConfigMap at `/etc/amphora/signing`. For a private registry, mount a Docker 
 manager and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` must be pinned by digest.
 Verification needs only the key and the registry: no transparency-log entry is required, so it also
 works where the public Sigstore services are unreachable.
+
+**Optional: keep an audit record.** Create a signing key and a bucket with Object Lock enabled (on AWS:
+`aws s3api create-bucket --object-lock-enabled-for-bucket ...`), then give the manager the key:
+
+```bash
+amphora-audit keygen -out audit               # writes audit.key (secret) and audit.pub
+kubectl create secret generic amphora-audit-key -n amphora-system --from-file=audit.key
+```
+
+Mount the Secret at `/etc/amphora/audit` and add `--audit-signing-key=/etc/amphora/audit/audit.key` and
+`--audit-s3-bucket=<bucket>` (plus `--audit-s3-endpoint`, `--audit-s3-region` and `--audit-s3-prefix` as
+needed) to the manager's arguments. Bucket credentials come from `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`
+(for example from a Secret) or the pod's cloud identity. The manager needs `s3:PutObject`,
+`s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions` and
+`s3:GetBucketObjectLockConfiguration` on the bucket; a verifier needs the read ones plus `s3:GetObjectRetention`.
+Anyone with `audit.pub` and read access can check the record:
+
+```bash
+amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub
+```
+
+`make build-audit` builds `amphora-audit`.
 
 ### Verifying a release
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image:
@@ -387,7 +431,9 @@ a properly sized pool, and a regression test pins the reuse.
         [#29](https://github.com/amphoralabs/amphora/issues/29))
 - [ ] **Phase 3** — Audit trail (WORM), eval/regression gate, multi-cluster orchestrator
   - [x] Eval gate: fail-closed health probe (#16) and exact-match canaries (#19)
-  - [ ] Other matchers (embedding similarity, judge model), WORM audit trail, multi-cluster
+  - [x] Tamper-evident audit record of controller decisions on S3 Object Lock (#55, #56)
+  - [ ] Other matchers (embedding similarity, judge model), proxy access decisions in the audit record,
+        multi-cluster
 - [ ] **Phase 4** — Cost-aware routing, predictive pre-warming, security review, GA hardening
 - [ ] **Not yet scheduled** — container configuration (args, env, volumes) for serving pods, real-GPU validation of resource requests, storage/streaming
       layer (NVMe → VRAM), real-GPU reference-hardware benchmark, scale-to-zero and proxy → controller

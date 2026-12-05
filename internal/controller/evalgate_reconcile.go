@@ -51,6 +51,9 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 		if err := r.Update(ctx, md); err != nil {
 			return ctrl.Result{}, err
 		}
+		approval := auditEvent(md, auditKindApproval, "allow", approvePromotionAnnotation)
+		approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
+		r.recordDecision(ctx, approval)
 		md.Status.EvalFailures = 0
 	}
 
@@ -119,6 +122,13 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	}
 
 	evalGateResults.WithLabelValues("pass", class).Inc()
+	quality := reasonLatencyOnly
+	if canary {
+		quality = reasonCanaryPassed
+	}
+	if err := r.recordPromotion(ctx, md, placement.NodeID, string(placement.Mode), base.URL, quality); err != nil {
+		return r.withholdPromotion(ctx, md, placement, err)
+	}
 	md.Status.EvalFailures = 0
 	if canary {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
@@ -135,6 +145,28 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	}
 	md.Status.Endpoint = base.URL
 	return r.recordOutcome(ctx, md, PhaseServing, string(placement.Mode), nil)
+}
+
+// withholdPromotion keeps a pod that passed the eval gate out of traffic
+// because its promotion could not be written to the audit record. The pod is
+// kept (it is not at fault) and the gate is re-run shortly; models already
+// Serving are not affected.
+func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement, auditErr error) (ctrl.Result, error) {
+	log.FromContext(ctx).Error(auditErr, "promotion withheld: it could not be written to the audit record", "model", md.Name)
+	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
+		Type: conditionPromotionRecorded, Status: metav1.ConditionFalse, Reason: reasonAuditUnavailable,
+		Message: truncate(auditErr.Error(), 256), ObservedGeneration: md.Generation,
+	})
+	res, err := r.recordOutcome(ctx, md, PhaseWarming, string(placement.Mode), auditErr)
+	if err != nil {
+		return res, err
+	}
+	// Queued, so the record shows the promotion above did not take effect.
+	withheld := auditEvent(md, auditKindPhase, PhaseWarming, reasonAuditUnavailable)
+	withheld.Details[auditDetailPod] = md.Status.ActivePod
+	withheld.Details[auditDetailMessage] = truncate(auditErr.Error(), auditMessageMax)
+	r.recordDecision(ctx, withheld)
+	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
 }
 
 // runCanaries loads and runs md's canary set against the serving pod. A
