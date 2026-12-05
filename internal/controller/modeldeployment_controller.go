@@ -47,6 +47,10 @@ const schedulerFinalizer = "modeldeployment.amphora.amphora.sh/scheduler-release
 // deployments being deleted or rolled back.
 const pendingRequeueInterval = 30 * time.Second
 
+// requeueShortly re-runs a reconcile soon after a step that changed the
+// object (the watch usually triggers it sooner anyway).
+const requeueShortly = time.Second
+
 // Phases recorded in ModelDeploymentStatus.Phase. The field's doc comment
 // lists phases as non-exhaustive examples; see Technical Specification §3.2.
 const (
@@ -156,7 +160,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if err := r.Update(ctx, &md); err != nil {
 			return ctrl.Result{}, err
 		}
-		return ctrl.Result{Requeue: true}, nil
+		return ctrl.Result{RequeueAfter: requeueShortly}, nil
 	}
 
 	if err := r.syncSchedulerNodes(ctx); err != nil {

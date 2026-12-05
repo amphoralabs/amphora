@@ -57,7 +57,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	var pod corev1.Pod
 	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &pod); err != nil {
 		if apierrors.IsNotFound(err) {
-			return ctrl.Result{Requeue: true}, nil
+			return ctrl.Result{RequeueAfter: requeueShortly}, nil
 		}
 		return ctrl.Result{}, err
 	}
