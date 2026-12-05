@@ -167,6 +167,10 @@ build: manifests generate fmt vet ## Build manager binary.
 build-proxy: fmt vet ## Build proxy binary.
 	go build -o bin/proxy cmd/proxy/main.go
 
+.PHONY: build-audit
+build-audit: fmt vet ## Build the amphora-audit CLI (key generation, record verification).
+	go build -o bin/amphora-audit ./cmd/amphora-audit
+
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host (webhooks off: no serving cert locally).
 	ENABLE_WEBHOOKS=false go run ./cmd/main.go
