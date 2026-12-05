@@ -114,7 +114,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", "", "directory holding the audit segments")
 	var s3 audit.ObjectLockConfig
-	fs.StringVar(&s3.Endpoint, "s3-endpoint", "", "S3 endpoint (host[:port]) of an Object Lock bucket holding the segments")
+	fs.StringVar(&s3.Endpoint, "s3-endpoint", "", "S3 endpoint (host[:port]) of the Object Lock bucket")
 	fs.StringVar(&s3.Bucket, "s3-bucket", "", "bucket holding the segments")
 	fs.StringVar(&s3.Prefix, "s3-prefix", "", "key prefix the segments are stored under")
 	fs.StringVar(&s3.Region, "s3-region", "", "bucket region")
