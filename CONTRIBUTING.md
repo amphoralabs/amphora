@@ -19,8 +19,28 @@ kicks in at `v1beta1`.
 - All PRs require passing CI (lint, unit tests, build) before review.
 - Reference the relevant section of the Technical Specification in the PR description when the
   change implements or deviates from a documented behavior (e.g. "implements §3.2.1 Eval Gate").
-- Changes to tenancy/isolation enforcement (§4 of the spec), the admission webhook, or RBAC scope
-  require a second reviewer familiar with the threat model (§5).
+- **Security-relevant changes** need the extra safeguards below. These are changes to:
+  tenancy/isolation enforcement (§4 of the spec), the admission webhook, authentication or
+  authorization on the request path, RBAC scope, rollback or eval-gate fail-closed behaviour, and
+  the audit record.
+
+### Security-relevant changes
+
+Amphora has one maintainer today, and GitHub does not let an author approve their own pull request,
+so a second-reviewer requirement cannot be met. Until there are at least two maintainers, a
+security-relevant pull request instead must:
+
+1. fill in the **Threat-model check** section of the pull request template (what an attacker or a
+   failure could do, and why the change fails closed);
+2. include a test that shows the fail-closed behaviour (for example: the request is denied, the pod
+   is not promoted, the deployment is evicted);
+3. pass every CI job, including the kind e2e and the deploy test;
+4. carry the `security-relevant` label, which lists it under **Security-relevant changes** in the
+   release notes so users can review it.
+
+An external security review is required before `v1.0.0`. Once a second maintainer is listed in
+`CODEOWNERS`, their review becomes required for security-relevant changes, in addition to the steps
+above.
 
 ## Commit Messages
 
