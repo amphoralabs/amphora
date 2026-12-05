@@ -1,11 +1,21 @@
 # Amphora
 
-**Private GPU Fleet & Inference Economics Platform**
+**A security gate for AI you run yourself**
 
-Amphora is an open-core Kubernetes operator + proxy + serving fabric that lets enterprises run
-private LLM fleets with fast, bandwidth-bound cold starts, tenancy-certified multi-tenant GPU
-packing (MIG/time-slicing), live cost & utilization observability, and an enforced (not just
-logged) EU AI Act-grade audit trail.
+Amphora is an open-source Kubernetes operator and proxy that controls the AI models you run on your
+own GPU clusters: who can reach each model, which tenants may share hardware, where a model is
+allowed to run, and whether a new version may take traffic. Every check fails closed.
+
+- **Access:** with client authentication enabled, callers present certificates and a tenant can
+  reach only its own models. Another tenant's model, a spoofed tenant header and another tenant's
+  nonexistent model all get the same `403`.
+- **Isolation:** each deployment declares a tenancy class. Admission webhooks and the scheduler
+  both enforce which classes may share a node or a GPU (MIG or time-slicing). With the shipped network
+  policy, model pods are reachable only through the proxy, optionally over mutual TLS.
+- **Residency:** models are placed only on nodes in their allowed regions. A deployment that drifts
+  out of region is evicted and re-placed.
+- **Release:** a new pod takes traffic only after passing a health probe and exact-match canary
+  prompts. Failures roll back, and repeated failures pause promotion until an operator approves.
 
 > Status: **early development, not production-ready.** The control path works end to end on a
 > real Kubernetes cluster (admission, placement, pod assignment, quality gate, routing), but it
@@ -267,11 +277,11 @@ cluster. `make run` runs the controller locally with webhooks disabled (no local
 
 ## Why
 
-Enterprises running LLMs on private infrastructure face three compounding problems: idle GPU cost
-from naive scale-to-zero, poor utilization from one-model-per-GPU deployment, and no
-audited control plane that isn't a US-hosted multi-tenant SaaS. See the full Technical
-Specification for the detailed problem statement, architecture, threat model, and
-tenancy/isolation guarantees.
+Teams run models on their own infrastructure because their data, or their customers' data, may not
+leave it. They still need the controls a managed service would give them: tenants kept apart on
+shared GPUs, models kept in the right region, and no untested version reaching users. Amphora
+enforces these inside the cluster, in the request path, and fails closed when it cannot decide.
+See the Technical Specification for the threat model and the tenancy/isolation guarantees.
 
 ## Benchmarks
 
