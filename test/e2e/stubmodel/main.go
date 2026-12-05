@@ -3,13 +3,16 @@
 // POST /v1/completions deterministically ("2+2=" -> "4", anything else ->
 // "unknown") so canary matching can be tested, and echoes the AMPHORA_MODEL
 // env var on every other path, so tests can prove which model identity
-// reached the container and that traffic was routed to it.
+// reached the container and that traffic was routed to it. GET
+// /dial?addr=<ip:port> opens a TCP connection to addr and reports "open" or
+// "blocked", standing in for a model that tries to connect out.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -32,6 +35,15 @@ func main() {
 			answer = "4"
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]string{{"text": " " + answer}}})
+	})
+	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := net.DialTimeout("tcp", r.URL.Query().Get("addr"), 3*time.Second)
+		if err != nil {
+			_, _ = fmt.Fprintln(w, "blocked")
+			return
+		}
+		_ = conn.Close()
+		_, _ = fmt.Fprintln(w, "open")
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, "model=%s\n", model) })
 	srv := &http.Server{Addr: ":8000", Handler: mux, ReadHeaderTimeout: 5 * time.Second}

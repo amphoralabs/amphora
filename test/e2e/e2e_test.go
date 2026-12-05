@@ -820,6 +820,55 @@ spec:
 			Expect(err).NotTo(HaveOccurred(), out)
 			Expect(out).To(ContainSubstring("model=" + md))
 		})
+
+		It("blocks outbound connections from model pods, while serving and the eval gate still work", func() {
+			const (
+				md        = "e2e-egress"
+				mdAfter   = "e2e-egress-after"
+				egressYML = "../../config/networkpolicy/model-pod-egress.yaml"
+			)
+			apply(modelDeployment(md))
+			DeferCleanup(func() {
+				_, _ = kubectlTry(verbDelete, "-n", nsDefault, "-f", egressYML, "--ignore-not-found")
+				deleteAndWait(kindMD, md)
+				deleteAndWait(kindMD, mdAfter)
+			})
+			Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+				Should(Equal("Serving"))
+			ip := field(kindPod, md+"-serve", "{.status.podIP}")
+			Expect(ip).NotTo(BeEmpty())
+			// The model pod dials the proxy Service: any reachable destination will do.
+			proxyIP := kubectl("get", "svc", "proxy", "-n", systemNS, "-o", "jsonpath={.spec.clusterIP}")
+			dial := fmt.Sprintf("http://%s:8000/dial?addr=%s:8080", ip, proxyIP)
+
+			By("control: before the policy, the model pod can connect out")
+			out, err := curlPod("dial-before", 15, "-sS", "-m", "10", dial)
+			Expect(err).NotTo(HaveOccurred(), out)
+			Expect(out).To(Equal("open"))
+
+			By("after applying the shipped policy, its outbound connections are blocked")
+			kubectl(verbApply, "-n", nsDefault, "-f", egressYML)
+			Eventually(func() string {
+				out, _ := curlPod("dial-after", 15, "-sS", "-m", "10", dial)
+				return out
+			}, 90*time.Second, 2*time.Second).Should(Equal("blocked"),
+				"the policy never took effect: does the CNI enforce NetworkPolicy?")
+
+			By("while the proxy can still reach and serve it")
+			out, err = viaProxy("curl-egress-proxied", modelKeyPrefix+md, 20)
+			Expect(err).NotTo(HaveOccurred(), out)
+			Expect(out).To(ContainSubstring("model=" + md))
+
+			By("and a deployment created under the policy still passes the eval gate and serves")
+			// SingleTenant needs the (single) kind node to itself.
+			deleteAndWait(kindMD, md)
+			apply(modelDeployment(mdAfter))
+			Eventually(func() string { return field(kindMD, mdAfter, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+				Should(Equal("Serving"))
+			out, err = viaProxy("curl-egress-new", modelKeyPrefix+mdAfter, 20)
+			Expect(err).NotTo(HaveOccurred(), out)
+			Expect(out).To(ContainSubstring("model=" + mdAfter))
+		})
 	})
 
 	Context("encrypted, authenticated transport to model pods (TLS sidecar)", func() {

@@ -1,0 +1,54 @@
+# Blocks all outbound connections from model-serving pods (spec §5 Information
+# disclosure).
+#
+# A model image runs code its operator did not write: a compromised or
+# malicious image could send prompts, responses or credentials anywhere, or
+# fetch a second-stage payload. Serving needs no outbound connections: the
+# proxy and the controller connect in, and replies to those connections are
+# still allowed. Kubelet health probes and the TLS sidecar's loopback hop are
+# unaffected.
+#
+# Apply it in EVERY namespace that contains ModelDeployments or PausePools,
+# next to the ingress policy, e.g.:
+#   kubectl apply -n <tenant-namespace> -f config/networkpolicy/model-pod-egress.yaml
+# It is not applied by the controller, and it only has effect if the cluster's
+# CNI enforces NetworkPolicy.
+#
+# Two policies, because a pause pod changes labels when it is hijacked: one
+# covers idle pause-pool pods, the other pods assigned to a deployment
+# (hijacked or cold-created). A pause pod is therefore locked down before the
+# model image is swapped in and stays locked down after.
+#
+# DNS is blocked too (it is an exfiltration channel). A model server that must
+# reach something, such as a model registry at start-up, needs an extra
+# NetworkPolicy in its namespace allowing exactly that destination: policies
+# are additive.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amphora-model-pod-egress
+  labels:
+    app.kubernetes.io/name: amphora
+spec:
+  podSelector:
+    matchExpressions:
+    - key: amphora.amphora.sh/hijacked-by
+      operator: Exists
+  policyTypes:
+  - Egress
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amphora-pause-pod-egress
+  labels:
+    app.kubernetes.io/name: amphora
+spec:
+  podSelector:
+    matchExpressions:
+    - key: amphora.amphora.sh/pause-pod
+      operator: Exists
+  policyTypes:
+  - Egress
+  egress: []
