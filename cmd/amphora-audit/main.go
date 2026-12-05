@@ -19,8 +19,12 @@ limitations under the License.
 //
 //	amphora-audit keygen -out audit           # writes audit.key and audit.pub
 //	amphora-audit verify -dir <path> -public-key audit.pub [-public-key old.pub]
+//	amphora-audit verify -s3-endpoint <host> -s3-bucket <bucket> [-s3-prefix audit] -public-key audit.pub
 //
-// verify exits 0 only if every chain is intact.
+// verify exits 0 only if every chain is intact and, for a bucket, no segment
+// was overwritten, marked deleted or written without compliance retention.
+// Bucket credentials come from the standard AWS_* or MINIO_* environment
+// variables, the AWS credentials file, or the instance identity.
 package main
 
 import (
@@ -109,13 +113,21 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet(cmdVerify, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", "", "directory holding the audit segments")
+	var s3 audit.ObjectLockConfig
+	fs.StringVar(&s3.Endpoint, "s3-endpoint", "", "S3 endpoint (host[:port]) of the Object Lock bucket")
+	fs.StringVar(&s3.Bucket, "s3-bucket", "", "bucket holding the segments")
+	fs.StringVar(&s3.Prefix, "s3-prefix", "", "key prefix the segments are stored under")
+	fs.StringVar(&s3.Region, "s3-region", "", "bucket region")
+	fs.BoolVar(&s3.Insecure, "s3-insecure", false, "use plain http (test servers only)")
 	var keys keyFiles
 	fs.Var(&keys, "public-key", "trusted public key (PEM); repeat for rotated keys")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *dir == "" || len(keys) == 0 {
-		_, _ = fmt.Fprintln(stderr, "verify needs -dir and at least one -public-key")
+	useS3 := s3.Endpoint != "" || s3.Bucket != ""
+	if (*dir == "") == !useS3 || len(keys) == 0 {
+		_, _ = fmt.Fprintln(stderr,
+			"verify needs either -dir or -s3-endpoint and -s3-bucket, and at least one -public-key")
 		return 2
 	}
 	var trusted []ed25519.PublicKey
@@ -132,7 +144,17 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		}
 		trusted = append(trusted, pub)
 	}
-	report, err := audit.Verify(context.Background(), audit.DirStore{Root: *dir}, trusted)
+	ctx := context.Background()
+	var store audit.Store = audit.DirStore{Root: *dir}
+	if useS3 {
+		s, err := audit.NewObjectLockStore(ctx, s3)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		store = s
+	}
+	report, err := audit.Verify(ctx, store, trusted)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

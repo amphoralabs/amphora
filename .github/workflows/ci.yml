@@ -69,6 +69,20 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+  objectlock:
+    # The audit record's Object Lock store against a real MinIO server in Docker: create-only
+    # writes, compliance retention, and that overwrites and deletes are reported by verify.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: objectlock
+        run: make test-objectlock
+
   e2e:
     # Real-cluster test: builds the manager/proxy/stub-model images, creates a
     # throwaway kind cluster, and exercises placement -> cold-create/hijack ->

@@ -28,8 +28,11 @@ import (
 )
 
 const (
-	flagDir = "-dir"
-	flagOut = "-out"
+	flagDir       = "-dir"
+	flagOut       = "-out"
+	flagPublicKey = "-public-key"
+	testChain     = "proxy.p1.1"
+	recordsDir    = "records"
 )
 
 func TestKeygenAndVerify(t *testing.T) {
@@ -51,8 +54,8 @@ func TestKeygenAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records := filepath.Join(dir, "records")
-	r, err := audit.NewRecorder(audit.Config{Chain: "proxy.p1.1", Key: priv, Store: audit.DirStore{Root: records}})
+	records := filepath.Join(dir, recordsDir)
+	r, err := audit.NewRecorder(audit.Config{Chain: testChain, Key: priv, Store: audit.DirStore{Root: records}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,10 +67,10 @@ func TestKeygenAndVerify(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := run([]string{cmdVerify, flagDir, records, "-public-key", prefix + pubExt}, &out, &errOut); code != 0 {
+	if code := run([]string{cmdVerify, flagDir, records, flagPublicKey, prefix + pubExt}, &out, &errOut); code != 0 {
 		t.Fatalf("verify exit %d: %s%s", code, out.String(), errOut.String())
 	}
-	if !strings.Contains(out.String(), "OK proxy.p1.1: 3 entries") {
+	if !strings.Contains(out.String(), "OK "+testChain+": 3 entries") {
 		t.Fatalf("verify output = %q", out.String())
 	}
 
@@ -76,7 +79,7 @@ func TestKeygenAndVerify(t *testing.T) {
 		t.Fatal("keygen failed")
 	}
 	out.Reset()
-	if code := run([]string{cmdVerify, flagDir, records, "-public-key", other + pubExt}, &out, &errOut); code != 1 {
+	if code := run([]string{cmdVerify, flagDir, records, flagPublicKey, other + pubExt}, &out, &errOut); code != 1 {
 		t.Fatalf("verify with the wrong key exit %d, want 1: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "FAILED") {
@@ -86,7 +89,10 @@ func TestKeygenAndVerify(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	var out, errOut bytes.Buffer
-	for _, args := range [][]string{nil, {"nope"}, {cmdVerify}, {cmdVerify, flagDir, "x"}} {
+	for _, args := range [][]string{
+		nil, {"nope"}, {cmdVerify}, {cmdVerify, flagDir, "x"},
+		{cmdVerify, flagDir, "x", "-s3-bucket", "b", flagPublicKey, "k.pub"},
+	} {
 		if code := run(args, &out, &errOut); code != 2 {
 			t.Errorf("run(%v) exit %d, want 2", args, code)
 		}

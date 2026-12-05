@@ -59,6 +59,14 @@ func newKey(t *testing.T) (ed25519.PrivateKey, ed25519.PublicKey) {
 func writeChain(t *testing.T, priv ed25519.PrivateKey) DirStore {
 	t.Helper()
 	store := DirStore{Root: t.TempDir()}
+	recordChain(t, priv, store)
+	return store
+}
+
+// recordChain records testChain into store: chain.start, ten access events
+// and chain.stop, three entries per segment.
+func recordChain(t *testing.T, priv ed25519.PrivateKey, store Store) {
+	t.Helper()
 	r, err := NewRecorder(Config{Chain: testChain, Key: priv, Store: store, MaxSegmentEntries: 3})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +85,6 @@ func writeChain(t *testing.T, priv ed25519.PrivateKey) DirStore {
 	if err := r.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return store
 }
 
 func verifyOne(t *testing.T, store Store, pub ed25519.PublicKey) ChainReport {
