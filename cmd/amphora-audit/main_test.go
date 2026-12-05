@@ -1,0 +1,94 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ramin-fazli/amphora/internal/audit"
+)
+
+const (
+	flagDir = "-dir"
+	flagOut = "-out"
+)
+
+func TestKeygenAndVerify(t *testing.T) {
+	dir := t.TempDir()
+	prefix := filepath.Join(dir, "audit")
+	var out, errOut bytes.Buffer
+	if code := run([]string{cmdKeygen, flagOut, prefix}, &out, &errOut); code != 0 {
+		t.Fatalf("keygen exit %d: %s", code, errOut.String())
+	}
+	if code := run([]string{cmdKeygen, flagOut, prefix}, &out, &errOut); code == 0 {
+		t.Fatal("keygen overwrote an existing key")
+	}
+
+	privPEM, err := os.ReadFile(prefix + keyExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := audit.ParsePrivateKey(privPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := filepath.Join(dir, "records")
+	r, err := audit.NewRecorder(audit.Config{Chain: "proxy.p1.1", Key: priv, Store: audit.DirStore{Root: records}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Record(audit.Event{Kind: "access", Decision: "deny"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if code := run([]string{cmdVerify, flagDir, records, "-public-key", prefix + pubExt}, &out, &errOut); code != 0 {
+		t.Fatalf("verify exit %d: %s%s", code, out.String(), errOut.String())
+	}
+	if !strings.Contains(out.String(), "OK proxy.p1.1: 3 entries") {
+		t.Fatalf("verify output = %q", out.String())
+	}
+
+	other := filepath.Join(dir, "other")
+	if code := run([]string{cmdKeygen, flagOut, other}, &out, &errOut); code != 0 {
+		t.Fatal("keygen failed")
+	}
+	out.Reset()
+	if code := run([]string{cmdVerify, flagDir, records, "-public-key", other + pubExt}, &out, &errOut); code != 1 {
+		t.Fatalf("verify with the wrong key exit %d, want 1: %s", code, out.String())
+	}
+	if !strings.Contains(out.String(), "FAILED") {
+		t.Fatalf("verify output = %q, want FAILED", out.String())
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	var out, errOut bytes.Buffer
+	for _, args := range [][]string{nil, {"nope"}, {cmdVerify}, {cmdVerify, flagDir, "x"}} {
+		if code := run(args, &out, &errOut); code != 2 {
+			t.Errorf("run(%v) exit %d, want 2", args, code)
+		}
+	}
+}
