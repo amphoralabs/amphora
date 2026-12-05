@@ -190,6 +190,8 @@ manifests with a real cert-manager):
 > been run on real GPUs or a multi-node cluster. The current pre-release is `v0.1.0-alpha.2`.
 
 **Prerequisites**
+- Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and
+  the kind e2e and deploy tests against the newest version kind ships.
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
   certificates from it; tested with v1.21.2).
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
