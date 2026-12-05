@@ -102,6 +102,7 @@ func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md 
 		if err := r.Status().Update(ctx, md); err != nil {
 			return ctrl.Result{}, true, err
 		}
+		r.recordDecision(ctx, auditEvent(md, auditKindImage, "pass", reasonSignatureVerified))
 		return ctrl.Result{}, false, nil
 	}
 

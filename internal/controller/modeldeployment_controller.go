@@ -109,6 +109,12 @@ type ModelDeploymentReconciler struct {
 	// closed; see ensureImageVerified). Nil turns the check off.
 	ImageVerifier ImageVerifier
 
+	// Audit, when set, receives the controller's decisions for the audit
+	// record. A promotion to Serving is written to the store before traffic
+	// may flow, and is withheld (the pod stays Warming) while it cannot be;
+	// other decisions are queued and never wait. Nil turns the record off.
+	Audit DecisionRecorder
+
 	// PodTLS, when enabled, adds the TLS sidecar to cold-created pods and
 	// switches the endpoint and gate probes to https (spec §5).
 	PodTLS *PodTLSConfig
@@ -281,10 +287,13 @@ func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context, names
 // observability but doesn't itself make Reconcile return an error — a
 // capacity miss or tenancy rejection is an expected, observable outcome,
 // not a transient failure; only a failure to persist status is.
+// A phase change other than a promotion (see recordPromotion) is added to the
+// audit record once the status write succeeds.
 func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *amphorav1alpha1.ModelDeployment, phase, packingMode string, placeErr error) (ctrl.Result, error) {
 	if placeErr != nil {
 		log.FromContext(ctx).Info("placement not scheduled", "phase", phase, "reason", placeErr)
 	}
+	from := md.Status.Phase
 	md.Status.Phase = phase
 	if phase != PhaseServing {
 		md.Status.Endpoint = "" // only a gated, Serving pod may receive traffic
@@ -293,6 +302,9 @@ func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *ampho
 	md.Status.ObservedGeneration = md.Generation
 	if err := r.Status().Update(ctx, md); err != nil {
 		return ctrl.Result{}, err
+	}
+	if from != phase && phase != PhaseServing {
+		r.recordPhaseChange(ctx, md, from, packingMode, placeErr)
 	}
 	return ctrl.Result{}, nil
 }
