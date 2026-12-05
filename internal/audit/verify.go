@@ -65,7 +65,9 @@ func (r Report) OK() bool {
 // entry's hash; entries are numbered from 0 without gaps, start with
 // KindChainStart, belong to the chain, carry the correct hash, and link to the
 // previous entry's hash, across segment boundaries too. trusted maps key ids
-// (see KeyID) to public keys. Problems are reported, not returned as errors;
+// (see KeyID) to public keys. A store that keeps object versions
+// (HistoryChecker) also has every overwrite or delete attempt reported.
+// Problems are reported, not returned as errors;
 // an error means the store itself could not be read.
 func Verify(ctx context.Context, store Store, trusted []ed25519.PublicKey) (Report, error) {
 	keys := map[string]ed25519.PublicKey{}
@@ -77,6 +79,13 @@ func Verify(ctx context.Context, store Store, trusted []ed25519.PublicKey) (Repo
 		return Report{}, fmt.Errorf("listing audit store: %w", err)
 	}
 	var report Report
+	if hc, ok := store.(HistoryChecker); ok {
+		history, err := hc.History(ctx)
+		if err != nil {
+			return Report{}, fmt.Errorf("reading audit store history: %w", err)
+		}
+		report.Problems = append(report.Problems, history...)
+	}
 	byChain := map[string][]string{}
 	for _, n := range names {
 		chain, _, ok := strings.Cut(n, "/")

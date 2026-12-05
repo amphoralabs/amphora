@@ -117,6 +117,14 @@ test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy) -coverprofile cover.out
 
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
+# MinIO server for the audit Object Lock tests. MinIO no longer publishes community images; this is
+# Chainguard's free rebuild of the upstream server, pinned by digest.
+MINIO_IMAGE ?= cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589
+
+.PHONY: test-objectlock
+test-objectlock: ## Run the audit record's Object Lock store tests against a throwaway MinIO (needs Docker).
+	MINIO_IMAGE=$(MINIO_IMAGE) hack/test-objectlock.sh
+
 # e2e runs against its own throwaway kind cluster and its own kubeconfig, so it can never touch
 # whatever cluster your ambient kubeconfig points at (the test also refuses any other context).
 # Set E2E_KEEP=1 to leave the cluster up for debugging.
