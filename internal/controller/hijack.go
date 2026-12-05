@@ -69,8 +69,8 @@ const coldStartLabel = "amphora.amphora.sh/cold-start"
 // a freshly created pod because no matching PausePool had an idle one. A
 // sustained non-zero rate means pools are undersized.
 var coldCreateFallbacks = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Namespace: "amphora",
-	Subsystem: "controller",
+	Namespace: metricsNamespace,
+	Subsystem: metricsSubsystem,
 	Name:      "cold_create_fallbacks_total",
 	Help:      "ModelDeployments served by a cold-created pod because no PausePool had an idle pod, by tenancy class.",
 }, []string{"tenancy_class"})

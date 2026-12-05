@@ -54,9 +54,15 @@ const (
 	imageVerifyTimeout = 30 * time.Second
 )
 
+// Prometheus namespace and subsystem of the controller's own metrics.
+const (
+	metricsNamespace = "amphora"
+	metricsSubsystem = "controller"
+)
+
 var imageVerifications = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Namespace: "amphora",
-	Subsystem: "controller",
+	Namespace: metricsNamespace,
+	Subsystem: metricsSubsystem,
 	Name:      "image_verifications_total",
 	Help:      "Model image signature checks, by result reason.",
 }, []string{"reason"})

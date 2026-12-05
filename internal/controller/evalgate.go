@@ -88,8 +88,8 @@ func (p *HTTPEvalProber) Probe(ctx context.Context, target PodTarget) error {
 }
 
 var evalGateResults = prometheus.NewCounterVec(prometheus.CounterOpts{
-	Namespace: "amphora",
-	Subsystem: "controller",
+	Namespace: metricsNamespace,
+	Subsystem: metricsSubsystem,
 	Name:      "eval_gate_results_total",
 	Help:      "Eval gate outcomes (pass, fail, paused), by tenancy class.",
 }, []string{"result", "tenancy_class"})

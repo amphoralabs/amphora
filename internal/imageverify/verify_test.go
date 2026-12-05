@@ -122,7 +122,7 @@ func (f *fixture) bundleFor(kp *sign.EphemeralKeypair, subjectHex string) []byte
 }
 
 // attach stores content as a referrer of subject, with the bundle artifact type.
-func (f *fixture) attach(subject name.Digest, content []byte, layerType types.MediaType) {
+func (f *fixture) attach(subject name.Digest, content []byte) {
 	f.t.Helper()
 	subjectImg, err := remote.Image(subject)
 	if err != nil {
@@ -132,7 +132,7 @@ func (f *fixture) attach(subject name.Digest, content []byte, layerType types.Me
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	img, err := mutate.AppendLayers(empty.Image, static.NewLayer(content, layerType))
+	img, err := mutate.AppendLayers(empty.Image, static.NewLayer(content, BundleArtifactType))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func hexOf(d name.Digest) string { return strings.TrimPrefix(d.DigestStr(), "sha
 func TestVerifyAcceptsBundleSignedByTrustedKey(t *testing.T) {
 	f := newFixture(t)
 	d := f.pushImage("models/good")
-	f.attach(d, f.bundleFor(f.trusted, hexOf(d)), BundleArtifactType)
+	f.attach(d, f.bundleFor(f.trusted, hexOf(d)))
 
 	if err := f.verifier().Verify(context.Background(), d.String()); err != nil {
 		t.Fatalf("Verify = %v, want nil", err)
@@ -182,7 +182,7 @@ func TestVerifyAcceptsBundleSignedByTrustedKey(t *testing.T) {
 func TestVerifyAcceptsTagNextToDigest(t *testing.T) {
 	f := newFixture(t)
 	d := f.pushImage("models/tagged")
-	f.attach(d, f.bundleFor(f.trusted, hexOf(d)), BundleArtifactType)
+	f.attach(d, f.bundleFor(f.trusted, hexOf(d)))
 
 	image := d.Context().Name() + ":v1@" + d.DigestStr()
 	if err := f.verifier().Verify(context.Background(), image); err != nil {
@@ -211,7 +211,7 @@ func TestVerifyRejects(t *testing.T) {
 		name: "signed by an untrusted key",
 		setup: func(f *fixture) string {
 			d := f.pushImage("models/foreign")
-			f.attach(d, f.bundleFor(other, hexOf(d)), BundleArtifactType)
+			f.attach(d, f.bundleFor(other, hexOf(d)))
 			return d.String()
 		},
 		want: ErrSignatureInvalid,
@@ -220,7 +220,7 @@ func TestVerifyRejects(t *testing.T) {
 		setup: func(f *fixture) string {
 			d := f.pushImage("models/swapped")
 			signed := f.pushImage("models/other")
-			f.attach(d, f.bundleFor(f.trusted, hexOf(signed)), BundleArtifactType)
+			f.attach(d, f.bundleFor(f.trusted, hexOf(signed)))
 			return d.String()
 		},
 		want: ErrSignatureInvalid,
@@ -228,7 +228,7 @@ func TestVerifyRejects(t *testing.T) {
 		name: "malformed bundle",
 		setup: func(f *fixture) string {
 			d := f.pushImage("models/garbage")
-			f.attach(d, []byte(`{"not":"a bundle"}`), BundleArtifactType)
+			f.attach(d, []byte(`{"not":"a bundle"}`))
 			return d.String()
 		},
 		want: ErrSignatureInvalid,
