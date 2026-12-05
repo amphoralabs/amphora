@@ -213,8 +213,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 
 			result, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.RequeueAfter).To(BeZero())
-			Expect(result.Requeue).To(BeFalse())
+			Expect(result).To(Equal(reconcile.Result{}))
 
 			var rejected amphorav1alpha1.ModelDeployment
 			Expect(k8sClient.Get(ctx, typeNamespacedName, &rejected)).To(Succeed())
