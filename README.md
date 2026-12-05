@@ -2,9 +2,9 @@
 
 **AI security gate for Kubernetes**
 
-Amphora is an open-source Kubernetes operator and proxy that controls the AI models you run on your
-own GPU clusters: who can reach each model, which tenants may share hardware, where a model is
-allowed to run, and whether a new version may take traffic. Every check fails closed.
+Amphora is an open-source Kubernetes operator and proxy that enforces security controls on AI model
+serving in shared GPU clusters: who can reach each model, which tenants may share hardware, where a
+model is allowed to run, and whether a new version may take traffic. Every check fails closed.
 
 - **Access:** with client authentication enabled, callers present certificates and a tenant can
   reach only its own models. Another tenant's model, a spoofed tenant header and another tenant's
