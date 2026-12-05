@@ -1,6 +1,6 @@
 # Amphora
 
-**A security gate for AI you run yourself**
+**AI security gate for Kubernetes**
 
 Amphora is an open-source Kubernetes operator and proxy that controls the AI models you run on your
 own GPU clusters: who can reach each model, which tenants may share hardware, where a model is
