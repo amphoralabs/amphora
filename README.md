@@ -79,7 +79,7 @@ gRPC link, so there is also no proxy → controller wakeup path yet (nothing sca
 ## What works today
 
 All of this is covered by unit/envtest tests and a kind-cluster end-to-end suite
-(`make test-e2e`, 24 specs, also run in CI; `make test-deploy` additionally installs the shipped
+(`make test-e2e`, 25 specs, also run in CI; `make test-deploy` additionally installs the shipped
 manifests with a real cert-manager):
 
 - **`ModelDeployment` CRD** (`amphora.amphora.sh/v1alpha1`) with an immutable `tenancyClass`
@@ -134,6 +134,11 @@ manifests with a real cert-manager):
   to model pods to the `amphora-system` namespace, so a pod cannot bypass the proxy (and its
   identity checks, tagging and audit) by calling a model pod's IP directly. Apply it in every
   namespace that holds `ModelDeployment`s; it is not applied by the controller.
+- **Model-pod egress policy**: `config/networkpolicy/model-pod-egress.yaml` blocks every outbound
+  connection from model pods and idle pause-pool pods (DNS included), so a compromised or malicious
+  model image cannot send data out or fetch more code. Serving, the eval gate and health probes
+  are unaffected, because they all connect in. Apply it next to the ingress policy; a model server
+  that must reach something at start-up needs an extra policy allowing exactly that destination.
 
 ## Known limitations
 
@@ -233,13 +238,14 @@ patches:
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
 in `amphora-system` to become Available.
 
-**2. Prepare each tenant namespace** (only with the TLS sidecar). Pods mount a fixed-name Secret and
-stay in `ContainerCreating` until it exists:
+**2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
+in `ContainerCreating` until it exists (first command). The network policies apply either way:
 
 ```bash
 NS=team-a
 sed "s/NAMESPACE/$NS/g" config/podtls/tenant/serving-certificate.yaml | kubectl apply -n "$NS" -f -
 kubectl apply -n "$NS" -f config/podtls/tenant/model-pod-ingress-tls.yaml   # or config/networkpolicy/ without TLS
+kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # with or without TLS
 ```
 
 **3. Deploy a model.** Create a `ModelDeployment` in the tenant namespace, then send requests to the
