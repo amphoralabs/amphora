@@ -35,6 +35,9 @@ var ErrBufferFull = errors.New("audit buffer full: segments are not being writte
 // ErrClosed means Record was called after Close.
 var ErrClosed = errors.New("audit recorder closed")
 
+// defaultMaxPending is Config.MaxPending when unset.
+const defaultMaxPending = 100000
+
 var chainIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
 
 // Config configures a Recorder.
@@ -94,7 +97,7 @@ func NewRecorder(cfg Config) (*Recorder, error) {
 		return nil, errors.New("a store is required")
 	}
 	if cfg.MaxPending <= 0 {
-		cfg.MaxPending = 100000
+		cfg.MaxPending = defaultMaxPending
 	}
 	if cfg.MaxSegmentEntries <= 0 {
 		cfg.MaxSegmentEntries = 10000
@@ -154,6 +157,24 @@ func (r *Recorder) Pending() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return len(r.pending)
+}
+
+// Unwritten returns how many entries are not yet written to the store and
+// when the oldest of them was recorded (zero when there are none). A caller
+// that must not run far ahead of its record uses it to stop when the store
+// has been unreachable for too long.
+func (r *Recorder) Unwritten() (int, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.pending) == 0 {
+		return 0, time.Time{}
+	}
+	oldest, err := time.Parse(time.RFC3339Nano, r.pending[0].Time)
+	if err != nil {
+		// Written by appendLocked in this format; treat the impossible as old.
+		return len(r.pending), time.Time{}.Add(1)
+	}
+	return len(r.pending), oldest
 }
 
 // Flush seals pending entries into segments and writes them, oldest first.

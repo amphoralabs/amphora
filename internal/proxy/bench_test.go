@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/controller"
 	"github.com/ramin-fazli/amphora/internal/testpki"
 )
@@ -195,6 +196,37 @@ func BenchmarkWarmPathTLSUpstream(b *testing.B) {
 	c := newClient(nil)
 
 	direct := drive(b, func() error { return get(dc, pod.URL, "") })
+	proxied := drive(b, func() error { return get(c, proxy.URL, benchModel) })
+	report(b, direct, proxied)
+}
+
+// BenchmarkWarmPathAudit is the plain warm path with every request recorded
+// to an audit chain that is flushed to a local directory in the background.
+func BenchmarkWarmPathAudit(b *testing.B) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	defer upstream.Close()
+	reg := NewRegistry()
+	reg.MarkWarm(Target{Model: benchModel, Tenant: tenantA, Upstream: upstream.URL})
+	privPEM, _, err := audit.GenerateKey()
+	if err != nil {
+		b.Fatal(err)
+	}
+	priv, err := audit.ParsePrivateKey(privPEM)
+	if err != nil {
+		b.Fatal(err)
+	}
+	rec, err := audit.NewRecorder(audit.Config{Chain: "proxy.bench.1", Key: priv, Store: audit.DirStore{Root: b.TempDir()}})
+	if err != nil {
+		b.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rec.Run(ctx, 200*time.Millisecond, nil)
+	proxy := httptest.NewServer(NewHandler(reg, nil, Config{Audit: rec}, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	defer proxy.Close()
+	c := newClient(nil)
+
+	direct := drive(b, func() error { return get(c, upstream.URL, "") })
 	proxied := drive(b, func() error { return get(c, proxy.URL, benchModel) })
 	report(b, direct, proxied)
 }

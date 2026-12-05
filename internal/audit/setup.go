@@ -32,6 +32,9 @@ type Flags struct {
 	SigningKey string
 	Dir        string
 	S3         ObjectLockConfig
+	// MaxPending bounds entries held in memory while the store cannot be
+	// written (Config.MaxPending).
+	MaxPending int
 }
 
 // Bind registers the --audit-* flags on fs.
@@ -48,6 +51,8 @@ func (f *Flags) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.S3.Prefix, "audit-s3-prefix", "", "key prefix for the audit record in the bucket")
 	fs.StringVar(&f.S3.Region, "audit-s3-region", "", "region of the audit bucket")
 	fs.BoolVar(&f.S3.Insecure, "audit-s3-insecure", false, "use plain http to reach the bucket (test servers only)")
+	fs.IntVar(&f.MaxPending, "audit-max-pending", defaultMaxPending,
+		"most audit entries held in memory while the store cannot be written; beyond it new entries are refused")
 	fs.DurationVar(&f.S3.Retention, "audit-retention", DefaultRetention,
 		"how long each part of the audit record is locked against deletion (compliance mode, at least 24h)")
 }
@@ -90,7 +95,9 @@ func (f *Flags) Open(ctx context.Context, component string) (*Recorder, error) {
 	if err != nil {
 		host = "unknown"
 	}
-	rec, err := NewRecorder(Config{Chain: ChainID(component, host, time.Now()), Key: key, Store: store})
+	rec, err := NewRecorder(Config{
+		Chain: ChainID(component, host, time.Now()), Key: key, Store: store, MaxPending: f.MaxPending,
+	})
 	if err != nil {
 		return nil, err
 	}

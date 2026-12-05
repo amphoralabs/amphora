@@ -41,6 +41,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/proxy"
 )
 
@@ -58,7 +59,16 @@ func main() {
 		upstreamCert      string
 		upstreamKey       string
 		upstreamCA        string
+		auditFlags        audit.Flags
+		auditMaxUnwritten time.Duration
+		auditFailOpen     bool
 	)
+	auditFlags.Bind(flag.CommandLine)
+	flag.DurationVar(&auditMaxUnwritten, "audit-max-unwritten", proxy.DefaultAuditMaxUnwritten,
+		"refuse new requests (503) once audit entries have waited this long for the store")
+	flag.BoolVar(&auditFailOpen, "audit-fail-open", false,
+		"serve requests the audit record cannot take instead of refusing them, and count them in "+
+			"amphora_proxy_audit_unrecorded_requests_total")
 	flag.StringVar(&addr, "addr", ":8080", "address to listen on for inbound inference traffic")
 	flag.DurationVar(&deferralTimeout, "deferral-timeout", proxy.DefaultDeferralTimeout,
 		"max time to hold a request open waiting for a cold model to become warm")
@@ -103,10 +113,38 @@ func main() {
 		upstreamTLS = &proxy.UpstreamTLS{CertFile: upstreamCert, KeyFile: upstreamKey, CAFile: upstreamCA}
 	}
 
+	auditRec, err := auditFlags.Open(context.Background(), "proxy")
+	if err != nil {
+		logger.Error("opening the audit record", "error", err)
+		os.Exit(1)
+	}
+	// Typed as the interface so that "off" is a true nil, not a nil pointer.
+	var accessRecorder proxy.AccessRecorder
+	auditCtx, stopAudit := context.WithCancel(context.Background())
+	defer stopAudit()
+	auditDone := make(chan struct{})
+	if auditRec != nil {
+		accessRecorder = auditRec
+		go func() {
+			defer close(auditDone)
+			auditRec.Run(auditCtx, auditFlushInterval, func(err error) {
+				logger.Error("writing the audit record", "error", err)
+			})
+		}()
+		logger.Info("audit record enabled", "bucket", auditFlags.S3.Bucket, "dir", auditFlags.Dir,
+			"failOpen", auditFailOpen, "maxUnwritten", auditMaxUnwritten)
+	} else {
+		close(auditDone)
+		logger.Info("audit record disabled (set -audit-signing-key to enable)")
+	}
+
 	handler := proxy.NewHandler(registry, notifier, proxy.Config{
 		DeferralTimeout:       deferralTimeout,
 		RequireClientIdentity: tlsClientCA != "",
 		UpstreamTLS:           upstreamTLS,
+		Audit:                 accessRecorder,
+		AuditMaxUnwritten:     auditMaxUnwritten,
+		AuditFailOpen:         auditFailOpen,
 	}, registerer, logger)
 
 	mux := http.NewServeMux()
@@ -195,7 +233,21 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	// Requests have finished: end the audit chain and write what is left.
+	stopAudit()
+	<-auditDone
+	if auditRec != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := auditRec.Close(ctx); err != nil {
+			logger.Error("closing the audit record; its last entries may be missing", "error", err)
+			os.Exit(1)
+		}
+	}
 }
+
+// auditFlushInterval is how often queued audit entries are written.
+const auditFlushInterval = 2 * time.Second
 
 // warmRequest is the /admin/warm request body.
 type warmRequest struct {
