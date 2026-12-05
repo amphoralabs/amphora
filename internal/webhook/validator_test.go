@@ -283,3 +283,25 @@ func TestMissingGPUResourceWarnsWhereItMatters(t *testing.T) {
 		t.Errorf("a pool that reserves a GPU must not warn: %q", got)
 	}
 }
+
+func TestModelDeploymentImageDigestRequiredWhenVerifying(t *testing.T) {
+	const pinned = "example.com/m:v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	spec := func(image string) *amphorav1alpha1.ModelDeployment {
+		return md(amphorav1alpha1.ModelDeploymentSpec{Image: image, TenancyClass: amphorav1alpha1.TenancySingleTenant})
+	}
+	verifying := &ModelDeploymentValidator{RequireImageDigest: true}
+
+	if _, err := verifying.ValidateCreate(context.Background(), spec(testImage)); err == nil ||
+		!strings.Contains(err.Error(), "not pinned by digest") {
+		t.Errorf("tag-only image admitted while verifying (err=%v)", err)
+	}
+	if _, err := verifying.ValidateUpdate(context.Background(), spec(pinned), spec(testImage)); err == nil {
+		t.Error("update to a tag-only image admitted while verifying")
+	}
+	if _, err := verifying.ValidateCreate(context.Background(), spec(pinned)); err != nil {
+		t.Errorf("digest-pinned image rejected: %v", err)
+	}
+	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(testImage)); err != nil {
+		t.Errorf("tag-only image rejected with verification off: %v", err)
+	}
+}

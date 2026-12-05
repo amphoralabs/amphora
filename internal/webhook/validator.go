@@ -39,6 +39,7 @@ import (
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
 	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/ramin-fazli/amphora/internal/imageverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
 
@@ -51,9 +52,10 @@ import (
 //+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1alpha1-pausepool,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=pausepools,verbs=create;update,versions=v1alpha1,name=vpausepool.kb.io,admissionReviewVersions=v1
 
 // SetupWithManager registers both validators with mgr's webhook server.
-func SetupWithManager(mgr ctrl.Manager) error {
+// requireImageDigest is on when image signature verification is enabled.
+func SetupWithManager(mgr ctrl.Manager, requireImageDigest bool) error {
 	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.ModelDeployment{}).
-		WithValidator(&ModelDeploymentValidator{}).Complete(); err != nil {
+		WithValidator(&ModelDeploymentValidator{RequireImageDigest: requireImageDigest}).Complete(); err != nil {
 		return fmt.Errorf("registering ModelDeployment webhook: %w", err)
 	}
 	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.PausePool{}).
@@ -64,20 +66,26 @@ func SetupWithManager(mgr ctrl.Manager) error {
 }
 
 // ModelDeploymentValidator validates ModelDeployment create/update.
-type ModelDeploymentValidator struct{}
+type ModelDeploymentValidator struct {
+	// RequireImageDigest rejects images not pinned by digest. It is set when
+	// the manager verifies image signatures: a signature covers a digest, so
+	// a tag-only image could never pass, and failing at admission is clearer
+	// than a Rejected deployment later.
+	RequireImageDigest bool
+}
 
 var _ admission.CustomValidator = &ModelDeploymentValidator{}
 
 // ValidateCreate implements admission.CustomValidator.
 func (v *ModelDeploymentValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	return validateModelDeployment(obj)
+	return validateModelDeployment(obj, v.RequireImageDigest)
 }
 
 // ValidateUpdate implements admission.CustomValidator. The same rules apply
 // to the new object; tenancyClass immutability is enforced by the CRD's CEL
 // rule and is deliberately not duplicated here.
 func (v *ModelDeploymentValidator) ValidateUpdate(_ context.Context, _, newObj runtime.Object) (admission.Warnings, error) {
-	return validateModelDeployment(newObj)
+	return validateModelDeployment(newObj, v.RequireImageDigest)
 }
 
 // ValidateDelete implements admission.CustomValidator. Deletes are not
@@ -86,7 +94,7 @@ func (v *ModelDeploymentValidator) ValidateDelete(context.Context, runtime.Objec
 	return nil, nil
 }
 
-func validateModelDeployment(obj runtime.Object) (admission.Warnings, error) {
+func validateModelDeployment(obj runtime.Object, requireImageDigest bool) (admission.Warnings, error) {
 	md, ok := obj.(*amphorav1alpha1.ModelDeployment)
 	if !ok {
 		return nil, fmt.Errorf("expected a ModelDeployment, got %T", obj)
@@ -97,6 +105,10 @@ func validateModelDeployment(obj runtime.Object) (admission.Warnings, error) {
 
 	if strings.TrimSpace(spec.Image) == "" {
 		errs = append(errs, errors.New("spec.image must not be empty"))
+	} else if requireImageDigest {
+		if _, err := imageverify.ParseDigest(spec.Image); err != nil {
+			errs = append(errs, fmt.Errorf("spec.image: image signature verification is enabled, so %w", err))
+		}
 	}
 
 	if spec.GPUFraction != "" {

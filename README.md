@@ -14,6 +14,8 @@ model is allowed to run, and whether a new version may take traffic. Every check
   policy, model pods are reachable only through the proxy, optionally over mutual TLS.
 - **Residency:** models are placed only on nodes in their allowed regions. A deployment that drifts
   out of region is evicted and re-placed.
+- **Image signatures (opt-in):** with a trusted public key configured, a model image runs only if it
+  is pinned by digest and that digest is signed by the key.
 - **Release:** a new pod takes traffic only after passing a health probe and exact-match canary
   prompts. Failures roll back, and repeated failures pause promotion until an operator approves.
 
@@ -134,6 +136,14 @@ manifests with a real cert-manager):
   to model pods to the `amphora-system` namespace, so a pod cannot bypass the proxy (and its
   identity checks, tagging and audit) by calling a model pod's IP directly. Apply it in every
   namespace that holds `ModelDeployment`s; it is not applied by the controller.
+- **Model image signature verification** (opt-in, `--image-signing-public-key`): every model image
+  must be pinned by digest (`image@sha256:...`; the webhook rejects anything else) and carry a
+  Sigstore signature bundle, attached to that digest as cosign v3 writes it, that verifies against
+  the configured public key. The controller checks this before any pod is created or hijacked, and
+  it **fails closed**: an unpinned image or an invalid signature is `Rejected`, a missing signature or
+  an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
+  pod already running the deployment is deleted. The result is the `ImageVerified` condition and
+  `amphora_controller_image_verifications_total`. A passing check is kept until the spec changes.
 - **Model-pod egress policy**: `config/networkpolicy/model-pod-egress.yaml` blocks every outbound
   connection from model pods and idle pause-pool pods (DNS included), so a compromised or malicious
   model image cannot send data out or fetch more code. Serving, the eval gate and health probes
@@ -187,6 +197,12 @@ manifests with a real cert-manager):
   watches, written with a narrowly scoped RBAC rule) rather than a new network listener on the
   controller: the API server already provides mutual TLS, authentication and authorization, and a
   hand-built RPC channel would be a new spoofable endpoint ([#30](https://github.com/amphoralabs/amphora/issues/30)).
+- **Image verification is key-based only.** One public key is trusted; keyless (certificate identity)
+  signatures, several keys, and cosign's older `.sig` tag format are not supported. Only the model
+  image is checked, not the pause image of pool pods or the TLS sidecar image. An image is checked
+  when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
+  that already passed until its spec changes. Registry credentials come from the manager's Docker config
+  (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
 - **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
   the model's namespace. A single client certificate cannot span several tenants.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
@@ -252,6 +268,21 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 `amphora-proxy` Service with `X-Amphora-Model: <namespace>/<name>`. For client authentication at the
 proxy, give it `-tls-cert`, `-tls-key` and `-tls-client-ca`; the tenant is then taken from the client
 certificate's common name.
+
+**Optional: require signed model images.** Sign each model image by digest with cosign v3 and give the
+manager the public key:
+
+```bash
+cosign generate-key-pair                      # once; keep cosign.key secret
+cosign sign --key cosign.key registry.example/models/llm@sha256:<digest>
+kubectl create configmap amphora-image-signing -n amphora-system --from-file=cosign.pub
+```
+
+Then add `--image-signing-public-key=/etc/amphora/signing/cosign.pub` to the manager's arguments and mount
+the ConfigMap at `/etc/amphora/signing`. For a private registry, mount a Docker config Secret into the
+manager and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` must be pinned by digest.
+Verification needs only the key and the registry: no transparency-log entry is required, so it also
+works where the public Sigstore services are unreachable.
 
 ### Verifying a release
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image:
