@@ -38,6 +38,7 @@ import (
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
 	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/ramin-fazli/amphora/internal/imageverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 	amphorawebhook "github.com/ramin-fazli/amphora/internal/webhook"
 	//+kubebuilder:scaffold:imports
@@ -61,6 +62,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
+	var imageSigningKey string
 	var enableHTTP2 bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -79,6 +81,9 @@ func main() {
 	flag.StringVar(&podClientCert, "pod-client-cert", "", "controller client certificate for sidecar-protected pods")
 	flag.StringVar(&podClientKey, "pod-client-key", "", "private key for -pod-client-cert")
 	flag.StringVar(&podCA, "pod-ca", "", "CA bundle pod serving certificates must chain to")
+	flag.StringVar(&imageSigningKey, "image-signing-public-key", "",
+		"PEM public key (cosign) every model image must be signed with. When set, images must be pinned by digest "+
+			"and a deployment whose image signature does not verify never runs")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -156,15 +161,33 @@ func main() {
 		setupLog.Info("model pod TLS enabled", "sidecarImage", podTLSImage, "secret", podTLSSecret)
 	}
 
+	// Typed as the interface so that "off" is a true nil, not a nil pointer.
+	var imageVerifier controller.ImageVerifier
+	if imageSigningKey != "" {
+		keyPEM, err := os.ReadFile(imageSigningKey) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			setupLog.Error(err, "reading -image-signing-public-key")
+			os.Exit(1)
+		}
+		v, err := imageverify.NewFromPEM(keyPEM)
+		if err != nil {
+			setupLog.Error(err, "loading -image-signing-public-key")
+			os.Exit(1)
+		}
+		imageVerifier = v
+		setupLog.Info("model image signature verification enabled", "publicKey", imageSigningKey)
+	}
+
 	if err = (&controller.ModelDeploymentReconciler{
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
 		Scheduler: scheduler.NewScheduler(metrics.Registry),
 
-		EvalProber:   &controller.HTTPEvalProber{TLS: podClientTLS},
-		CanaryRunner: &controller.HTTPCanaryRunner{TLS: podClientTLS},
-		PodTLS:       podTLS,
-		APIReader:    mgr.GetAPIReader(),
+		EvalProber:    &controller.HTTPEvalProber{TLS: podClientTLS},
+		CanaryRunner:  &controller.HTTPCanaryRunner{TLS: podClientTLS},
+		PodTLS:        podTLS,
+		APIReader:     mgr.GetAPIReader(),
+		ImageVerifier: imageVerifier,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ModelDeployment")
 		os.Exit(1)
@@ -181,7 +204,7 @@ func main() {
 	// locally, where no serving certificate exists). Enabled by default so a
 	// deployment is never unintentionally unvalidated.
 	if os.Getenv("ENABLE_WEBHOOKS") != "false" {
-		if err = amphorawebhook.SetupWithManager(mgr); err != nil {
+		if err = amphorawebhook.SetupWithManager(mgr, imageVerifier != nil); err != nil {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
 		}

@@ -104,6 +104,11 @@ type ModelDeploymentReconciler struct {
 	// mgr.GetAPIReader().
 	APIReader client.Reader
 
+	// ImageVerifier, when set, requires every model image to be pinned by
+	// digest and signed by a trusted key before any pod runs it (fails
+	// closed; see ensureImageVerified). Nil turns the check off.
+	ImageVerifier ImageVerifier
+
 	// PodTLS, when enabled, adds the TLS sidecar to cold-created pods and
 	// switches the endpoint and gate probes to https (spec §5).
 	PodTLS *PodTLSConfig
@@ -178,6 +183,11 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// restart cannot let a new one take a node a running one occupies.
 	if err := r.ensureRestored(ctx); err != nil {
 		return ctrl.Result{}, err
+	}
+
+	// No pod may run an image that has not passed verification (when on).
+	if res, stop, err := r.ensureImageVerified(ctx, &md, model); stop || err != nil {
+		return res, err
 	}
 
 	// The scheduler is in memory: after a controller restart it has no record
@@ -326,14 +336,8 @@ func (r *ModelDeploymentReconciler) observedNode(ctx context.Context, md *amphor
 // Traffic stops because status.endpoint is cleared by the non-Serving phase.
 func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model string, cause error) (ctrl.Result, error) {
 	log.FromContext(ctx).Info("evicting: live placement violates current constraints", "model", model, "reason", cause.Error())
-	var owned corev1.PodList
-	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
-		return ctrl.Result{}, fmt.Errorf("listing pods to evict: %w", err)
-	}
-	for i := range owned.Items {
-		if err := r.Delete(ctx, &owned.Items[i], client.GracePeriodSeconds(0)); err != nil && !apierrors.IsNotFound(err) {
-			return ctrl.Result{}, fmt.Errorf("evicting pod %s: %w", owned.Items[i].Name, err)
-		}
+	if err := r.deleteOwnedPods(ctx, md); err != nil {
+		return ctrl.Result{}, err
 	}
 	r.Scheduler.Release(model)
 	md.Status.ActivePod = ""
@@ -341,6 +345,20 @@ func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amp
 		return res, err
 	}
 	return ctrl.Result{RequeueAfter: time.Second}, nil
+}
+
+// deleteOwnedPods force-deletes every pod assigned to md (no drain).
+func (r *ModelDeploymentReconciler) deleteOwnedPods(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
+	var owned corev1.PodList
+	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
+		return fmt.Errorf("listing pods to evict: %w", err)
+	}
+	for i := range owned.Items {
+		if err := r.Delete(ctx, &owned.Items[i], client.GracePeriodSeconds(0)); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("evicting pod %s: %w", owned.Items[i].Name, err)
+		}
+	}
+	return nil
 }
 
 // placementRequestFor derives the Packing Scheduler request from md's spec. An
