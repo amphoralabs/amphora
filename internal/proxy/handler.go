@@ -29,6 +29,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+// Route-path labels and messages used more than once.
+const (
+	pathUnknownModel = "unknown_model"
+	msgUnknownModel  = "unknown model"
+)
+
 // deniedModelLabel replaces the client-controlled model name as the metric
 // label for requests rejected before routing.
 const deniedModelLabel = "-"
@@ -77,6 +83,19 @@ type Config struct {
 	// by the TLS sidecar, spec §5). Without them an https upstream is refused
 	// rather than reached insecurely.
 	UpstreamTLS *UpstreamTLS
+
+	// Audit, when set, receives every access decision for the audit record:
+	// one entry per request, allowed or refused, holding metadata only. A
+	// request is forwarded only once its entry is queued, and by default the
+	// proxy refuses requests (503) while it cannot record them: the queue is
+	// full, or queued entries have gone unwritten for AuditMaxUnwritten.
+	Audit AccessRecorder
+	// AuditMaxUnwritten is how long entries may wait for the store before
+	// new requests are refused. Zero uses DefaultAuditMaxUnwritten.
+	AuditMaxUnwritten time.Duration
+	// AuditFailOpen serves requests the record cannot take instead of
+	// refusing them, counting them in amphora_proxy_audit_unrecorded_requests_total.
+	AuditFailOpen bool
 }
 
 const (
@@ -111,6 +130,11 @@ type Handler struct {
 	requestsTotal    *prometheus.CounterVec
 	warmRouteLatency prometheus.Histogram
 	coldWaitSeconds  prometheus.Histogram
+
+	auditFailures   *prometheus.CounterVec
+	auditUnrecorded prometheus.Counter
+	auditDegraded   prometheus.Gauge
+	auditWarn       logLimiter
 }
 
 // NewHandler builds a Handler, registering its metrics against reg (pass a
@@ -132,6 +156,9 @@ func NewHandler(registry *Registry, notifier WakeupNotifier, cfg Config, reg pro
 	}
 	if cfg.MaxDeferredTotal <= 0 {
 		cfg.MaxDeferredTotal = DefaultMaxDeferredTotal
+	}
+	if cfg.AuditMaxUnwritten <= 0 {
+		cfg.AuditMaxUnwritten = DefaultAuditMaxUnwritten
 	}
 
 	h := &Handler{
@@ -161,10 +188,29 @@ func NewHandler(registry *Registry, notifier WakeupNotifier, cfg Config, reg pro
 			Help:      "Time spent holding a request on the cold/deferred path before the target became warm or timed out.",
 			Buckets:   []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30},
 		}),
+		auditFailures: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: metricsNamespace,
+			Subsystem: metricsSubsystem,
+			Name:      "audit_record_failures_total",
+			Help:      "Access decisions that could not be added to the audit record, by decision.",
+		}, []string{"decision"}),
+		auditUnrecorded: prometheus.NewCounter(prometheus.CounterOpts{
+			Namespace: metricsNamespace,
+			Subsystem: metricsSubsystem,
+			Name:      "audit_unrecorded_requests_total",
+			Help:      "Requests served without an audit entry (only with audit fail-open).",
+		}),
+		auditDegraded: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: metricsNamespace,
+			Subsystem: metricsSubsystem,
+			Name:      "audit_degraded",
+			Help:      "1 while requests cannot be added to the audit record, else 0.",
+		}),
 	}
 
 	if reg != nil {
-		reg.MustRegister(h.requestsTotal, h.warmRouteLatency, h.coldWaitSeconds)
+		reg.MustRegister(h.requestsTotal, h.warmRouteLatency, h.coldWaitSeconds,
+			h.auditFailures, h.auditUnrecorded, h.auditDegraded)
 	}
 
 	return h
@@ -175,7 +221,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	model := r.Header.Get(ModelHeader)
 	tenant := r.Header.Get(TenantHeader)
 	if model == "" {
-		http.Error(w, "missing "+ModelHeader+" header", http.StatusBadRequest)
+		h.deny(w, r, "", tenant, "missing_model", http.StatusBadRequest, "missing "+ModelHeader+" header")
 		return
 	}
 
@@ -185,7 +231,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// The model label is client-controlled, so denied requests are
 			// not labeled with it (bounded metric cardinality).
 			h.requestsTotal.WithLabelValues(deniedModelLabel, "unauthenticated").Inc()
-			http.Error(w, "a verified client certificate is required", http.StatusUnauthorized)
+			h.deny(w, r, model, "", "unauthenticated", http.StatusUnauthorized,
+				"a verified client certificate is required")
 			return
 		}
 		// Same answer for "not yours" and "does not exist": a tenant cannot
@@ -193,7 +240,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if (tenant != "" && tenant != identity) || modelOwner(model) != identity {
 			h.requestsTotal.WithLabelValues(deniedModelLabel, "forbidden").Inc()
 			h.logger.Warn("denied request", "identity", identity, "asserted_tenant", tenant)
-			http.Error(w, "forbidden", http.StatusForbidden)
+			h.deny(w, r, model, identity, "forbidden", http.StatusForbidden, "forbidden")
 			return
 		}
 		tenant = identity
@@ -202,8 +249,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	if target, warm := h.registry.Warm(model); warm {
 		h.warmRouteLatency.Observe(time.Since(start).Seconds())
-		h.requestsTotal.WithLabelValues(model, "warm").Inc()
-		h.tagAndProxy(w, r, target, tenant)
+		if h.admit(w, r, model, tenant, "warm") {
+			h.requestsTotal.WithLabelValues(model, "warm").Inc()
+			h.tagAndProxy(w, r, target, tenant)
+		}
 		return
 	}
 
@@ -215,12 +264,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !h.registry.Synced() {
 			w.Header().Set("Retry-After", "1")
 			h.requestsTotal.WithLabelValues(deniedModelLabel, "starting").Inc()
-			http.Error(w, "proxy is still loading the model list", http.StatusServiceUnavailable)
+			h.deny(w, r, model, tenant, "starting", http.StatusServiceUnavailable, "proxy is still loading the model list")
 			return
 		}
 		if !h.registry.IsKnown(model) {
-			h.requestsTotal.WithLabelValues(deniedModelLabel, "unknown_model").Inc()
-			http.Error(w, "unknown model", http.StatusNotFound)
+			h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnknownModel).Inc()
+			h.deny(w, r, model, tenant, pathUnknownModel, http.StatusNotFound, msgUnknownModel)
 			return
 		}
 	}
@@ -229,7 +278,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.acquireDeferral(model) {
 		w.Header().Set("Retry-After", retryAfterSeconds)
 		h.requestsTotal.WithLabelValues(model, "overloaded").Inc()
-		http.Error(w, "too many requests waiting for this model", http.StatusServiceUnavailable)
+		h.deny(w, r, model, tenant, "overloaded", http.StatusServiceUnavailable, "too many requests waiting for this model")
 		return
 	}
 	defer h.releaseDeferral(model)
@@ -246,18 +295,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	target, err := h.registry.Await(ctx, model)
 	h.coldWaitSeconds.Observe(time.Since(waitStart).Seconds())
 	if errors.Is(err, ErrModelGone) {
-		h.requestsTotal.WithLabelValues(deniedModelLabel, "unknown_model").Inc()
-		http.Error(w, "unknown model", http.StatusNotFound)
+		h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnknownModel).Inc()
+		h.deny(w, r, model, tenant, pathUnknownModel, http.StatusNotFound, msgUnknownModel)
 		return
 	}
 	if err != nil {
 		h.requestsTotal.WithLabelValues(model, "timeout").Inc()
-		http.Error(w, "timed out waiting for model to become available", http.StatusServiceUnavailable)
+		h.deny(w, r, model, tenant, "timeout", http.StatusServiceUnavailable, "timed out waiting for model to become available")
 		return
 	}
 
-	h.requestsTotal.WithLabelValues(model, "cold").Inc()
-	h.tagAndProxy(w, r, target, tenant)
+	if h.admit(w, r, model, tenant, "cold") {
+		h.requestsTotal.WithLabelValues(model, "cold").Inc()
+		h.tagAndProxy(w, r, target, tenant)
+	}
 }
 
 // tagAndProxy attaches cost/audit tags and forwards the request to target.
