@@ -95,8 +95,8 @@ func init() {
 //
 // Returns hijacked=false, err=nil when no matching PausePool currently has
 // an idle pod — this is an expected, retryable outcome (pool cold/
-// exhausted), not an error; there is no cold-create fallback yet (§12
-// follow-up).
+// exhausted), not an error; the caller then falls back to cold-creating a
+// pod.
 func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (podName string, hijacked bool, err error) {
 	if md.Status.ActivePod != "" {
 		var existing corev1.Pod

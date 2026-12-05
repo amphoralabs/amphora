@@ -28,10 +28,10 @@ type WakeupNotifier interface {
 }
 
 // NoopWakeupNotifier logs the wakeup request instead of calling the
-// Controller. The real gRPC wakeup path (§3.2, §10) lands once the
-// Controller's reconcile/hijack logic exists (currently a deliberately
-// deferred TODO stub); this stand-in lets the proxy's routing/deferral
-// behavior be built and tested independently of that work.
+// Controller. Nothing scales to zero, so the Controller already places every
+// ModelDeployment on its own (the proxy learns about warm models by watching
+// ModelDeployment status); a proxy -> controller wakeup call is deliberately
+// not built.
 type NoopWakeupNotifier struct {
 	Logger *slog.Logger
 }
