@@ -89,7 +89,7 @@ func newAuditFixture(t *testing.T, cfg Config, maxPending int, offset time.Durat
 	}))
 	t.Cleanup(upstream.Close)
 	registry := NewRegistry()
-	registry.MarkWarm(Target{Model: auditModel, Tenant: "team-a", Upstream: upstream.URL})
+	registry.MarkWarm(Target{Model: auditModel, Tenant: tenantA, Upstream: upstream.URL})
 	cfg.Audit = f.rec
 	f.h = NewHandler(registry, nil, cfg, prometheus.NewRegistry(), nil)
 	return f
@@ -106,7 +106,7 @@ func (f *auditFixture) send(model string) *httptest.ResponseRecorder {
 	if model != "" {
 		req.Header.Set(ModelHeader, model)
 	}
-	req.Header.Set(TenantHeader, "team-a")
+	req.Header.Set(TenantHeader, tenantA)
 	rr := httptest.NewRecorder()
 	f.h.ServeHTTP(rr, req)
 	return rr
@@ -127,7 +127,7 @@ func (f *auditFixture) entries() []audit.Entry {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	var out []audit.Entry
+	out := make([]audit.Entry, 0, len(names))
 	for _, n := range names {
 		data, err := f.store.Get(ctx, n)
 		if err != nil {
@@ -160,7 +160,7 @@ func TestAuditRecordsEveryRequestAsMetadata(t *testing.T) {
 		t.Fatalf("got %d access entries, want 2: %+v", len(got), got)
 	}
 	allow, deny := got[0], got[1]
-	if allow.Decision != decisionAllow || allow.Reason != "warm" || allow.Subject != auditModel || allow.Actor != "team-a" {
+	if allow.Decision != decisionAllow || allow.Reason != "warm" || allow.Subject != auditModel || allow.Actor != tenantA {
 		t.Errorf("allow entry = %+v", allow)
 	}
 	if allow.Details["path"] != "/v1/completions" || allow.Details["method"] != http.MethodPost ||
@@ -217,8 +217,9 @@ func TestAuditRefusesRequestsWhileTheRecordIsBehind(t *testing.T) {
 	if v := testutil.ToFloat64(f.h.auditDegraded); v != 0 {
 		t.Fatalf("audit_degraded = %v after recovery, want 0", v)
 	}
-	var got []string
-	for _, e := range f.entries() {
+	entries := f.entries()
+	got := make([]string, 0, len(entries))
+	for _, e := range entries {
 		got = append(got, e.Decision+"/"+e.Reason)
 	}
 	if want := "deny/audit_unavailable deny/missing_model allow/warm"; strings.Join(got, " ") != want {
