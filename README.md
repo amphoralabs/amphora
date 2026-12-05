@@ -460,7 +460,7 @@ a properly sized pool, and a regression test pins the reuse.
 - [ ] **Phase 3** — Audit trail (WORM), eval/regression gate, multi-cluster orchestrator
   - [x] Eval gate: fail-closed health probe (#16) and exact-match canaries (#19)
   - [x] Tamper-evident audit record of every proxy and controller decision, on S3 Object Lock
-        (#55, #56, #57)
+        (#55, #56, #57, #58)
   - [ ] Other matchers (embedding similarity, judge model), multi-cluster
 - [ ] **Phase 4** — Cost-aware routing, predictive pre-warming, security review, GA hardening
 - [ ] **Not yet scheduled** — container configuration (args, env, volumes) for serving pods, real-GPU validation of resource requests, storage/streaming
