@@ -128,7 +128,7 @@ var _ = Describe("Audit record of controller decisions", func() {
 		Expect(report.OK()).To(BeTrue(), "audit record does not verify: %+v", report)
 		names, err := store.List(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		var out []audit.Entry
+		out := make([]audit.Entry, 0, len(names))
 		for _, n := range names {
 			data, err := store.Get(ctx, n)
 			Expect(err).NotTo(HaveOccurred())

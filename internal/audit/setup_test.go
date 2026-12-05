@@ -26,6 +26,11 @@ import (
 	"time"
 )
 
+const (
+	flagAuditDir = "-audit-dir"
+	flagAuditKey = "-audit-signing-key"
+)
+
 func TestChainID(t *testing.T) {
 	start := time.Date(2026, 12, 5, 10, 4, 5, 0, time.FixedZone("x", 3600))
 	got := ChainID("controller", "amphora-controller-manager-7d9f/x:y", start)
@@ -64,18 +69,18 @@ func TestFlagsOpen(t *testing.T) {
 		t.Fatalf("no flags: Open = %v, %v; want off", rec, err)
 	}
 	for _, args := range [][]string{
-		{"-audit-dir", records},
+		{flagAuditDir, records},
 		{"-audit-s3-bucket", "b"},
-		{"-audit-signing-key", keyFile},
-		{"-audit-signing-key", keyFile, "-audit-dir", records, "-audit-s3-bucket", "b"},
-		{"-audit-signing-key", filepath.Join(dir, "missing.key"), "-audit-dir", records},
+		{flagAuditKey, keyFile},
+		{flagAuditKey, keyFile, flagAuditDir, records, "-audit-s3-bucket", "b"},
+		{flagAuditKey, filepath.Join(dir, "missing.key"), flagAuditDir, records},
 	} {
 		if rec, err := parse(args...).Open(context.Background(), "controller"); rec != nil || err == nil {
 			t.Errorf("Open(%v) = %v, %v; want an error", args, rec, err)
 		}
 	}
 
-	rec, err := parse("-audit-signing-key", keyFile, "-audit-dir", records).Open(context.Background(), "controller")
+	rec, err := parse(flagAuditKey, keyFile, flagAuditDir, records).Open(context.Background(), "controller")
 	if err != nil {
 		t.Fatal(err)
 	}
