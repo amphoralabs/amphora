@@ -36,14 +36,14 @@ func TestKeygenAndVerify(t *testing.T) {
 	dir := t.TempDir()
 	prefix := filepath.Join(dir, "audit")
 	var out, errOut bytes.Buffer
-	if code := run([]string{"keygen", flagOut, prefix}, &out, &errOut); code != 0 {
+	if code := run([]string{cmdKeygen, flagOut, prefix}, &out, &errOut); code != 0 {
 		t.Fatalf("keygen exit %d: %s", code, errOut.String())
 	}
-	if code := run([]string{"keygen", flagOut, prefix}, &out, &errOut); code == 0 {
+	if code := run([]string{cmdKeygen, flagOut, prefix}, &out, &errOut); code == 0 {
 		t.Fatal("keygen overwrote an existing key")
 	}
 
-	privPEM, err := os.ReadFile(prefix + ".key")
+	privPEM, err := os.ReadFile(prefix + keyExt)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestKeygenAndVerify(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := run([]string{"verify", flagDir, records, "-public-key", prefix + ".pub"}, &out, &errOut); code != 0 {
+	if code := run([]string{cmdVerify, flagDir, records, "-public-key", prefix + pubExt}, &out, &errOut); code != 0 {
 		t.Fatalf("verify exit %d: %s%s", code, out.String(), errOut.String())
 	}
 	if !strings.Contains(out.String(), "OK proxy.p1.1: 3 entries") {
@@ -72,11 +72,11 @@ func TestKeygenAndVerify(t *testing.T) {
 	}
 
 	other := filepath.Join(dir, "other")
-	if code := run([]string{"keygen", flagOut, other}, &out, &errOut); code != 0 {
+	if code := run([]string{cmdKeygen, flagOut, other}, &out, &errOut); code != 0 {
 		t.Fatal("keygen failed")
 	}
 	out.Reset()
-	if code := run([]string{"verify", flagDir, records, "-public-key", other + ".pub"}, &out, &errOut); code != 1 {
+	if code := run([]string{cmdVerify, flagDir, records, "-public-key", other + pubExt}, &out, &errOut); code != 1 {
 		t.Fatalf("verify with the wrong key exit %d, want 1: %s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "FAILED") {
@@ -86,7 +86,7 @@ func TestKeygenAndVerify(t *testing.T) {
 
 func TestUsageErrors(t *testing.T) {
 	var out, errOut bytes.Buffer
-	for _, args := range [][]string{nil, {"nope"}, {"verify"}, {"verify", flagDir, "x"}} {
+	for _, args := range [][]string{nil, {"nope"}, {cmdVerify}, {cmdVerify, flagDir, "x"}} {
 		if code := run(args, &out, &errOut); code != 2 {
 			t.Errorf("run(%v) exit %d, want 2", args, code)
 		}

@@ -329,15 +329,16 @@ func TestConcurrentRecordAndFlush(t *testing.T) {
 }
 
 func TestDirStoreIsCreateOnly(t *testing.T) {
+	const object = "c/000000000000.json"
 	s := DirStore{Root: t.TempDir()}
 	ctx := context.Background()
-	if err := s.Put(ctx, "c/000000000000.json", []byte("a")); err != nil {
+	if err := s.Put(ctx, object, []byte("a")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Put(ctx, "c/000000000000.json", []byte("a")); err != nil {
+	if err := s.Put(ctx, object, []byte("a")); err != nil {
 		t.Fatalf("identical retry = %v, want nil", err)
 	}
-	if err := s.Put(ctx, "c/000000000000.json", []byte("b")); !errors.Is(err, ErrConflict) {
+	if err := s.Put(ctx, object, []byte("b")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("overwrite = %v, want ErrConflict", err)
 	}
 	for _, bad := range []string{"", "../x", "/abs"} {

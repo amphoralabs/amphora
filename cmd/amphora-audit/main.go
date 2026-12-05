@@ -35,6 +35,13 @@ import (
 	"github.com/ramin-fazli/amphora/internal/audit"
 )
 
+const (
+	cmdKeygen = "keygen"
+	cmdVerify = "verify"
+	keyExt    = ".key"
+	pubExt    = ".pub"
+)
+
 type keyFiles []string
 
 func (k *keyFiles) String() string     { return strings.Join(*k, ",") }
@@ -50,9 +57,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
-	case "keygen":
+	case cmdKeygen:
 		return keygen(args[1:], stdout, stderr)
-	case "verify":
+	case cmdVerify:
 		return verify(args[1:], stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q (want keygen or verify)\n", args[0])
@@ -61,7 +68,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func keygen(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
+	fs := flag.NewFlagSet(cmdKeygen, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	out := fs.String("out", "audit", "file prefix: writes <prefix>.key (private) and <prefix>.pub")
 	if err := fs.Parse(args); err != nil {
@@ -72,11 +79,11 @@ func keygen(args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := writeNew(*out+".key", priv, 0o600); err != nil {
+	if err := writeNew(*out+keyExt, priv, 0o600); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	if err := writeNew(*out+".pub", pub, 0o644); err != nil {
+	if err := writeNew(*out+pubExt, pub, 0o644); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -99,7 +106,7 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 }
 
 func verify(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs := flag.NewFlagSet(cmdVerify, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("dir", "", "directory holding the audit segments")
 	var keys keyFiles
