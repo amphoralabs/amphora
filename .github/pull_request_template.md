@@ -16,7 +16,14 @@
 ## Checklist
 
 - [ ] `make lint` and `make test` pass locally
-- [ ] If this touches tenancy/isolation enforcement, the admission webhook, or RBAC scope, a
-      second reviewer familiar with the threat model (§5 of the Technical Specification) has
-      reviewed this PR
+- [ ] If this is a security-relevant change (see CONTRIBUTING.md), it has the
+      `security-relevant` label, a test showing it fails closed, and the section below filled in
 - [ ] No secrets/credentials committed
+
+## Threat-model check (security-relevant changes only)
+
+<!-- Delete this section if the change is not security-relevant. -->
+
+- **What could go wrong:** <!-- e.g. a tenant reaches another tenant's model; an untested model is promoted -->
+- **Why it fails closed:** <!-- what happens on error, timeout, or missing data -->
+- **Test that proves it:** <!-- test name -->

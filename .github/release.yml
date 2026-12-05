@@ -1,0 +1,8 @@
+changelog:
+  categories:
+    - title: Security-relevant changes
+      labels:
+        - security-relevant
+    - title: Other changes
+      labels:
+        - "*"
