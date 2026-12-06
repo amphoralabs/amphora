@@ -179,6 +179,10 @@ build-proxy: fmt vet ## Build proxy binary.
 build-audit: fmt vet ## Build the amphora-audit CLI (key generation, record verification).
 	go build -o bin/amphora-audit ./cmd/amphora-audit
 
+.PHONY: build-modelverify
+build-modelverify: fmt vet ## Build the modelverify CLI (checks model files against an OpenSSF model signature).
+	go build -o bin/modelverify ./cmd/modelverify
+
 .PHONY: run
 run: manifests generate fmt vet ## Run a controller from your host (webhooks off: no serving cert locally).
 	ENABLE_WEBHOOKS=false go run ./cmd/main.go

@@ -1,0 +1,94 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	ms "github.com/ramin-fazli/amphora/internal/modelverify/modelsigntest"
+)
+
+const weights = "model.safetensors"
+
+func TestRun(t *testing.T) {
+	key := ms.NewKey(t)
+	other := ms.NewKey(t)
+	files := map[string]string{weights: "tensor bytes", "config.json": "{}"}
+	signed := ms.WriteFiles(t, files)
+	sig := ms.SignDir(t, key, "tiny", signed)
+
+	tampered := ms.WriteFiles(t, map[string]string{weights: "evil", "config.json": "{}"})
+
+	aux := t.TempDir()
+	write := func(name string, data []byte) string {
+		p := filepath.Join(aux, name)
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	keyFile := write("model.pub", key.PublicPEM)
+	otherKeyFile := write("other.pub", other.PublicPEM)
+	sigFile := write("model.sig", sig)
+
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantCode   int
+		wantResult string
+	}{
+		{"verified", []string{"-model-dir", signed, "-signature", sigFile, "-public-key", keyFile},
+			exitVerified, "verified"},
+		{"tampered files refused", []string{"-model-dir", tampered, "-signature", sigFile, "-public-key", keyFile},
+			exitRefused, "refused"},
+		{"untrusted key refused", []string{"-model-dir", signed, "-signature", sigFile, "-public-key", otherKeyFile},
+			exitRefused, "refused"},
+		{"missing signature is an error", []string{"-model-dir", signed, "-signature",
+			filepath.Join(aux, "absent.sig"), "-public-key", keyFile}, exitError, "error"},
+		{"missing flags", []string{"-model-dir", signed}, exitError, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), tc.args, &stdout, &stderr)
+			if code != tc.wantCode {
+				t.Fatalf("exit %d, want %d; stderr: %s", code, tc.wantCode, stderr.String())
+			}
+			if tc.wantResult == "" {
+				return
+			}
+			out := stderr.Bytes()
+			if code == exitVerified {
+				out = stdout.Bytes()
+			}
+			var rep report
+			if err := json.Unmarshal(out, &rep); err != nil {
+				t.Fatalf("output %q is not one JSON report: %v", out, err)
+			}
+			if rep.Result != tc.wantResult {
+				t.Fatalf("result %q, want %q (%+v)", rep.Result, tc.wantResult, rep)
+			}
+			if code == exitVerified && (rep.Model != "tiny" || rep.Files != len(files) || rep.Digest == "") {
+				t.Fatalf("report %+v lacks the verified model's name, file count or digest", rep)
+			}
+		})
+	}
+}
