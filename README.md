@@ -302,6 +302,17 @@ MinIO server):
   `amphora-audit verify` checks a record independently and reports any segment that was overwritten,
   marked deleted or not locked. Failures to queue an entry are counted in
   `amphora_controller_audit_record_failures_total` and `amphora_proxy_audit_record_failures_total`.
+
+  `amphora-audit report` (same `-dir` or `-s3-*` flags and `-public-key` as `verify`) verifies the
+  record and then reports what it shows, for everything or one `-namespace` or `-deployment`, over an
+  optional `-since`/`-until` period: whether the record verified (chain by chain), every decision
+  about each deployment in time order (versions promoted, with the checks they passed and the model
+  files' digest; versions refused, rolled back or paused; traffic shares during a rollout; operator
+  approvals), requests per model through the proxy (allowed, refused by reason, callers, and how many
+  callers' tenant came from the header rather than a certificate) and the pod gate's decisions
+  (counts, and every refusal in full). `-format markdown` (default) is for people, `-format json` for
+  tools; `-o` writes to a file. A record that does not verify still gets a report, which says so on
+  top and marks every decision read from a damaged chain *unverified*, and the command exits 1.
 - **Model-pod egress policy**: `config/networkpolicy/model-pod-egress.yaml` blocks every outbound
   connection from model pods and idle pause-pool pods (DNS included), so a compromised or malicious
   model image cannot send data out or fetch more code. Serving, the eval gate and health probes
@@ -509,6 +520,9 @@ Anyone with `audit.pub` and read access can check the record:
 
 ```bash
 amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub
+# what the record shows for one namespace over a quarter, after verifying it
+amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
+  -namespace team-a -since 2026-01-01 -until 2026-04-01 -o team-a-q1.md
 ```
 
 `make build-audit` builds `amphora-audit`.
@@ -537,7 +551,7 @@ make lint        # golangci-lint
 make kustomize-check   # config/default must build, with no dangling references
 make test-deploy       # installs the shipped manifests with a real cert-manager (needs network)
 make test-objectlock   # audit store tests against a throwaway MinIO server (needs Docker)
-make build-audit       # the amphora-audit CLI (key generation, record verification)
+make build-audit       # the amphora-audit CLI (key generation, record verification, reports)
 ```
 
 `make test-e2e` uses its own kubeconfig under `bin/` and refuses to run against any other
@@ -624,7 +638,7 @@ a properly sized pool, and a regression test pins the reuse.
   - [x] Eval gate: fail-closed health probe (#16), exact-match canaries (#19), normalized, contains,
     regex, numeric and JSON matching with an optional pass threshold
   - [x] Tamper-evident audit record of every proxy and controller decision, on S3 Object Lock
-        (#55, #56, #57, #58)
+        (#55, #56, #57, #58), and an activity report generated from the verified record
   - [x] Safe replacement of a serving model's changed spec (#66) and gradual rollout with automatic
         rollback on failed requests
   - [ ] Other matchers (embedding similarity, judge model), multi-cluster

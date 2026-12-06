@@ -34,6 +34,7 @@ import (
 	"time"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 )
 
 // The checker contract (version CheckerAPIVersion). A checker is an HTTP
@@ -64,8 +65,8 @@ const (
 	reasonCheckerPassed = "CheckerPassed"
 	reasonCheckerFailed = "CheckerFailed"
 
-	auditDetailChecker         = "checker"
-	auditDetailCheckerSummary  = "checkerSummary"
+	auditDetailChecker         = audit.DetailChecker
+	auditDetailCheckerSummary  = audit.DetailCheckerSummary
 	auditDetailCheckerScore    = "checkerScore"
 	auditDetailCheckerExchange = "checkerExchange"
 )

@@ -61,7 +61,7 @@ const (
 
 // Audit entry fields for pod gate decisions.
 const (
-	auditKindPodAdmission = "pod.admission"
+	auditKindPodAdmission = audit.KindPodAdmission
 	auditActorAdmission   = "admission"
 	decisionAllow         = "allow"
 	decisionDeny          = "deny"

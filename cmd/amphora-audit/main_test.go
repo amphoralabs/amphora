@@ -19,6 +19,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,7 @@ const (
 	flagPublicKey = "-public-key"
 	testChain     = "proxy.p1.1"
 	recordsDir    = "records"
+	testKeyFile   = "k.pub"
 )
 
 func TestKeygenAndVerify(t *testing.T) {
@@ -91,10 +93,78 @@ func TestUsageErrors(t *testing.T) {
 	var out, errOut bytes.Buffer
 	for _, args := range [][]string{
 		nil, {"nope"}, {cmdVerify}, {cmdVerify, flagDir, "x"},
-		{cmdVerify, flagDir, "x", "-s3-bucket", "b", flagPublicKey, "k.pub"},
+		{cmdVerify, flagDir, "x", "-s3-bucket", "b", flagPublicKey, testKeyFile},
+		{cmdReport}, {cmdReport, flagDir, "x", flagPublicKey, testKeyFile, "-since", "yesterday"},
+		{cmdReport, flagDir, "x", flagPublicKey, testKeyFile, "-deployment", "no-namespace"},
+		{cmdReport, flagDir, "x", flagPublicKey, testKeyFile, "-format", "pdf"},
 	} {
 		if code := run(args, &out, &errOut); code != 2 {
 			t.Errorf("run(%v) exit %d, want 2", args, code)
 		}
+	}
+}
+
+func TestReport(t *testing.T) {
+	dir := t.TempDir()
+	prefix := filepath.Join(dir, "audit")
+	other := filepath.Join(dir, "other")
+	var out, errOut bytes.Buffer
+	for _, p := range []string{prefix, other} {
+		if code := run([]string{cmdKeygen, flagOut, p}, &out, &errOut); code != 0 {
+			t.Fatalf("keygen exit %d: %s", code, errOut.String())
+		}
+	}
+	privPEM, err := os.ReadFile(prefix + keyExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := audit.ParsePrivateKey(privPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := filepath.Join(dir, recordsDir)
+	r, err := audit.NewRecorder(audit.Config{Chain: testChain, Key: priv, Store: audit.DirStore{Root: records}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Record(audit.Event{Kind: audit.KindDeploymentPhase, Subject: "team-a/llm", Decision: "Serving",
+		Reason: audit.ReasonEvalGatePassed, Details: map[string]string{audit.DetailPod: "llm-serve"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Reset()
+	if code := run([]string{cmdReport, flagDir, records, flagPublicKey, prefix + pubExt, "-since", "2020-01-01"},
+		&out, &errOut); code != 0 {
+		t.Fatalf("report exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "**Verified.**") || !strings.Contains(out.String(), "### team-a/llm") {
+		t.Fatalf("report = %s", out.String())
+	}
+
+	jsonFile := filepath.Join(dir, "report.json")
+	if code := run([]string{cmdReport, flagDir, records, flagPublicKey, prefix + pubExt, "-format", formatJSON,
+		"-o", jsonFile}, &out, &errOut); code != 0 {
+		t.Fatalf("json report exit %d: %s", code, errOut.String())
+	}
+	data, err := os.ReadFile(jsonFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep audit.ActivityReport
+	if err := json.Unmarshal(data, &rep); err != nil || !rep.Verified || rep.Deployments[0].Promotions != 1 {
+		t.Fatalf("json report %+v (%v)", rep, err)
+	}
+
+	// Fail closed: a record that does not verify still gets a report, which
+	// says so, and the command fails.
+	out.Reset()
+	if code := run([]string{cmdReport, flagDir, records, flagPublicKey, other + pubExt}, &out, &errOut); code != 1 {
+		t.Fatalf("report with the wrong key exit %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "**FAILED.**") {
+		t.Fatalf("report = %s", out.String())
 	}
 }

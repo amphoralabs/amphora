@@ -72,7 +72,7 @@ func recordChain(t *testing.T, priv ed25519.PrivateKey, store Store) {
 		t.Fatal(err)
 	}
 	for i := range 10 {
-		if err := r.Record(Event{Kind: kindAccess, Subject: testSubject, Actor: "team-a", Decision: decAllow,
+		if err := r.Record(Event{Kind: kindAccess, Subject: testSubject, Actor: teamA, Decision: decAllow,
 			Details: map[string]string{"status": fmt.Sprint(200 + i)}}); err != nil {
 			t.Fatal(err)
 		}

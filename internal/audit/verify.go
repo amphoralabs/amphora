@@ -28,23 +28,24 @@ import (
 
 // ChainReport is the verification result of one chain.
 type ChainReport struct {
-	Chain    string
-	Segments int
-	Entries  int
+	Chain    string `json:"chain"`
+	Segments int    `json:"segments"`
+	Entries  int    `json:"entries"`
 	// FirstTime and LastTime are the times of the first and last entry read.
-	FirstTime, LastTime string
+	FirstTime string `json:"firstTime"`
+	LastTime  string `json:"lastTime"`
 	// Stopped is true when the chain ends with a KindChainStop entry: its
 	// writer shut down cleanly and nothing after it can be missing.
-	Stopped bool
+	Stopped bool `json:"stopped"`
 	// Problems lists every check that failed. Empty means the chain is intact.
-	Problems []string
+	Problems []string `json:"problems,omitempty"`
 }
 
 // Report is the verification result of a whole store.
 type Report struct {
-	Chains []ChainReport
+	Chains []ChainReport `json:"chains"`
 	// Problems are failures not tied to one chain (unreadable objects).
-	Problems []string
+	Problems []string `json:"problems,omitempty"`
 }
 
 // OK reports whether every chain verified with no problem.
@@ -70,6 +71,13 @@ func (r Report) OK() bool {
 // Problems are reported, not returned as errors;
 // an error means the store itself could not be read.
 func Verify(ctx context.Context, store Store, trusted []ed25519.PublicKey) (Report, error) {
+	return VerifyEach(ctx, store, trusted, nil)
+}
+
+// VerifyEach is Verify, also passing every entry it reads to visit (when
+// not nil), in chain order. An entry is passed whether or not its chain
+// verifies: check the Report before relying on it.
+func VerifyEach(ctx context.Context, store Store, trusted []ed25519.PublicKey, visit func(Entry)) (Report, error) {
 	keys := map[string]ed25519.PublicKey{}
 	for _, k := range trusted {
 		keys[KeyID(k)] = k
@@ -101,7 +109,7 @@ func Verify(ctx context.Context, store Store, trusted []ed25519.PublicKey) (Repo
 	}
 	sort.Strings(chains)
 	for _, c := range chains {
-		cr, err := verifyChain(ctx, store, c, byChain[c], keys)
+		cr, err := verifyChain(ctx, store, c, byChain[c], keys, visit)
 		if err != nil {
 			return Report{}, err
 		}
@@ -110,7 +118,8 @@ func Verify(ctx context.Context, store Store, trusted []ed25519.PublicKey) (Repo
 	return report, nil
 }
 
-func verifyChain(ctx context.Context, store Store, chain string, names []string, keys map[string]ed25519.PublicKey) (ChainReport, error) {
+func verifyChain(ctx context.Context, store Store, chain string, names []string, keys map[string]ed25519.PublicKey,
+	visit func(Entry)) (ChainReport, error) {
 	cr := ChainReport{Chain: chain}
 	problem := func(format string, args ...any) { cr.Problems = append(cr.Problems, fmt.Sprintf(format, args...)) }
 	sort.Strings(names)
@@ -175,6 +184,9 @@ func verifyChain(ctx context.Context, store Store, chain string, names []string,
 			}
 			cr.LastTime = e.Time
 			cr.Entries++
+			if visit != nil {
+				visit(e)
+			}
 			nextSeq = e.Seq + 1
 			prev = e.Hash
 			last = &seg.Entries[j]

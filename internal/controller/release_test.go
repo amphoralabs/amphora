@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"time"
@@ -32,6 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/imageverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
@@ -298,6 +300,50 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		reconcileOnce()
 		Expect(get().Status.ActivePod).To(Equal(candidate))
 	})
+	It("is reported from the controller's own audit record", func() {
+		pub, priv := mustAuditKey()
+		store := audit.DirStore{Root: GinkgoT().TempDir()}
+		rec, err := audit.NewRecorder(audit.Config{Chain: "controller.report-test", Key: priv, Store: store})
+		Expect(err).NotTo(HaveOccurred())
+		serve("rel-report", 80000)
+		reconciler.Audit = rec
+
+		By("a new version that fails, then one that passes")
+		gen := changeSpec(newImageSpec)
+		candidate := fmt.Sprintf("%s-serve-%d", mdKey.Name, gen)
+		prober.err = errors.New("unhealthy")
+		reconcileOnce()
+		candidateReady(candidate)
+		reconcileOnce()
+		prober.err = nil
+		retryNow()
+		reconcileOnce()
+		candidateReady(candidate)
+		reconcileOnce()
+		Expect(get().Status.ActivePod).To(Equal(candidate))
+		Expect(rec.Close(ctx)).To(Succeed())
+
+		r, err := audit.BuildReport(ctx, store, []ed25519.PublicKey{pub},
+			audit.ReportScope{Deployment: testNamespace + "/" + mdKey.Name}, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Verified).To(BeTrue())
+		Expect(r.Deployments).To(HaveLen(1))
+		d := r.Deployments[0]
+		Expect(d.Promotions).To(Equal(1), "the release (the first promotion happened before recording)")
+		Expect(d.Stopped).To(Equal(1), "the failed attempt")
+		whats := make([]string, 0, len(d.Events))
+		for _, e := range d.Events {
+			whats = append(whats, e.What)
+		}
+		Expect(whats).To(ContainElements(audit.WhatRolledBack, audit.WhatPromoted))
+		for _, e := range d.Events {
+			if e.What == audit.WhatPromoted {
+				Expect(e.Summary).To(ContainSubstring(candidate + " took traffic, replacing " + mdKey.Name + "-serve"))
+				Expect(e.Image).To(Equal(newImage))
+			}
+		}
+	})
+
 	Context("with spec.rollout", func() {
 		var traffic *fakeTraffic
 		const replica = "proxy-1"
@@ -464,4 +510,15 @@ func (f *fakeTraffic) ReadNext(context.Context, string) (map[string]TrafficCount
 		out[k] = v
 	}
 	return out, nil
+}
+
+// mustAuditKey returns a fresh audit signing key.
+func mustAuditKey() (ed25519.PublicKey, ed25519.PrivateKey) {
+	privPEM, pubPEM, err := audit.GenerateKey()
+	Expect(err).NotTo(HaveOccurred())
+	priv, err := audit.ParsePrivateKey(privPEM)
+	Expect(err).NotTo(HaveOccurred())
+	pub, err := audit.ParsePublicKey(pubPEM)
+	Expect(err).NotTo(HaveOccurred())
+	return pub, priv
 }
