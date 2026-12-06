@@ -1,0 +1,19 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: mutating-webhook-configuration
+webhooks:
+- name: mpod.amphora.sh
+  namespaceSelector:
+    matchLabels:
+      amphora.amphora.sh/gate: enforce
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: validating-webhook-configuration
+webhooks:
+- name: vpod.amphora.sh
+  namespaceSelector:
+    matchLabels:
+      amphora.amphora.sh/gate: enforce

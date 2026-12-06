@@ -1,0 +1,23 @@
+# Blocks all outbound connections from every pod in a namespace under the pod
+# gate (amphora.amphora.sh/gate=enforce), for model servers Amphora does not
+# run (spec §5 Information disclosure). The same reasoning as
+# model-pod-egress.yaml applies: serving needs no outbound connections, and
+# replies to inbound ones are still allowed.
+#
+#   kubectl apply -n <enforced-namespace> -f config/networkpolicy/gated-namespace-egress.yaml
+#
+# It selects every pod in the namespace. A pod that must reach something (for
+# example KServe's storage initializer fetching a model from a bucket) needs an
+# extra NetworkPolicy allowing exactly that destination: policies are additive.
+# It only has effect if the cluster's CNI enforces NetworkPolicy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amphora-gated-namespace-egress
+  labels:
+    app.kubernetes.io/name: amphora
+spec:
+  podSelector: {}
+  policyTypes:
+  - Egress
+  egress: []
