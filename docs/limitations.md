@@ -1,0 +1,84 @@
+# Known limitations
+
+What Amphora does not do, or does only partly, today.
+
+
+- **No real-GPU validation.** The e2e uses a stub model server and maps the `nvidia`
+  RuntimeClass to `runc`. MIG, time-slicing, and vLLM behavior are untested.
+- **GPU allocation is opt-in and unvalidated on real hardware.** `spec.resources` on `ModelDeployment`
+  and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
+  `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
+  Without it the pods request nothing, `gpuFraction` is placement policy only, and the admission
+  webhook warns. Resources are immutable on a running pod, so a deployment hijacks a pool pod only
+  when the resources are identical; otherwise it cold-creates. Set requests equal to limits (and
+  cpu and memory) for Guaranteed QoS. A pod the kubelet rejects (resource unavailable) is kept 30s
+  as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
+  Tested with a fake extended resource on envtest only; no real GPU or device plugin was involved.
+- **A model is configured entirely by its image.** `ModelDeployment` exposes only `image` (plus
+  tenancy, placement and gate settings): no command-line arguments, environment, volumes, resources
+  or service account. A hijacked pod's container spec is immutable, so these cannot be injected at
+  hijack time. A server such as vLLM therefore needs a derived image with its arguments and weights
+  baked in. Private registries work only through `imagePullSecrets` on the tenant namespace's
+  `default` ServiceAccount, which the pods use.
+- **Residency depends on node labels and is narrow.** Nodes must carry
+  `topology.kubernetes.io/region`; without it, region-constrained deployments stay `Pending`.
+  Eviction when a deployment drifts out of region is abrupt (no drain), and only
+  `ModelDeployment` placement is covered (there is no failover across clusters).
+- **Scheduler state is in memory.** After a controller restart (or a new leader), the scheduler's
+  placements are rebuilt from the cluster before the first placement decision: every running
+  deployment is re-adopted at the node its pod actually occupies, validated against the same
+  tenancy, region and capacity rules, and one that no longer fits is evicted and re-placed. The
+  state itself is not persisted, so this relies on pod labels and node state being readable, and
+  there is no handoff of scheduler state between replicas.
+- **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
+  judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
+- **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
+  namespaces, so a pause pod created for one tenant can never be hijacked for another; size
+  `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
+- **Transport to model pods is plaintext unless the TLS sidecar is enabled** (it is opt-in and
+  needs cert-manager and a per-namespace serving certificate). With it, identity is **per tenant
+  namespace, not per pod**: a compromised pod holds its namespace's serving key and can impersonate
+  that tenant's other pods (never another tenant's, and the proxy only routes a tenant's models to
+  that tenant). It also adds a loopback hop and a small container per pod. The controller and
+  scheduler share a process and proxy <-> controller goes through the Kubernetes API, so there is
+  no further internal hop to secure.
+- **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
+  calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
+  attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
+- **Image verification is key-based only.** One public key is trusted; keyless (certificate identity)
+  signatures, several keys, and cosign's older `.sig` tag format are not supported. Only the model
+  image is checked, not the pause image of pool pods or the TLS sidecar image. An image is checked
+  when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
+  that already passed until its spec changes. Registry credentials come from the manager's Docker config
+  (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
+- **Pod gate limits.** Whoever can change a namespace's labels and annotations can turn the gate off or
+  widen its regions for that namespace: keep that to cluster administrators. Regions are checked when a
+  pod is admitted; a node whose region label changes later does not evict pods already running on it
+  (deployments Amphora runs are evicted and re-placed). The gate does not route their traffic through
+  the proxy. For model files it checks what a pod declares and that nothing in the pod can change those
+  files after the check; which files the server actually loads is its own configuration, and a volume
+  that something outside the pod can write to (a shared claim, NFS) can change after the check.
+- **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
+  certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
+  are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the
+  pod, but another workload that can write to the same volume could change files afterwards, so give
+  only the publishing process write access. Serving pods are bound to a node directly (no scheduler),
+  so the claim must already be bound and reachable from that node (for example a ReadOnlyMany or
+  ReadWriteMany network volume); a `WaitForFirstConsumer` claim that is not yet bound never binds.
+  The init container runs as UID 65532, so the files must be readable by it.
+- **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
+  holding it can sign new segments, though not change ones already locked in the bucket. A chain that
+  ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
+  missing its last entries, and verification says so. The proxy records its decision to forward a
+  request, not the model's response or its status code. Queued entries are held in memory: size
+  `--audit-max-pending` for your request rate (the default, 100,000 entries, covers 5 minutes at about
+  330 requests per second). `--audit-dir` writes to a local directory with no protection against
+  deletion; use it for testing only.
+- **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
+  the model's namespace. A single client certificate cannot span several tenants.
+- cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
+  only by `make test-deploy` against cert-manager v1.21.2 (pinned, fetched over the network); the
+  main e2e mints its own certificates.
+- The shipped install (`config/samples/podtls`: manager, proxy, webhook, PKI, TLS sidecar) is
+  deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
+  with no real GPU. Every tagged release repeats that install against its published images.

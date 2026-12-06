@@ -62,7 +62,7 @@ Be respectful and constructive. Maintainers may close issues/PRs that are abusiv
    or touches a release.
 2. Push a `vX.Y.Z` tag (a tag with a hyphen, such as `v0.1.0-alpha.1`, is published as a
    pre-release). The workflow pushes `amphora`, `amphora-proxy`, `amphora-podtls` and `amphora-modelverify` to ghcr.io,
-   signs each keylessly, **verifies its own signature with the command the README documents**, and
+   signs each keylessly, **verifies its own signature with the command [docs/install.md](docs/install.md#verifying-a-release) documents**, and
    attaches one CycloneDX SBOM per image to the GitHub release.
 3. **First release only, and by hand:** GHCR creates every new package *private*, and there is no API
    to change that. An organization owner must open each package (Packages -> the package -> Package

@@ -1,0 +1,155 @@
+# Security controls
+
+How Amphora controls who reaches a model, which tenants share hardware, where models run, and which images and model files may run at all.
+
+## The ModelDeployment resource
+
+`ModelDeployment` (`amphora.amphora.sh/v1alpha1`) declares an immutable `tenancyClass`
+(`SingleTenant` / `TrustedMultiTenant` / `RegulatedMultiTenant`), `gpuFraction` (MIG profile),
+`allowedRegions`, and `evalGate`.
+
+## Requests go through the proxy
+
+The proxy has connection deferral (requests for a model that exists but is not warm yet are held
+open rather than failed; a model that does not exist is an immediate `404`, and the number of
+parked requests is capped per model and overall, shedding load with `503` + `Retry-After`),
+namespace-qualified model keys (`X-Amphora-Model: <namespace>/<name>`), and routing only
+to deployments that have passed the gate.
+
+## Caller identity
+
+With `-tls-cert`, `-tls-key` and
+`-tls-client-ca`, callers must present a certificate signed by that CA. The tenant is taken from
+the verified certificate's common name, not the `X-Amphora-Tenant` header, and a tenant may only
+reach models in its own namespace (`<tenant>/<name>`): another tenant's model, a spoofed tenant
+header, and a nonexistent model of another tenant all get the same `403`, and a caller with no
+certificate gets `401`. The serving certificate is re-read on change, so cert-manager rotation
+needs no restart. `/healthz` and `/metrics` stay reachable without a client certificate.
+Without `-tls-client-ca` the proxy logs that the tenant header is client-asserted.
+
+## Network policies
+
+`config/networkpolicy/model-pod-ingress.yaml` restricts connections
+to model pods to the `amphora-system` namespace, so a pod cannot bypass the proxy (and its
+identity checks, tagging and audit) by calling a model pod's IP directly. Apply it in every
+namespace that holds `ModelDeployment`s; it is not applied by the controller.
+
+`config/networkpolicy/model-pod-egress.yaml` blocks every outbound
+connection from model pods and idle pause-pool pods (DNS included), so a compromised or malicious
+model image cannot send data out or fetch more code. Serving, the eval gate and health probes
+are unaffected, because they all connect in. Apply it next to the ingress policy; a model server
+that must reach something at start-up needs an extra policy allowing exactly that destination.
+
+## Encrypted transport to model pods (opt-in)
+
+With `--pod-tls-sidecar-image`, every serving pod carries a small TLS-terminating sidecar
+(`amphora-podtls`) that accepts only callers presenting a certificate from the cluster CA with an
+allow-listed identity (the proxy and the controller), then forwards to the model on loopback and
+streams responses unbuffered. The model image is untouched. The proxy and the controller's eval
+gate reach pods over mutual TLS, verifying a per-tenant serving certificate
+(`<namespace>.model.amphora.internal`) from the fixed-name Secret `amphora-model-tls` in each
+tenant namespace, which cert-manager issues (`config/podtls`). A namespace without that Secret
+fails closed: its pods stay in `ContainerCreating` instead of serving plaintext. Pair it with
+`config/podtls/tenant/model-pod-ingress-tls.yaml` so only the sidecar port is reachable.
+
+## Tenant isolation on shared GPUs
+
+Admission webhooks on `ModelDeployment` and `PausePool` reject at create/update: a
+regulated spec without a MIG `gpuFraction` or `allowedRegions`, malformed MIG profiles, and
+slice/tenancy combinations that violate the tenancy matrix. They reuse the scheduler's own rules.
+Failure policy is `Fail`.
+
+Which tenancy classes may share a node:
+
+| Tenancy class | Shares a node with | GPU packing |
+|---|---|---|
+| `SingleTenant` | nobody | the whole node |
+| `TrustedMultiTenant` | other `TrustedMultiTenant` models | MIG (default) or time-slicing |
+| `RegulatedMultiTenant` | other `RegulatedMultiTenant` models | MIG only; `gpuFraction` and `allowedRegions` required |
+
+The scheduler places each model by best-fit GPU memory and enforces the same tenancy rules again at
+placement time, so a model never lands beside a tenant it may not share hardware with.
+
+For faster starts, a `PausePool` keeps a fixed number of idle, node-pre-bound pods warm per
+node/tenancy/slice. A scheduled deployment **hijacks** an idle pod in place (image swap plus a
+model annotation read through the downward API), and the pool refills. If no pool has an idle
+pod, the controller **cold-creates** a pod instead, counted by
+`amphora_controller_cold_create_fallbacks_total`.
+
+## Data residency
+
+With `allowedRegions`, a model is placed only onto nodes whose standard
+`topology.kubernetes.io/region` label is listed, failing closed (an unlabeled node never
+matches). It is re-checked on every reconcile: if the spec changes or a node is relabeled so a
+running deployment is out of region, its pod is deleted, traffic stops, and it is re-placed.
+
+## Signed model images (opt-in)
+
+Turned on with `--image-signing-public-key`. Every model image
+must be pinned by digest (`image@sha256:...`; the webhook rejects anything else) and carry a
+Sigstore signature bundle, attached to that digest as cosign v3 writes it, that verifies against
+the configured public key. The controller checks this before any pod is created or hijacked, and
+it **fails closed**: an unpinned image or an invalid signature is `Rejected`, a missing signature or
+an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
+pod already running the deployment is deleted. The result is the `ImageVerified` condition and
+`amphora_controller_image_verifications_total`. A passing check is kept until the spec changes.
+
+## Signed model files (opt-in)
+
+Turned on with `--model-signing-public-key` and
+`--model-verifier-image`. A deployment may set `spec.modelFiles` (a PersistentVolumeClaim, the model
+directory in it and an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency)
+signature made with `model_signing sign key`). Its pod gets an `amphora-modelverify` init container
+that checks the directory against the signature before the model server starts: every file must be
+listed with a matching SHA-256 and every listed file must exist; unsigned files, untrusted keys,
+symlinks the signature does not allow and unsupported formats are refused. The server mounts only
+the model directory, read-only, at `spec.modelFiles.mountPath` (default `/models`). Such a deployment
+always gets a newly created pod, never a PausePool pod, since a running pod cannot gain an init
+container. It **fails closed**: refused files make the deployment `Rejected`, its pod is deleted and a
+new pod re-checks them after 5 minutes; a check that cannot run (for example unreadable files) is
+retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a configured key is
+refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
+condition, `status.modelFilesDigest` (the signature's root digest) and
+`amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
+
+## Pod gate for model servers Amphora does not run (opt-in)
+
+Admission webhooks on pods, limited by their `namespaceSelector`
+to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Amphora does not run
+(a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks:
+- **Images:** with `--image-signing-public-key`, every container image of the pod (init, regular and
+  ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
+  by the key. A passing image is not re-checked for 10 minutes.
+- **Location:** with the namespace annotation `amphora.amphora.sh/allowed-regions: "eu-west-1,..."`,
+  every pod gets a required node affinity on `topology.kubernetes.io/region` (added to each of its
+  existing required terms), and a pod that is not restricted to those regions, or is bound to a node
+  outside them, is refused. An empty list allows no region.
+- **Record:** with the audit record on, every decision (allow or deny, reason, user, images, owner) is
+  an entry of kind `pod.admission`; dry runs are not recorded. A pod whose decision cannot be queued,
+  or that arrives while the record has gone unwritten for 5 minutes, is refused.
+- **Model files:** a pod declares the files its server loads with three annotations:
+  `amphora.amphora.sh/model-volume` (a volume of the pod), `amphora.amphora.sh/model-path` (the model
+  directory) and `amphora.amphora.sh/model-signature` (its OpenSSF Model Signing signature, outside
+  the directory), both relative to the volume root. The gate appends the same verification init
+  container `amphora-modelverify` that deployments with `spec.modelFiles` get, after every other init
+  container, so files fetched by an earlier init container (such as KServe's storage initializer)
+  are checked too; if the files do not match, the server never starts. The pod is refused unless
+  nothing that runs after the check can change or reach beyond the files: every container, sidecar,
+  ephemeral container or later init container that mounts the volume must mount it read-only and
+  only at the model directory or below; no ordinary init container may follow the check; the check
+  itself must be unchanged; no second volume may use the same claim; and the declaration cannot
+  change on a running pod. Declaring model files requires `--model-signing-public-key` and
+  `--model-verifier-image`; that image is not sent to image verification. With the namespace
+  annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
+  With the audit record on as well, every run of the check in such a pod is an entry of kind
+  `model-files.verification` (pass with the files' root digest, refuse with the reason, or error),
+  recorded once per run (the pod's `amphora.amphora.sh/model-files-recorded` annotation holds the
+  last recorded run). Only the exact check the gate adds, in an enforced namespace, is recorded, so a
+  pod cannot put a result of its own in the record.
+- It **fails closed**: an unsigned or unverifiable image, an unconfirmable region, unprotected model
+  files or an unavailable record refuses the pod, and the webhooks use `failurePolicy: Fail`, so while the manager is down no
+  pod can be created in an enforced namespace (other namespaces are not affected). Pods the manager
+  itself creates are exempt, since the controller already checks them; the manager finds its own
+  identity with a SelfSubjectReview at startup.
+- `config/networkpolicy/gated-namespace-egress.yaml` blocks outbound connections from every pod of an
+  enforced namespace; apply it there (it is not applied by the manager).
