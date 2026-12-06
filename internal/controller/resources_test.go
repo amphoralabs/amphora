@@ -211,6 +211,64 @@ var _ = Describe("Pod resources and finished pods", func() {
 		Expect(cold.Spec.Containers[0].Resources.Limits).To(BeEmpty(), "no resources were asked for, so none are invented")
 	})
 
+	It("gives a deployment's args, env and volumes to its own new pod, never to a pool pod", func() {
+		newPool("res-pool-cfg", gpuRequirements("1"), 1)
+		reconcilePool()
+		idle := poolPods()[0].Name
+		rr := gpuRequirements("1")
+		mdKey = types.NamespacedName{Name: "res-md-cfg", Namespace: testNamespace}
+		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
+			Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &rr,
+				Args: []string{"--model", "/weights/qwen", "--gpu-memory-utilization", "0.4"},
+				Env: []amphorav1alpha1.ModelEnvVar{
+					{Name: "HF_HUB_OFFLINE", Value: "1"},
+					{Name: "HF_TOKEN", SecretKeyRef: &corev1.SecretKeySelector{
+						LocalObjectReference: corev1.LocalObjectReference{Name: "hf"}, Key: "token"}},
+				},
+				Volumes: []amphorav1alpha1.ModelVolume{
+					{Name: "weights", MountPath: "/weights", ReadOnly: true, PersistentVolumeClaim: "weights"},
+					{Name: "shm", MountPath: "/dev/shm", EmptyDir: &amphorav1alpha1.ModelEmptyDir{
+						Medium: corev1.StorageMediumMemory}},
+				},
+			},
+		})).To(Succeed())
+		reconcileMD(2)
+		var md amphorav1alpha1.ModelDeployment
+		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
+		Expect(md.Status.ActivePod).To(Equal(mdKey.Name+"-serve"), "a running pool pod cannot gain these settings")
+		Expect(md.Status.ActivePod).NotTo(Equal(idle))
+
+		var pod corev1.Pod
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: md.Status.ActivePod, Namespace: testNamespace},
+			&pod)).To(Succeed())
+		c := pod.Spec.Containers[0]
+		Expect(c.Args).To(Equal(md.Spec.Args))
+		Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "HF_HUB_OFFLINE", Value: "1"}))
+		Expect(c.Env).To(ContainElement(HaveField("ValueFrom.SecretKeyRef.Key", "token")))
+		Expect(c.Env).To(ContainElement(HaveField("Name", "AMPHORA_MODEL")), "Amphora's own variables stay")
+		Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "weights", MountPath: "/weights",
+			ReadOnly: true}))
+		Expect(pod.Spec.Volumes).To(ContainElement(HaveField("EmptyDir.Medium", corev1.StorageMediumMemory)))
+	})
+
+	It("rejects a deployment whose settings admission would refuse", func() {
+		mdKey = types.NamespacedName{Name: "res-md-badcfg", Namespace: testNamespace}
+		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
+			Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
+				Env: []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "someone-else"}},
+			},
+		})).To(Succeed())
+		reconcileMD(2)
+		var md amphorav1alpha1.ModelDeployment
+		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
+		Expect(md.Status.Phase).To(Equal(PhaseRejected))
+		Expect(md.Status.ActivePod).To(BeEmpty())
+	})
+
 	It("passes a deployment's resources to its cold-created pod", func() {
 		newMD("res-md-cold", gpuRequirements("2"))
 		reconcileMD(2)

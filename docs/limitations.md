@@ -14,11 +14,11 @@ What Amphora does not do, or does only partly, today.
   cpu and memory) for Guaranteed QoS. A pod the kubelet rejects (resource unavailable) is kept 30s
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
   Tested with a fake extended resource on envtest only; no real GPU or device plugin was involved.
-- **A model is configured entirely by its image.** `ModelDeployment` exposes only `image` (plus
-  tenancy, placement and gate settings): no command-line arguments, environment, volumes, resources
-  or service account. A hijacked pod's container spec is immutable, so these cannot be injected at
-  hijack time. A server such as vLLM therefore needs a derived image with its arguments and weights
-  baked in. Private registries work only through `imagePullSecrets` on the tenant namespace's
+- **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
+  `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
+  server image, but no command override or service account. A deployment that sets any of them
+  always gets a newly created pod, never a PausePool pod, because a running pod's container cannot
+  gain them. Private registries work only through `imagePullSecrets` on the tenant namespace's
   `default` ServiceAccount, which the pods use.
 - **Residency depends on node labels and is narrow.** Nodes must carry
   `topology.kubernetes.io/region`; without it, region-constrained deployments stay `Pending`.

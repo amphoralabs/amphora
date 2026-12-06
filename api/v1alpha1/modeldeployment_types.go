@@ -18,6 +18,7 @@ package v1alpha1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -191,6 +192,32 @@ type ModelDeploymentSpec struct {
 	// +optional
 	ModelFiles *ModelFilesSpec `json:"modelFiles,omitempty"`
 
+	// Args are the model container's arguments, passed to its image's
+	// entrypoint (for example vLLM's "--model", "--served-model-name" and
+	// "--gpu-memory-utilization").
+	// +kubebuilder:validation:MaxItems=200
+	// +listType=atomic
+	// +optional
+	Args []string `json:"args,omitempty"`
+
+	// Env are environment variables of the model container. A value is set
+	// inline or read from a key of a ConfigMap or Secret in the deployment's
+	// namespace. Names starting with AMPHORA_ are reserved.
+	// +kubebuilder:validation:MaxItems=100
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Env []ModelEnvVar `json:"env,omitempty"`
+
+	// Volumes are mounted into the model container: a PersistentVolumeClaim,
+	// ConfigMap, Secret or emptyDir (for example a memory-backed /dev/shm).
+	// Host paths and other volume types are not allowed.
+	// +kubebuilder:validation:MaxItems=20
+	// +listType=map
+	// +listMapKey=name
+	// +optional
+	Volumes []ModelVolume `json:"volumes,omitempty"`
+
 	// Rollout moves traffic to a new version gradually. When a Serving
 	// deployment's spec changes, the new version is first gated like any
 	// release; with Rollout set it then receives a growing share of requests
@@ -199,6 +226,66 @@ type ModelDeploymentSpec struct {
 	// gate takes all traffic at once.
 	// +optional
 	Rollout *RolloutSpec `json:"rollout,omitempty"`
+}
+
+// ModelEnvVar is an environment variable of the model container: Value, or
+// exactly one of ConfigMapKeyRef and SecretKeyRef.
+// +kubebuilder:validation:XValidation:rule="(has(self.value) ? 1 : 0) + (has(self.configMapKeyRef) ? 1 : 0) + (has(self.secretKeyRef) ? 1 : 0) <= 1",message="set at most one of value, configMapKeyRef and secretKeyRef"
+type ModelEnvVar struct {
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=128
+	Name string `json:"name"`
+	// +optional
+	Value string `json:"value,omitempty"`
+	// ConfigMapKeyRef reads the value from a ConfigMap of the namespace.
+	// +optional
+	ConfigMapKeyRef *corev1.ConfigMapKeySelector `json:"configMapKeyRef,omitempty"`
+	// SecretKeyRef reads the value from a Secret of the namespace.
+	// +optional
+	SecretKeyRef *corev1.SecretKeySelector `json:"secretKeyRef,omitempty"`
+}
+
+// ModelVolume is a volume mounted into the model container from exactly one
+// source.
+// +kubebuilder:validation:XValidation:rule="(has(self.persistentVolumeClaim) ? 1 : 0) + (has(self.configMap) ? 1 : 0) + (has(self.secret) ? 1 : 0) + (has(self.emptyDir) ? 1 : 0) == 1",message="set exactly one of persistentVolumeClaim, configMap, secret and emptyDir"
+type ModelVolume struct {
+	// Name is the volume's name in the pod. Names starting with amphora- are
+	// reserved.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=63
+	Name string `json:"name"`
+	// MountPath is where the model container sees it: a clean absolute path.
+	// +kubebuilder:validation:MinLength=2
+	MountPath string `json:"mountPath"`
+	// ReadOnly mounts it read-only. ConfigMaps and Secrets are always
+	// read-only.
+	// +optional
+	ReadOnly bool `json:"readOnly,omitempty"`
+
+	// PersistentVolumeClaim names a claim of the namespace.
+	// +optional
+	PersistentVolumeClaim string `json:"persistentVolumeClaim,omitempty"`
+	// ConfigMap names a ConfigMap of the namespace.
+	// +optional
+	ConfigMap string `json:"configMap,omitempty"`
+	// Secret names a Secret of the namespace.
+	// +optional
+	Secret string `json:"secret,omitempty"`
+	// EmptyDir is scratch space that lives as long as the pod.
+	// +optional
+	EmptyDir *ModelEmptyDir `json:"emptyDir,omitempty"`
+}
+
+// ModelEmptyDir is scratch space for the model container.
+type ModelEmptyDir struct {
+	// Medium is "" (node disk) or "Memory" (RAM, counted against the
+	// container's memory).
+	// +kubebuilder:validation:Enum="";Memory
+	// +optional
+	Medium corev1.StorageMedium `json:"medium,omitempty"`
+	// SizeLimit caps its size.
+	// +optional
+	SizeLimit *resource.Quantity `json:"sizeLimit,omitempty"`
 }
 
 // RolloutSpec sets how traffic moves to a new version.

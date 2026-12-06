@@ -52,7 +52,7 @@ latency is checked and `QualityVerified` stays `False`.
 ## Replacing a serving model
 
 A change to the spec of a `Serving` deployment (new image,
-gate settings, resources) is never applied to the pod in service. The controller places a new pod
+server settings, gate settings, resources) is never applied to the pod in service. The controller places a new pod
 (`<name>-serve-<generation>`, labelled `amphora.amphora.sh/role: candidate`, shown in
 `status.candidatePod`) beside the serving one, verifies its image and model files, and runs the full
 eval gate on it while the old version keeps serving. Only when it passes, and its promotion is

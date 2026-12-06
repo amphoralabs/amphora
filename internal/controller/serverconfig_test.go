@@ -1,0 +1,133 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+
+	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+)
+
+const (
+	cfgClaim   = "weights"
+	cfgModelAt = "/models"
+)
+
+func TestValidateServerConfig(t *testing.T) {
+	ok := func(s *amphorav1alpha1.ModelDeploymentSpec) {}
+	for _, tc := range []struct {
+		name string
+		edit func(*amphorav1alpha1.ModelDeploymentSpec)
+		want string // "" means valid
+	}{
+		{"nothing set", ok, ""},
+		{"vllm-style settings", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Args = []string{"--model", "/weights/m"}
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}}
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: cfgClaim}}
+		}, ""},
+		{"reserved env", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "x"}}
+		}, "reserved"},
+		{"bad env name", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "A=B"}}
+		}, "name"},
+		{"two env sources", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "X", Value: "v", SecretKeyRef: &corev1.SecretKeySelector{
+				LocalObjectReference: corev1.LocalObjectReference{Name: "s"}, Key: "k"}}}
+		}, "at most one"},
+		{"duplicate env", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "X"}, {Name: "X"}}
+		}, "duplicate"},
+		{"volume without source", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/w"}}
+		}, "exactly one"},
+		{"volume with two sources", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/w", ConfigMap: "c", Secret: "s"}}
+		}, "exactly one"},
+		{"reserved volume name", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "amphora-tls", MountPath: "/w", Secret: "s"}}
+		}, "reserved"},
+		{"relative mount", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "w/../x", Secret: "s"}}
+		}, "clean absolute"},
+		{"root mount", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/", Secret: "s"}}
+		}, "clean absolute"},
+		{"same mount twice", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "a", MountPath: "/w", Secret: "s"},
+				{Name: "b", MountPath: "/w", ConfigMap: "c"}}
+		}, "used twice"},
+		{"mount inside the model files", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig"}
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: cfgModelAt + "/extra",
+				EmptyDir: &amphorav1alpha1.ModelEmptyDir{}}}
+		}, "overlaps the model files"},
+		{"mount above the model files", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig",
+				MountPath: "/data/models"}
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/data",
+				EmptyDir: &amphorav1alpha1.ModelEmptyDir{}}}
+		}, "overlaps the model files"},
+		{"the verified claim mounted again", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig"}
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/other", PersistentVolumeClaim: cfgClaim}}
+		}, "holds the model files"},
+		{"disk-backed scratch", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/tmp/x", EmptyDir: &amphorav1alpha1.ModelEmptyDir{
+				Medium: "HugePages"}}}
+		}, "medium"},
+		{"oversized arg", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.Args = []string{strings.Repeat("a", maxArgBytes+1)}
+		}, "longer than"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := amphorav1alpha1.ModelDeploymentSpec{Image: testImage}
+			tc.edit(&spec)
+			err := ValidateServerConfig(&spec)
+			switch {
+			case tc.want == "" && err != nil:
+				t.Fatalf("refused: %v", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestApplyServerConfigMakesConfigMapsAndSecretsReadOnly(t *testing.T) {
+	md := &amphorav1alpha1.ModelDeployment{Spec: amphorav1alpha1.ModelDeploymentSpec{Volumes: []amphorav1alpha1.ModelVolume{
+		{Name: "c", MountPath: "/c", ConfigMap: "cm"},
+		{Name: "s", MountPath: "/s", Secret: "sec"},
+		{Name: "p", MountPath: "/p", PersistentVolumeClaim: cfgClaim},
+	}}}
+	pod := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "model"}}}}
+	applyServerConfig(pod, md)
+	got := map[string]bool{}
+	for _, m := range pod.Spec.Containers[0].VolumeMounts {
+		got[m.Name] = m.ReadOnly
+	}
+	if !got["c"] || !got["s"] || got["p"] {
+		t.Errorf("read-only mounts %v: ConfigMaps and Secrets must be read-only, the claim as asked", got)
+	}
+	if len(pod.Spec.Volumes) != 3 {
+		t.Errorf("volumes %v", pod.Spec.Volumes)
+	}
+}

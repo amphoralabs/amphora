@@ -194,6 +194,9 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	}
 
 	errs = append(errs, v.validateRollout(spec.Rollout)...)
+	if err := controller.ValidateServerConfig(&spec); err != nil {
+		errs = append(errs, err)
+	}
 
 	gate := spec.EvalGate
 	if gate.CanaryConfigMapRef != "" {

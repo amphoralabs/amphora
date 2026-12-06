@@ -384,3 +384,30 @@ func TestModelDeploymentRollout(t *testing.T) {
 		t.Errorf("rollout admitted without traffic measurement (err=%v)", err)
 	}
 }
+
+func TestModelDeploymentServerConfig(t *testing.T) {
+	spec := func(s amphorav1alpha1.ModelDeploymentSpec) *amphorav1alpha1.ModelDeployment {
+		s.Image, s.TenancyClass = testImage, amphorav1alpha1.TenancySingleTenant
+		return md(s)
+	}
+	v := &ModelDeploymentValidator{}
+	ctx := context.Background()
+	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.ModelDeploymentSpec{
+		Args: []string{"--model", "/weights/m"},
+		Env:  []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}},
+		Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: "weights",
+			ReadOnly: true}},
+	})); err != nil {
+		t.Errorf("valid settings rejected: %v", err)
+	}
+	for name, s := range map[string]amphorav1alpha1.ModelDeploymentSpec{
+		"reserved env": {Env: []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "x"}}},
+		"reserved volume": {Volumes: []amphorav1alpha1.ModelVolume{{Name: "amphora-tls", MountPath: "/x",
+			Secret: "s"}}},
+		"no volume source": {Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/x"}}},
+	} {
+		if _, err := v.ValidateCreate(ctx, spec(s)); err == nil {
+			t.Errorf("%s admitted", name)
+		}
+	}
+}

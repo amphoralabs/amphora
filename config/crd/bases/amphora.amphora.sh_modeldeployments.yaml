@@ -56,6 +56,93 @@ spec:
                 items:
                   type: string
                 type: array
+              args:
+                description: |-
+                  Args are the model container's arguments, passed to its image's
+                  entrypoint (for example vLLM's "--model", "--served-model-name" and
+                  "--gpu-memory-utilization").
+                items:
+                  type: string
+                maxItems: 200
+                type: array
+                x-kubernetes-list-type: atomic
+              env:
+                description: |-
+                  Env are environment variables of the model container. A value is set
+                  inline or read from a key of a ConfigMap or Secret in the deployment's
+                  namespace. Names starting with AMPHORA_ are reserved.
+                items:
+                  description: |-
+                    ModelEnvVar is an environment variable of the model container: Value, or
+                    exactly one of ConfigMapKeyRef and SecretKeyRef.
+                  properties:
+                    configMapKeyRef:
+                      description: ConfigMapKeyRef reads the value from a ConfigMap
+                        of the namespace.
+                      properties:
+                        key:
+                          description: The key to select.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the ConfigMap or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    name:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    secretKeyRef:
+                      description: SecretKeyRef reads the value from a Secret of the
+                        namespace.
+                      properties:
+                        key:
+                          description: The key of the secret to select from.  Must
+                            be a valid secret key.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the Secret or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    value:
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set at most one of value, configMapKeyRef and secretKeyRef
+                    rule: '(has(self.value) ? 1 : 0) + (has(self.configMapKeyRef)
+                      ? 1 : 0) + (has(self.secretKeyRef) ? 1 : 0) <= 1'
+                maxItems: 100
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
               evalGate:
                 description: EvalGate configures the pre-traffic-flip canary probe
                   (§3.2.1).
@@ -330,6 +417,77 @@ spec:
                 - message: tenancyClass is immutable; delete and recreate to change
                     isolation guarantees
                   rule: self == oldSelf
+              volumes:
+                description: |-
+                  Volumes are mounted into the model container: a PersistentVolumeClaim,
+                  ConfigMap, Secret or emptyDir (for example a memory-backed /dev/shm).
+                  Host paths and other volume types are not allowed.
+                items:
+                  description: |-
+                    ModelVolume is a volume mounted into the model container from exactly one
+                    source.
+                  properties:
+                    configMap:
+                      description: ConfigMap names a ConfigMap of the namespace.
+                      type: string
+                    emptyDir:
+                      description: EmptyDir is scratch space that lives as long as
+                        the pod.
+                      properties:
+                        medium:
+                          description: |-
+                            Medium is "" (node disk) or "Memory" (RAM, counted against the
+                            container's memory).
+                          enum:
+                          - ""
+                          - Memory
+                          type: string
+                        sizeLimit:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: SizeLimit caps its size.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                    mountPath:
+                      description: 'MountPath is where the model container sees it:
+                        a clean absolute path.'
+                      minLength: 2
+                      type: string
+                    name:
+                      description: |-
+                        Name is the volume's name in the pod. Names starting with amphora- are
+                        reserved.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    persistentVolumeClaim:
+                      description: PersistentVolumeClaim names a claim of the namespace.
+                      type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly mounts it read-only. ConfigMaps and Secrets are always
+                        read-only.
+                      type: boolean
+                    secret:
+                      description: Secret names a Secret of the namespace.
+                      type: string
+                  required:
+                  - mountPath
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of persistentVolumeClaim, configMap,
+                      secret and emptyDir
+                    rule: '(has(self.persistentVolumeClaim) ? 1 : 0) + (has(self.configMap)
+                      ? 1 : 0) + (has(self.secret) ? 1 : 0) + (has(self.emptyDir)
+                      ? 1 : 0) == 1'
+                maxItems: 20
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
             required:
             - image
             - tenancyClass

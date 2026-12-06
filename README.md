@@ -47,8 +47,8 @@ flowchart LR
     Controller -. "every decision" .-> Record
 ```
 
-- You describe each model with a `ModelDeployment`: its image, tenancy class, allowed regions and
-  release checks.
+- You describe each model with a `ModelDeployment`: its image and server settings, tenancy class,
+  allowed regions and release checks.
 - The **controller** places it on a suitable node, starts its pod, checks it and only then publishes it
   as serving. It also replaces and rolls back versions. Admission webhooks refuse invalid or unsafe
   specs up front.
@@ -70,7 +70,13 @@ metadata:
   name: llm
   namespace: team-a
 spec:
-  image: registry.example/models/llm@sha256:...
+  image: vllm/vllm-openai@sha256:...    # a stock server image; no custom build
+  args: [--model, /weights/qwen2.5-1.5b-instruct, --served-model-name, llm]
+  volumes:
+    - name: weights
+      mountPath: /weights
+      persistentVolumeClaim: model-weights
+      readOnly: true
   tenancyClass: TrustedMultiTenant
   allowedRegions: [eu-west-1]
   evalGate:
