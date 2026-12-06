@@ -16,6 +16,10 @@ model is allowed to run, and whether a new version may take traffic. Every check
   out of region is evicted and re-placed.
 - **Image signatures (opt-in):** with a trusted public key configured, a model image runs only if it
   is pinned by digest and that digest is signed by the key.
+- **Pod gate for other model servers (opt-in per namespace):** in a namespace labelled
+  `amphora.amphora.sh/gate=enforce`, every pod (from a Deployment, KServe, OpenShift AI or anything else)
+  must pass the same image signature check, is kept to the namespace's allowed regions, and every
+  decision is recorded.
 - **Model file signatures (opt-in):** a deployment can name model files on a volume and their OpenSSF
   Model Signing signature. The server starts only after every file has been checked against the
   signature, and it sees the files read-only.
@@ -173,6 +177,26 @@ MinIO server):
   refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
   condition, `status.modelFilesDigest` (the signature's root digest) and
   `amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
+- **Pod gate** (opt-in per namespace): admission webhooks on pods, limited by their `namespaceSelector`
+  to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Amphora does not run
+  (a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks:
+  - **Images:** with `--image-signing-public-key`, every container image of the pod (init, regular and
+    ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
+    by the key. A passing image is not re-checked for 10 minutes.
+  - **Location:** with the namespace annotation `amphora.amphora.sh/allowed-regions: "eu-west-1,..."`,
+    every pod gets a required node affinity on `topology.kubernetes.io/region` (added to each of its
+    existing required terms), and a pod that is not restricted to those regions, or is bound to a node
+    outside them, is refused. An empty list allows no region.
+  - **Record:** with the audit record on, every decision (allow or deny, reason, user, images, owner) is
+    an entry of kind `pod.admission`; dry runs are not recorded. A pod whose decision cannot be queued,
+    or that arrives while the record has gone unwritten for 5 minutes, is refused.
+  - It **fails closed**: an unsigned or unverifiable image, an unconfirmable region or an unavailable
+    record refuses the pod, and the webhooks use `failurePolicy: Fail`, so while the manager is down no
+    pod can be created in an enforced namespace (other namespaces are not affected). Pods the manager
+    itself creates are exempt, since the controller already checks them; the manager finds its own
+    identity with a SelfSubjectReview at startup.
+  - `config/networkpolicy/gated-namespace-egress.yaml` blocks outbound connections from every pod of an
+    enforced namespace; apply it there (it is not applied by the manager).
 - **Audit record** (opt-in, `--audit-signing-key` on the manager and the proxy): each process appends
   its decisions to its own hash-chained record. Entries are sealed into numbered segments, each signed
   with an Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold
@@ -257,6 +281,11 @@ MinIO server):
   when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
   that already passed until its spec changes. Registry credentials come from the manager's Docker config
   (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
+- **Pod gate limits.** Whoever can change a namespace's labels and annotations can turn the gate off or
+  widen its regions for that namespace: keep that to cluster administrators. Regions are checked when a
+  pod is admitted; a node whose region label changes later does not evict pods already running on it
+  (deployments Amphora runs are evicted and re-placed). The gate does not check model files of pods it
+  admits, and does not route their traffic through the proxy.
 - **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
   certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
   are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the

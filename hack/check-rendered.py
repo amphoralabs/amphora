@@ -33,6 +33,20 @@ for d in docs:
                 " which is not in the render (renamed or in another namespace?)"
             )
 
+# Webhooks: cert-manager must inject the CA, and a webhook on pods must be limited by a
+# namespaceSelector (failurePolicy Fail on every pod would block the whole cluster,
+# kube-system included, whenever the manager is down).
+for d in docs:
+    if d["kind"] not in ("ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"):
+        continue
+    name = d["metadata"]["name"]
+    if "cert-manager.io/inject-ca-from" not in d["metadata"].get("annotations", {}):
+        problems.append(f'{d["kind"]} {name} has no cert-manager.io/inject-ca-from annotation')
+    for w in d.get("webhooks", []):
+        on_pods = any("pods" in r.get("resources", []) for r in w.get("rules", []))
+        if on_pods and not w.get("namespaceSelector"):
+            problems.append(f'{d["kind"]} {name}: webhook {w["name"]} on pods has no namespaceSelector')
+
 if problems:
     print("Rendered manifests have dangling references:", *problems, sep="\n  ")
     sys.exit(1)

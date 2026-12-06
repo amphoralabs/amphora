@@ -229,7 +229,11 @@ data:
 
 	// Registered last, from the generated manifest, so nothing is created
 	// before the webhook server is up (failurePolicy is Fail).
-	webhookConfig, err := webhookConfigFor("../../config/webhook/manifests.yaml", "webhook-service", systemNS, caPEM)
+	kustomize := os.Getenv("KUSTOMIZE")
+	Expect(kustomize).NotTo(BeEmpty(), "KUSTOMIZE unset: run via `make test-e2e`")
+	rendered, err := exec.Command(kustomize, "build", "../../config/webhook").Output()
+	Expect(err).NotTo(HaveOccurred(), "kustomize build config/webhook")
+	webhookConfig, err := webhookConfigFor(rendered, "webhook-service", systemNS, caPEM)
 	Expect(err).NotTo(HaveOccurred())
 	apply(webhookConfig)
 	waitForAdmission()

@@ -24,9 +24,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
-	"os"
+	"strings"
 	"time"
 
 	"sigs.k8s.io/yaml"
@@ -85,31 +86,41 @@ func webhookCerts(dnsNames ...string) (caPEM, certPEM, keyPEM []byte, err error)
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// webhookConfigFor renders the controller-gen generated
-// ValidatingWebhookConfiguration (config/webhook/manifests.yaml) for the e2e
-// cluster: it points every webhook at serviceName in namespace and trusts
-// caPEM. Testing the generated file, not a hand copy, keeps the paths and
-// failure policy honest.
-func webhookConfigFor(manifestPath, serviceName, namespace string, caPEM []byte) (string, error) {
-	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- fixed in-repo path
-	if err != nil {
-		return "", err
+// webhookConfigFor renders the webhook configurations as shipped
+// (`kustomize build config/webhook`: the controller-gen output plus the pod
+// gate's namespaceSelector) for the e2e cluster: it points every webhook at
+// serviceName in namespace and trusts caPEM. Testing the generated and
+// patched files, not a hand copy, keeps the paths, selectors and failure
+// policy honest.
+func webhookConfigFor(rendered []byte, serviceName, namespace string, caPEM []byte) (string, error) {
+	var out []string
+	for _, doc := range strings.Split(string(rendered), "\n---\n") {
+		var cfg map[string]any
+		if err := yaml.Unmarshal([]byte(doc), &cfg); err != nil {
+			return "", err
+		}
+		if k, _ := cfg["kind"].(string); !strings.HasSuffix(k, "WebhookConfiguration") {
+			continue // the Service the webhooks point at
+		}
+		hooks, ok := cfg["webhooks"].([]any)
+		if !ok || len(hooks) == 0 {
+			return "", fmt.Errorf("%v has no webhooks", cfg["metadata"])
+		}
+		for _, h := range hooks {
+			cc := h.(map[string]any)["clientConfig"].(map[string]any)
+			svc := cc["service"].(map[string]any)
+			svc["name"] = serviceName
+			svc["namespace"] = namespace
+			cc["caBundle"] = base64.StdEncoding.EncodeToString(caPEM)
+		}
+		b, err := yaml.Marshal(cfg)
+		if err != nil {
+			return "", err
+		}
+		out = append(out, string(b))
 	}
-	var cfg map[string]any
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return "", err
+	if len(out) == 0 {
+		return "", errors.New("no webhook configurations rendered")
 	}
-	hooks, ok := cfg["webhooks"].([]any)
-	if !ok || len(hooks) == 0 {
-		return "", fmt.Errorf("%s has no webhooks", manifestPath)
-	}
-	for _, h := range hooks {
-		cc := h.(map[string]any)["clientConfig"].(map[string]any)
-		svc := cc["service"].(map[string]any)
-		svc["name"] = serviceName
-		svc["namespace"] = namespace
-		cc["caBundle"] = base64.StdEncoding.EncodeToString(caPEM)
-	}
-	out, err := yaml.Marshal(cfg)
-	return string(out), err
+	return strings.Join(out, "---\n"), nil
 }

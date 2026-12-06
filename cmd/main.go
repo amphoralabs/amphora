@@ -27,9 +27,13 @@ import (
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	authenticationv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/kubernetes"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -264,6 +268,27 @@ func main() {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
 		}
+		// Pods the manager creates are checked by the controller; the pod
+		// gate exempts exactly the manager's own identity.
+		self, err := selfUsername(context.Background(), mgr.GetConfig())
+		if err != nil {
+			setupLog.Error(err, "looking up the manager's own identity for the pod gate")
+			os.Exit(1)
+		}
+		gate := &amphorawebhook.PodGate{
+			Reader:        mgr.GetClient(),
+			ImageVerifier: imageVerifier,
+			ExemptUser:    self,
+		}
+		if rec != nil {
+			gate.Audit = rec
+		}
+		if err = amphorawebhook.SetupPodGateWithManager(mgr, gate); err != nil {
+			setupLog.Error(err, "unable to create the pod gate webhooks")
+			os.Exit(1)
+		}
+		setupLog.Info("pod gate ready for namespaces labelled "+amphorawebhook.GateLabel+"="+
+			amphorawebhook.GateEnforce, "exempt", self)
 		// Not Ready until the webhook server is actually listening. With
 		// failurePolicy Fail, a pod that is Ready but not yet serving the
 		// webhook makes every create/update fail for the duration of a rollout.
@@ -288,6 +313,20 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// selfUsername returns the username the API server knows this process as.
+func selfUsername(ctx context.Context, cfg *rest.Config) (string, error) {
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return "", err
+	}
+	review, err := cs.AuthenticationV1().SelfSubjectReviews().Create(ctx,
+		&authenticationv1.SelfSubjectReview{}, metav1.CreateOptions{})
+	if err != nil {
+		return "", err
+	}
+	return review.Status.UserInfo.Username, nil
 }
 
 // auditFlushInterval is how often queued audit entries are written.

@@ -1,3 +1,9 @@
 resources:
 - manifests.yaml
 - service.yaml
+
+# The pod gate applies only to namespaces that opt in. With failurePolicy Fail,
+# selecting every namespace would block all pod creation in the cluster
+# (kube-system included) whenever the manager is unavailable.
+patches:
+- path: pod_gate_namespace_selector.yaml
