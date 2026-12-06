@@ -139,6 +139,22 @@ func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1a
 			ClaimName: mf.PersistentVolumeClaim, ReadOnly: true,
 		}},
 	})
+	pod.Spec.InitContainers = append(pod.Spec.InitContainers, c.InitContainer(modelFilesVolume, mf.Path, mf.SignaturePath))
+	model := &pod.Spec.Containers[0]
+	model.VolumeMounts = append(model.VolumeMounts, corev1.VolumeMount{
+		Name: modelFilesVolume, MountPath: modelMountPath(mf), SubPath: mf.Path, ReadOnly: true,
+	})
+}
+
+// ModelVerifyContainer is the name of the init container that verifies a
+// pod's model files.
+const ModelVerifyContainer = modelVerifyContainer
+
+// InitContainer is the init container that verifies the model directory
+// modelPath of the pod volume volume against the signature signaturePath
+// (both relative to the volume root). It mounts the whole volume read-only
+// and exits 0 when the files match, 1 when they do not.
+func (c *ModelVerifyConfig) InitContainer(volume, modelPath, signaturePath string) corev1.Container {
 	// Requests equal limits so the init container does not lower the pod's
 	// QoS class below Guaranteed.
 	yes, no := true, false
@@ -146,17 +162,17 @@ func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1a
 		corev1.ResourceCPU:    resource.MustParse("1"),
 		corev1.ResourceMemory: resource.MustParse("256Mi"),
 	}
-	pod.Spec.InitContainers = append(pod.Spec.InitContainers, corev1.Container{
+	return corev1.Container{
 		Name:  modelVerifyContainer,
 		Image: c.Image,
 		Args: []string{
-			"-model-dir", path.Join(modelVolumeRoot, mf.Path),
-			"-signature", path.Join(modelVolumeRoot, mf.SignaturePath),
+			"-model-dir", path.Join(modelVolumeRoot, modelPath),
+			"-signature", path.Join(modelVolumeRoot, signaturePath),
 			"-public-key-env", modelSigningKeyEnv,
 			"-termination-log", terminationLogPath,
 		},
 		Env:                      []corev1.EnvVar{{Name: modelSigningKeyEnv, Value: c.PublicKeyPEM}},
-		VolumeMounts:             []corev1.VolumeMount{{Name: modelFilesVolume, MountPath: modelVolumeRoot, ReadOnly: true}},
+		VolumeMounts:             []corev1.VolumeMount{{Name: volume, MountPath: modelVolumeRoot, ReadOnly: true}},
 		Resources:                corev1.ResourceRequirements{Requests: verifierResources, Limits: verifierResources},
 		TerminationMessagePath:   terminationLogPath,
 		TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
@@ -167,11 +183,24 @@ func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1a
 			Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
-	})
-	model := &pod.Spec.Containers[0]
-	model.VolumeMounts = append(model.VolumeMounts, corev1.VolumeMount{
-		Name: modelFilesVolume, MountPath: modelMountPath(mf), SubPath: mf.Path, ReadOnly: true,
-	})
+	}
+}
+
+// CheckModelPaths checks a model directory and its signature, both relative
+// to a volume root: clean, inside the volume, and the signature outside the
+// model directory (otherwise it would be an unsigned file in it).
+func CheckModelPaths(modelPath, signaturePath string) error {
+	var errs []error
+	if !cleanRelPath(modelPath) {
+		errs = append(errs, fmt.Errorf("model path %q must be a clean path relative to the volume root", modelPath))
+	}
+	if !cleanRelPath(signaturePath) {
+		errs = append(errs, fmt.Errorf("signature path %q must be a clean path relative to the volume root",
+			signaturePath))
+	} else if signaturePath == modelPath || strings.HasPrefix(signaturePath, modelPath+"/") {
+		errs = append(errs, errors.New("the signature must be outside the model directory"))
+	}
+	return errors.Join(errs...)
 }
 
 // ensureVerifiable runs before md is placed: its image must have passed

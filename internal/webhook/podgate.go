@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -111,6 +112,9 @@ type PodGate struct {
 	ExemptUser string
 	// Audit, when set, receives every decision.
 	Audit PodGateRecorder
+	// ModelVerify, when set, verifies the model files pods declare (see
+	// ModelVolumeAnnotation). Without it a pod that declares them is refused.
+	ModelVerify *controller.ModelVerifyConfig
 
 	mu       sync.Mutex
 	verified map[string]time.Time
@@ -149,8 +153,9 @@ func (g *PodGate) enforced(ctx context.Context, req admission.Request) (*corev1.
 }
 
 // Default adds the required node affinity for the namespace's allowed
-// regions. The validating webhook checks the result, so a later mutation
-// that removes it is still caught.
+// regions, and the verification step for declared model files. The
+// validating webhook checks the result, so a later mutation that removes
+// either is still caught.
 func (g *PodGate) Default(ctx context.Context, obj runtime.Object) error {
 	pod, ok := obj.(*corev1.Pod)
 	if !ok {
@@ -167,6 +172,7 @@ func (g *PodGate) Default(ctx context.Context, obj runtime.Object) error {
 	if regions, set := allowedRegions(ns); set && len(regions) > 0 && pod.Spec.NodeName == "" {
 		requireRegions(pod, regions)
 	}
+	g.addModelVerification(pod)
 	return nil
 }
 
@@ -176,22 +182,24 @@ func (g *PodGate) ValidateCreate(ctx context.Context, obj runtime.Object) (admis
 	if !ok {
 		return nil, fmt.Errorf("expected a Pod, got %T", obj)
 	}
-	return nil, g.validate(ctx, pod, true)
+	return nil, g.validate(ctx, nil, pod)
 }
 
 // ValidateUpdate implements admission.CustomValidator. Of a running pod only
-// its images (and ephemeral containers) can change; other updates are not
-// re-checked or recorded.
+// its images, ephemeral containers and annotations can change; updates that
+// change none of the images, ephemeral containers or model file annotations
+// are not re-checked or recorded.
 func (g *PodGate) ValidateUpdate(ctx context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
 	oldPod, ok1 := oldObj.(*corev1.Pod)
 	pod, ok2 := newObj.(*corev1.Pod)
 	if !ok1 || !ok2 {
 		return nil, fmt.Errorf("expected Pods, got %T and %T", oldObj, newObj)
 	}
-	if slices.Equal(podImages(oldPod), podImages(pod)) {
+	if slices.Equal(podImages(oldPod), podImages(pod)) && !modelFilesChanged(oldPod, pod) &&
+		equality.Semantic.DeepEqual(oldPod.Spec.EphemeralContainers, pod.Spec.EphemeralContainers) {
 		return nil, nil
 	}
-	return nil, g.validate(ctx, pod, false)
+	return nil, g.validate(ctx, oldPod, pod)
 }
 
 // ValidateDelete implements admission.CustomValidator; deletes are not
@@ -206,7 +214,8 @@ type denial struct {
 	err    error
 }
 
-func (g *PodGate) validate(ctx context.Context, pod *corev1.Pod, create bool) error {
+// validate checks pod; oldPod is nil on create.
+func (g *PodGate) validate(ctx context.Context, oldPod, pod *corev1.Pod) error {
 	req, err := admission.RequestFromContext(ctx)
 	if err != nil {
 		return err
@@ -223,10 +232,14 @@ func (g *PodGate) validate(ctx context.Context, pod *corev1.Pod, create bool) er
 				errors.New("the audit record has fallen behind; no new pods until it is written")})
 		}
 	}
-	if create {
+	if oldPod == nil {
 		denials = append(denials, g.checkRegions(ctx, ns, pod)...)
+	} else if modelFilesChanged(oldPod, pod) {
+		denials = append(denials, denial{reasonModelFilesInvalid,
+			errors.New("the model file annotations of a pod cannot change")})
 	}
 	denials = append(denials, g.checkImages(ctx, pod)...)
+	denials = append(denials, g.checkModelFiles(ns, pod)...)
 
 	if err := g.record(req, pod, denials); err != nil {
 		logf.FromContext(ctx).Error(err, "pod gate decision not added to the audit record", "namespace", req.Namespace)
@@ -371,7 +384,8 @@ func (g *PodGate) checkImages(ctx context.Context, pod *corev1.Pod) []denial {
 	defer cancel()
 	var eg errgroup.Group
 	for i, img := range images {
-		if g.recentlyVerified(img) {
+		// The verifier is the operator's own configured image.
+		if g.recentlyVerified(img) || (g.ModelVerify != nil && img == g.ModelVerify.Image) {
 			continue
 		}
 		eg.Go(func() error {
@@ -449,6 +463,9 @@ func (g *PodGate) record(req admission.Request, pod *corev1.Pod, denials []denia
 	}
 	if owner := controllerOf(pod); owner != "" {
 		ev.Details["owner"] = owner
+	}
+	if mf, declared := declaredModelFiles(pod); declared {
+		ev.Details["modelFiles"] = mf.volume + ":" + mf.path
 	}
 	if len(denials) > 0 {
 		ev.Decision, ev.Reason = decisionDeny, denials[0].reason
