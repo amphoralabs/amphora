@@ -347,7 +347,7 @@ func (g *PodGate) checkRegions(ctx context.Context, ns *corev1.Namespace, pod *c
 
 // podImages lists every image the pod runs, sorted and deduplicated.
 func podImages(pod *corev1.Pod) []string {
-	var out []string
+	out := make([]string, 0, len(pod.Spec.InitContainers)+len(pod.Spec.Containers)+len(pod.Spec.EphemeralContainers))
 	for _, c := range pod.Spec.InitContainers {
 		out = append(out, c.Image)
 	}

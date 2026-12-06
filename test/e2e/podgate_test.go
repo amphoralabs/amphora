@@ -50,8 +50,8 @@ spec:
 `, name, gatedNS)
 }
 
-func gatedField(kind, name, jsonpath string) string {
-	out, _ := kubectlTry(verbGet, kind, name, "-n", gatedNS, "-o", "jsonpath="+jsonpath)
+func gatedPodField(name, jsonpath string) string {
+	out, _ := kubectlTry(verbGet, kindPod, name, "-n", gatedNS, "-o", "jsonpath="+jsonpath)
 	return out
 }
 
@@ -84,14 +84,14 @@ var _ = Describe("pod gate for model servers Amphora does not run", Ordered, fun
 		apply(plainServer("in-region"))
 		Eventually(func() string { return podOf("in-region") }, time.Minute, 2*time.Second).ShouldNot(BeEmpty())
 		pod := podOf("in-region")
-		Expect(gatedField(kindPod, pod, "{.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution"+
+		Expect(gatedPodField(pod, "{.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution"+
 			".nodeSelectorTerms[0].matchExpressions[0].values[0]}")).To(Equal("eu-west-1"))
-		Eventually(func() string { return gatedField(kindPod, pod, "{.status.phase}") }, 2*time.Minute, 2*time.Second).
+		Eventually(func() string { return gatedPodField(pod, "{.status.phase}") }, 2*time.Minute, 2*time.Second).
 			Should(Equal("Running"))
 	})
 
 	It("blocks outbound connections of every pod in the namespace with the shipped policy", func() {
-		ip := gatedField(kindPod, podOf("in-region"), "{.status.podIP}")
+		ip := gatedPodField(podOf("in-region"), "{.status.podIP}")
 		Expect(ip).NotTo(BeEmpty())
 		proxyIP := kubectl(verbGet, "svc", "proxy", "-n", systemNS, "-o", "jsonpath={.spec.clusterIP}")
 		dial := fmt.Sprintf("http://%s:8000/dial?addr=%s:8080", ip, proxyIP)
@@ -114,9 +114,9 @@ var _ = Describe("pod gate for model servers Amphora does not run", Ordered, fun
 		apply(plainServer("out-of-region"))
 		Eventually(func() string { return podOf("out-of-region") }, time.Minute, 2*time.Second).ShouldNot(BeEmpty())
 		pod := podOf("out-of-region")
-		Consistently(func() string { return gatedField(kindPod, pod, "{.status.phase}") }, 20*time.Second, 4*time.Second).
+		Consistently(func() string { return gatedPodField(pod, "{.status.phase}") }, 20*time.Second, 4*time.Second).
 			Should(Equal("Pending"))
-		Expect(gatedField(kindPod, pod, `{.status.conditions[?(@.type=="PodScheduled")].reason}`)).
+		Expect(gatedPodField(pod, `{.status.conditions[?(@.type=="PodScheduled")].reason}`)).
 			To(Equal("Unschedulable"))
 	})
 
