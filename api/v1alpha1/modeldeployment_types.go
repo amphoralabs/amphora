@@ -80,8 +80,43 @@ type EvalGateSpec struct {
 	ServedModelName string `json:"servedModelName,omitempty"`
 }
 
+// ModelFilesSpec names the model files (weights, configuration, tokenizer) a
+// deployment serves and the OpenSSF Model Signing signature that covers them.
+// The files are read from a PersistentVolumeClaim and checked against the
+// signature, with the key the operator configured, before the model server
+// starts; the server sees them read-only.
+type ModelFilesSpec struct {
+	// PersistentVolumeClaim names the claim, in the deployment's namespace,
+	// that holds the files. Serving pods are bound to a node directly, so the
+	// claim must already be bound and reachable from any node the deployment
+	// may run on (for example a ReadOnlyMany or ReadWriteMany network volume).
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	PersistentVolumeClaim string `json:"persistentVolumeClaim"`
+
+	// Path is the model directory inside the volume, relative to its root.
+	// Every file under it must be covered by the signature.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	Path string `json:"path"`
+
+	// SignaturePath is the signature file inside the volume, relative to its
+	// root, as written by `model_signing sign key`. It must be outside Path.
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=1024
+	SignaturePath string `json:"signaturePath"`
+
+	// MountPath is where the model server sees the model directory,
+	// read-only. Point the server at it (for example vLLM's --model).
+	// +kubebuilder:default="/models"
+	// +kubebuilder:validation:MaxLength=1024
+	// +optional
+	MountPath string `json:"mountPath,omitempty"`
+}
+
 // ModelDeploymentSpec defines the desired state of ModelDeployment
 // +kubebuilder:validation:XValidation:rule="has(self.resources) == has(oldSelf.resources) && (!has(self.resources) || self.resources == oldSelf.resources)",message="resources are immutable; delete and recreate to change them"
+// +kubebuilder:validation:XValidation:rule="has(self.modelFiles) == has(oldSelf.modelFiles) && (!has(self.modelFiles) || self.modelFiles == oldSelf.modelFiles)",message="modelFiles is immutable; delete and recreate to change it"
 type ModelDeploymentSpec struct {
 	// Image is the container image serving the model (e.g. a vLLM-based image).
 	// +kubebuilder:validation:Required
@@ -125,6 +160,15 @@ type ModelDeploymentSpec struct {
 	// Immutable after creation.
 	// +optional
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// ModelFiles names model files the model server loads from a volume and
+	// the signature that must cover them. When set, the files are verified
+	// before the server starts and the deployment always runs in a newly
+	// created pod, never one taken from a PausePool (a running pod cannot
+	// gain the verification step). Requires the manager to be configured
+	// with a model signing key. Immutable after creation.
+	// +optional
+	ModelFiles *ModelFilesSpec `json:"modelFiles,omitempty"`
 }
 
 // ModelDeploymentStatus defines the observed state of ModelDeployment
@@ -153,6 +197,13 @@ type ModelDeploymentStatus struct {
 	// deployment. At the controller's threshold, auto-promotion pauses until
 	// an operator approves (circuit breaker, §3.2.1).
 	EvalFailures int32 `json:"evalFailures,omitempty"`
+
+	// ModelFilesDigest is the root digest ("sha256:<hex>") of the model files
+	// the active pod verified against spec.modelFiles' signature: a digest
+	// over every file's digest, as the signature records it. Empty until
+	// verification passes for the active pod.
+	// +optional
+	ModelFilesDigest string `json:"modelFilesDigest,omitempty"`
 
 	// Conditions surfaces gate outcomes, e.g. QualityVerified=False with
 	// reason LatencyOnly while only the default latency probe runs.

@@ -109,6 +109,11 @@ type ModelDeploymentReconciler struct {
 	// closed; see ensureImageVerified). Nil turns the check off.
 	ImageVerifier ImageVerifier
 
+	// ModelVerify, when set, makes every serving pod of a deployment with
+	// spec.modelFiles verify those files against their signature before the
+	// model server starts. Nil rejects such deployments (fails closed).
+	ModelVerify *ModelVerifyConfig
+
 	// Audit, when set, receives the controller's decisions for the audit
 	// record. A promotion to Serving is written to the store before traffic
 	// may flow, and is withheld (the pod stays Warming) while it cannot be;
@@ -191,8 +196,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
-	// No pod may run an image that has not passed verification (when on).
-	if res, stop, err := r.ensureImageVerified(ctx, &md, model); stop || err != nil {
+	// No pod may run an image, or load model files, that cannot be verified.
+	if res, stop, err := r.ensureVerifiable(ctx, &md, model); stop || err != nil {
 		return res, err
 	}
 

@@ -16,6 +16,9 @@ model is allowed to run, and whether a new version may take traffic. Every check
   out of region is evicted and re-placed.
 - **Image signatures (opt-in):** with a trusted public key configured, a model image runs only if it
   is pinned by digest and that digest is signed by the key.
+- **Model file signatures (opt-in):** a deployment can name model files on a volume and their OpenSSF
+  Model Signing signature. The server starts only after every file has been checked against the
+  signature, and it sees the files read-only.
 - **Audit record (opt-in):** every request the proxy allows or refuses, and every decision the controller
   makes, goes into a hash-chained, signed record kept in an S3 Object Lock bucket. A model goes live only
   once its promotion is written there, and the proxy stops serving if it cannot keep its record current.
@@ -155,6 +158,21 @@ MinIO server):
   an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
   pod already running the deployment is deleted. The result is the `ImageVerified` condition and
   `amphora_controller_image_verifications_total`. A passing check is kept until the spec changes.
+- **Model file signature verification** (opt-in, `--model-signing-public-key` and
+  `--model-verifier-image`): a deployment may set `spec.modelFiles` (a PersistentVolumeClaim, the model
+  directory in it and an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency)
+  signature made with `model_signing sign key`). Its pod gets an `amphora-modelverify` init container
+  that checks the directory against the signature before the model server starts: every file must be
+  listed with a matching SHA-256 and every listed file must exist; unsigned files, untrusted keys,
+  symlinks the signature does not allow and unsupported formats are refused. The server mounts only
+  the model directory, read-only, at `spec.modelFiles.mountPath` (default `/models`). Such a deployment
+  always gets a newly created pod, never a PausePool pod, since a running pod cannot gain an init
+  container. It **fails closed**: refused files make the deployment `Rejected`, its pod is deleted and a
+  new pod re-checks them after 5 minutes; a check that cannot run (for example unreadable files) is
+  retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a configured key is
+  refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
+  condition, `status.modelFilesDigest` (the signature's root digest) and
+  `amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
 - **Audit record** (opt-in, `--audit-signing-key` on the manager and the proxy): each process appends
   its decisions to its own hash-chained record. Entries are sealed into numbered segments, each signed
   with an Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold
@@ -169,7 +187,8 @@ MinIO server):
     back. `--audit-fail-open` serves those requests instead and counts them in
     `amphora_proxy_audit_unrecorded_requests_total`; `amphora_proxy_audit_degraded` is `1` while
     requests cannot be recorded.
-  - **Controller:** every phase change of a deployment with its reason, image signature passes and
+  - **Controller:** every phase change of a deployment with its reason, image signature passes, model
+    file verification passes and refusals (a promotion also names the verified model files' digest), and
     promotion approvals. A **promotion to `Serving` is written and confirmed before traffic may reach
     the pod**: while the store cannot be written, a pod that passed the eval gate stays `Warming`
     (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. Models
@@ -238,6 +257,14 @@ MinIO server):
   when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
   that already passed until its spec changes. Registry credentials come from the manager's Docker config
   (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
+- **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
+  certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
+  are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the
+  pod, but another workload that can write to the same volume could change files afterwards, so give
+  only the publishing process write access. Serving pods are bound to a node directly (no scheduler),
+  so the claim must already be bound and reachable from that node (for example a ReadOnlyMany or
+  ReadWriteMany network volume); a `WaitForFirstConsumer` claim that is not yet bound never binds.
+  The init container runs as UID 65532, so the files must be readable by it.
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
   holding it can sign new segments, though not change ones already locked in the bucket. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
@@ -253,7 +280,7 @@ MinIO server):
   main e2e mints its own certificates.
 - The shipped install (`config/samples/podtls`: manager, proxy, webhook, PKI, TLS sidecar) is
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
-  with no real GPU. The tag-triggered release workflow (manager, proxy and podtls images, signed,
+  with no real GPU. The tag-triggered release workflow (manager, proxy, podtls and modelverify images, signed,
   with SBOMs) has not been run yet.
 
 ## Install
@@ -276,7 +303,7 @@ MinIO server):
 - Optional but recommended: a CNI that enforces `NetworkPolicy`.
 
 **1. Install the operator and proxy.** Reference the release you want (the images are published to
-`ghcr.io/amphoralabs/amphora`, `amphora-proxy` and `amphora-podtls`). Use `config/samples/podtls` for
+`ghcr.io/amphoralabs/amphora`, `amphora-proxy`, `amphora-podtls` and `amphora-modelverify`). Use `config/samples/podtls` for
 mutual TLS to model pods, or `config/default` for plaintext:
 
 ```yaml
@@ -327,6 +354,31 @@ manager and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` mus
 Verification needs only the key and the registry: no transparency-log entry is required, so it also
 works where the public Sigstore services are unreachable.
 
+**Optional: require signed model files.** Sign the model directory with the OpenSSF tool and give the
+manager the public key and the verifier image:
+
+```bash
+pip install model-signing
+openssl ecparam -name prime256v1 -genkey -noout -out model.key     # keep model.key secret
+openssl ec -in model.key -pubout -out model.pub
+model_signing sign key models/llm --private_key model.key --signature models/llm.sig
+kubectl create configmap amphora-model-signing -n amphora-system --from-file=model.pub
+```
+
+Add `--model-signing-public-key=/etc/amphora/model-signing/model.pub` and
+`--model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:<version>` to the manager's arguments
+and mount the ConfigMap at `/etc/amphora/model-signing`. Then put the directory and its signature on a
+volume and name them in the deployment, pointing the server at the mount path:
+
+```yaml
+spec:
+  modelFiles:
+    persistentVolumeClaim: model-store
+    path: models/llm
+    signaturePath: models/llm.sig     # outside path
+    mountPath: /models                # e.g. vllm serve /models
+```
+
 **Optional: keep an audit record.** Create a signing key and a bucket with Object Lock enabled (on AWS:
 `aws s3api create-bucket --object-lock-enabled-for-bucket ...`), then give the manager the key:
 
@@ -360,7 +412,7 @@ cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.2 \
 ```
 
 Maintainers can check the release pipeline without publishing: **Actions -> Release -> Run workflow**
-builds all three images and their SBOMs but never pushes, signs, or creates a release. Publishing happens
+builds every image and its SBOM but never pushes, signs, or creates a release. Publishing happens
 only when a `vX.Y.Z` tag is pushed.
 
 ## Try it

@@ -19,6 +19,11 @@ limitations under the License.
 //
 //	modelverify -model-dir /models/tiny -signature /models/tiny.sig -public-key /keys/model.pub
 //
+// The trusted key may instead come from an environment variable
+// (-public-key-env NAME). With -termination-log the JSON report is also
+// written to that file, so a Kubernetes init container's result is readable
+// from the pod's status.
+//
 // It is meant to run before a model server starts, for example as an init
 // container. Exit status: 0 the files are exactly what the trusted key
 // signed; 1 they are not, or the signature cannot be trusted or is in an
@@ -44,6 +49,9 @@ const (
 	exitVerified = 0
 	exitRefused  = 1
 	exitError    = 2
+
+	maxTerminationMessage = 4096
+	maxReportedError      = 1500
 
 	resultVerified = "verified"
 	resultRefused  = "refused"
@@ -72,12 +80,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	modelDir := fs.String("model-dir", "", "directory holding the model files (required)")
 	sigPath := fs.String("signature", "", "signature bundle written by `model_signing sign key` (required)")
-	keyPath := fs.String("public-key", "", "PEM public key trusted to sign models (required)")
+	keyPath := fs.String("public-key", "", "PEM public key trusted to sign models")
+	keyEnv := fs.String("public-key-env", "", "environment variable holding the PEM public key, instead of -public-key")
+	termLog := fs.String("termination-log", "", "also write the JSON report to this file (e.g. /dev/termination-log)")
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
-	if *modelDir == "" || *sigPath == "" || *keyPath == "" || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "-model-dir, -signature and -public-key are required")
+	if *modelDir == "" || *sigPath == "" || (*keyPath == "") == (*keyEnv == "") || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "-model-dir, -signature and exactly one of -public-key or -public-key-env are required")
 		fs.Usage()
 		return exitError
 	}
@@ -85,13 +95,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	rep := report{ModelDir: *modelDir, Signature: *sigPath}
 	emit := func(w io.Writer, code int, err error) int {
 		if err != nil {
-			rep.Error = err.Error()
+			// Keep the report within a Kubernetes termination message.
+			rep.Error = truncate(err.Error(), maxReportedError)
 		}
-		_ = json.NewEncoder(w).Encode(rep)
+		line, _ := json.Marshal(rep)
+		line = append(line, '\n')
+		_, _ = w.Write(line)
+		if *termLog != "" {
+			// Kubernetes keeps at most 4096 bytes of a termination message.
+			_ = os.WriteFile(*termLog, line[:min(len(line), maxTerminationMessage)], 0o644) // #nosec G306 -- not secret
+		}
 		return code
 	}
 
-	keyPEM, err := os.ReadFile(*keyPath)
+	keyPEM, err := readKey(*keyPath, *keyEnv)
 	if err != nil {
 		rep.Result = resultError
 		return emit(stderr, exitError, err)
@@ -121,6 +138,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
+func readKey(path, env string) ([]byte, error) {
+	if env == "" {
+		return os.ReadFile(path)
+	}
+	v, ok := os.LookupEnv(env)
+	if !ok || v == "" {
+		return nil, fmt.Errorf("environment variable %s is not set", env)
+	}
+	return []byte(v), nil
 }
 
 // readCapped reads at most limit+1 bytes, so an oversized signature is

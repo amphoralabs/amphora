@@ -35,7 +35,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"testing"
 
 	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	protocommon "github.com/sigstore/protobuf-specs/gen/pb-go/common/v1"
@@ -52,6 +51,13 @@ const (
 	sha256Name    = "sha256"
 )
 
+// TB is the part of testing.TB the helpers use, so Ginkgo's GinkgoT() works too.
+type TB interface {
+	Helper()
+	Fatal(args ...any)
+	TempDir() string
+}
+
 // Key is an ECDSA signing key and its PEM public key.
 type Key struct {
 	Priv      *ecdsa.PrivateKey
@@ -60,12 +66,12 @@ type Key struct {
 }
 
 // NewKey returns a P-256 key, the curve the reference tool's examples use.
-func NewKey(t testing.TB) Key {
+func NewKey(t TB) Key {
 	return NewKeyOn(t, elliptic.P256())
 }
 
 // NewKeyOn returns a key on curve, hashing as the reference tool does for it.
-func NewKeyOn(t testing.TB, curve elliptic.Curve) Key {
+func NewKeyOn(t TB, curve elliptic.Curve) Key {
 	t.Helper()
 	hash := map[int]crypto.Hash{256: crypto.SHA256, 384: crypto.SHA384, 521: crypto.SHA512}[curve.Params().BitSize]
 	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
@@ -120,7 +126,7 @@ func Statement(name string, res []Resource, serialization map[string]any) map[st
 }
 
 // Sign returns a bundle signing statement with k.
-func Sign(t testing.TB, k Key, statement any) []byte {
+func Sign(t TB, k Key, statement any) []byte {
 	t.Helper()
 	body, err := json.MarshalIndent(statement, "", "  ")
 	if err != nil {
@@ -130,7 +136,7 @@ func Sign(t testing.TB, k Key, statement any) []byte {
 }
 
 // SignRaw returns a bundle signing body as payloadType with k.
-func SignRaw(t testing.TB, k Key, payloadType string, body []byte) []byte {
+func SignRaw(t TB, k Key, payloadType string, body []byte) []byte {
 	t.Helper()
 	h := k.hash.New()
 	// DSSE v1 pre-authentication encoding.
@@ -161,7 +167,7 @@ func SignRaw(t testing.TB, k Key, payloadType string, body []byte) []byte {
 
 // SignDir signs every regular file under dir with the default serialization,
 // as `model_signing sign key dir` would (no git files in dir).
-func SignDir(t testing.TB, k Key, name, dir string) []byte {
+func SignDir(t TB, k Key, name, dir string) []byte {
 	t.Helper()
 	var res []Resource
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -188,7 +194,7 @@ func SignDir(t testing.TB, k Key, name, dir string) []byte {
 
 // WriteFiles writes files (slash paths to contents) under a new temporary
 // directory and returns it.
-func WriteFiles(t testing.TB, files map[string]string) string {
+func WriteFiles(t TB, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, data := range files {

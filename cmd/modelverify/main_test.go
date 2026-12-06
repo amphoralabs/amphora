@@ -32,6 +32,7 @@ const (
 	flagModelDir = "-model-dir"
 	flagSig      = "-signature"
 	flagKey      = "-public-key"
+	flagKeyEnv   = "-public-key-env"
 )
 
 func TestRun(t *testing.T) {
@@ -95,5 +96,42 @@ func TestRun(t *testing.T) {
 				t.Fatalf("report %+v lacks the verified model's name, file count or digest", rep)
 			}
 		})
+	}
+}
+
+func TestRunKeyFromEnvAndTerminationLog(t *testing.T) {
+	key := ms.NewKey(t)
+	signed := ms.WriteFiles(t, map[string]string{weights: "tensor bytes"})
+	aux := t.TempDir()
+	sigFile := filepath.Join(aux, "model.sig")
+	if err := os.WriteFile(sigFile, ms.SignDir(t, key, "tiny", signed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	termLog := filepath.Join(aux, "termination-log")
+	const env = "MODELVERIFY_TEST_KEY"
+	t.Setenv(env, string(key.PublicPEM))
+
+	var stdout, stderr bytes.Buffer
+	code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile,
+		flagKeyEnv, env, "-termination-log", termLog}, &stdout, &stderr)
+	if code != exitVerified {
+		t.Fatalf("exit %d, want %d; stderr: %s", code, exitVerified, stderr.String())
+	}
+	written, err := os.ReadFile(termLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(written, stdout.Bytes()) {
+		t.Fatalf("termination log %q differs from the report %q", written, stdout.String())
+	}
+
+	t.Setenv(env, "")
+	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, flagKeyEnv, env},
+		&stdout, &stderr); code != exitError {
+		t.Fatalf("empty key variable: exit %d, want %d", code, exitError)
+	}
+	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, flagKeyEnv, env,
+		flagKey, sigFile}, &stdout, &stderr); code != exitError {
+		t.Fatalf("both key flags: exit %d, want %d", code, exitError)
 	}
 }
