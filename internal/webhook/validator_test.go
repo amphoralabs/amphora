@@ -359,3 +359,28 @@ func TestModelDeploymentChecker(t *testing.T) {
 		t.Errorf("a checker with the gate off: warnings=%v err=%v, want one warning", w, err)
 	}
 }
+
+func TestModelDeploymentRollout(t *testing.T) {
+	spec := func(steps ...int32) *amphorav1alpha1.ModelDeployment {
+		return md(amphorav1alpha1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
+			Rollout: &amphorav1alpha1.RolloutSpec{Steps: steps},
+		})
+	}
+	measuring := &ModelDeploymentValidator{MeasuresTraffic: true}
+	ctx := context.Background()
+	if _, err := measuring.ValidateCreate(ctx, spec(10, 50, 90)); err != nil {
+		t.Errorf("increasing steps rejected: %v", err)
+	}
+	for _, steps := range [][]int32{{50, 50}, {50, 10}} {
+		if _, err := measuring.ValidateCreate(ctx, spec(steps...)); err == nil ||
+			!strings.Contains(err.Error(), "strictly increasing") {
+			t.Errorf("steps %v admitted (err=%v)", steps, err)
+		}
+	}
+	// Fail closed: a rollout that could never be measured is refused.
+	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(ctx, spec(10)); err == nil ||
+		!strings.Contains(err.Error(), "request counts") {
+		t.Errorf("rollout admitted without traffic measurement (err=%v)", err)
+	}
+}

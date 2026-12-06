@@ -74,7 +74,17 @@ func main() {
 		passed := got == "4" && !strings.Contains(req.Deployment.Name, "refuse")
 		_ = json.NewEncoder(w).Encode(map[string]any{"passed": passed, "summary": fmt.Sprintf("answered %q", got)})
 	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, "model=%s\n", model) })
+	// A build with FAIL_REQUESTS passes the eval gate (/health and
+	// /v1/completions answer) but fails every other request: a bad release
+	// only real traffic reveals.
+	failRequests := os.Getenv("STUB_FAIL_REQUESTS") != ""
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		if failRequests {
+			http.Error(w, "stub failure", http.StatusInternalServerError)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "model=%s\n", model)
+	})
 	srv := &http.Server{Addr: ":8000", Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	log.Fatal(srv.ListenAndServe())
 }

@@ -48,6 +48,7 @@ import (
 func main() {
 	var (
 		addr              string
+		metricsAddr       string
 		deferralTimeout   time.Duration
 		shutdownTimeout   time.Duration
 		readHeaderTimeout time.Duration
@@ -70,6 +71,9 @@ func main() {
 		"serve requests the audit record cannot take instead of refusing them, and count them in "+
 			"amphora_proxy_audit_unrecorded_requests_total")
 	flag.StringVar(&addr, "addr", ":8080", "address to listen on for inbound inference traffic")
+	flag.StringVar(&metricsAddr, "metrics-addr", "",
+		"also serve /metrics, plain HTTP, on this address (e.g. :9090): the manager reads a rollout's "+
+			"request counts there (--proxy-metrics-port). Off by default")
 	flag.DurationVar(&deferralTimeout, "deferral-timeout", proxy.DefaultDeferralTimeout,
 		"max time to hold a request open waiting for a cold model to become warm")
 	flag.DurationVar(&shutdownTimeout, "shutdown-timeout", 10*time.Second, "graceful shutdown deadline")
@@ -206,6 +210,10 @@ func main() {
 	}
 
 	serveErr := make(chan error, 1)
+	if metricsAddr != "" {
+		stopMetrics := serveMetrics(metricsAddr, registerer, readHeaderTimeout, logger, serveErr)
+		defer stopMetrics()
+	}
 	go func() {
 		logger.Info("proxy listening", "addr", addr)
 		if srv.TLSConfig != nil {
@@ -292,4 +300,24 @@ func adminColdHandler(registry *proxy.Registry, logger *slog.Logger) http.Handle
 		logger.Info("model marked cold", "model", model)
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// serveMetrics serves /metrics, plain HTTP, on addr: separate from the
+// inference listener, so the manager can read the counts even when that
+// listener requires a client certificate. A failure is sent to errs.
+func serveMetrics(addr string, gatherer prometheus.Gatherer, readHeaderTimeout time.Duration, logger *slog.Logger,
+	errs chan<- error) func() {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
+	go func() {
+		logger.Info("metrics listening", "addr", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			select {
+			case errs <- err:
+			default:
+			}
+		}
+	}()
+	return func() { _ = srv.Close() }
 }

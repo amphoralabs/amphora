@@ -62,6 +62,8 @@ spec:
         - /manager
         args:
         - --leader-elect
+        # Rollouts (spec.rollout) read the proxy's request counts here (its -metrics-addr).
+        - --proxy-metrics-port=9090
         image: controller:latest
         name: manager
         securityContext:

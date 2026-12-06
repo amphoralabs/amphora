@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ramin-fazli/amphora/internal/controller"
 )
 
 // Route-path labels and messages used more than once.
@@ -128,6 +130,7 @@ type Handler struct {
 	deferredByModel map[string]int
 
 	requestsTotal    *prometheus.CounterVec
+	upstreamTotal    *prometheus.CounterVec
 	warmRouteLatency prometheus.Histogram
 	coldWaitSeconds  prometheus.Histogram
 
@@ -174,6 +177,11 @@ func NewHandler(registry *Registry, notifier WakeupNotifier, cfg Config, reg pro
 			Name:      "requests_total",
 			Help:      "Total inbound requests by model and route path (warm/cold/timeout).",
 		}, []string{"model", "path"}),
+		upstreamTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: controller.ProxyResponsesMetric,
+			Help: "Forwarded requests by model, version (current, or next during a rollout) and outcome " +
+				"(error: a 5xx answer or none).",
+		}, []string{controller.ProxyLabelModel, controller.ProxyLabelVersion, controller.ProxyLabelOutcome}),
 		warmRouteLatency: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Namespace: metricsNamespace,
 			Subsystem: metricsSubsystem,
@@ -209,7 +217,7 @@ func NewHandler(registry *Registry, notifier WakeupNotifier, cfg Config, reg pro
 	}
 
 	if reg != nil {
-		reg.MustRegister(h.requestsTotal, h.warmRouteLatency, h.coldWaitSeconds,
+		reg.MustRegister(h.requestsTotal, h.upstreamTotal, h.warmRouteLatency, h.coldWaitSeconds,
 			h.auditFailures, h.auditUnrecorded, h.auditDegraded)
 	}
 
@@ -313,6 +321,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // tagAndProxy attaches cost/audit tags and forwards the request to target.
 func (h *Handler) tagAndProxy(w http.ResponseWriter, r *http.Request, target Target, tenant string) {
+	target, version := choose(target)
+	rec := &statusRecorder{ResponseWriter: w}
+	defer func() {
+		h.upstreamTotal.WithLabelValues(target.Model, version, outcome(rec.code())).Inc()
+	}()
+	w = rec
 	rp := h.reverseProxyFor(target)
 	if rp == nil {
 		http.Error(w, "invalid upstream target", http.StatusBadGateway)
@@ -330,6 +344,7 @@ func (h *Handler) tagAndProxy(w http.ResponseWriter, r *http.Request, target Tar
 		"model", target.Model,
 		"tenant", tenant,
 		"upstream", target.Upstream,
+		"version", version,
 		"routed_at", routedAt,
 	)
 

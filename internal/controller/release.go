@@ -176,7 +176,7 @@ func setReleased(md *amphorav1alpha1.ModelDeployment, status metav1.ConditionSta
 // release cannot go ahead; requeue 0 waits for a spec change.
 func (r *ModelDeploymentReconciler) holdRelease(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model,
 	reason, msg string, requeue time.Duration) (ctrl.Result, error) {
-	if reason != reasonReleaseInProgress {
+	if reason != reasonReleaseInProgress && reason != reasonRolloutInProgress {
 		log.FromContext(ctx).Info("release held; the current version keeps serving", "model", model,
 			"reason", reason, "message", msg)
 	}
@@ -195,6 +195,11 @@ func (r *ModelDeploymentReconciler) removeCandidates(ctx context.Context, md *am
 	if err := r.List(ctx, &pods, client.InNamespace(md.Namespace),
 		client.MatchingLabels{hijackedByLabel: md.Name, roleLabel: roleCandidate}); err != nil {
 		return fmt.Errorf("listing release candidates: %w", err)
+	}
+	if ro := md.Status.Rollout; ro != nil && ro.Pod != keep {
+		if err := r.stopRollout(ctx, md, model); err != nil {
+			return err
+		}
 	}
 	for i := range pods.Items {
 		p := &pods.Items[i]
@@ -319,6 +324,9 @@ func (r *ModelDeploymentReconciler) settleRelease(ctx context.Context, md *ampho
 // passes, makes it the serving pod.
 func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
 	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod) (ctrl.Result, error) {
+	if ro := md.Status.Rollout; ro != nil && ro.Pod == pod.Name {
+		return r.advanceRollout(ctx, md, model, req, pod, serving)
+	}
 	digest := ""
 	if md.Spec.ModelFiles != nil {
 		term := lastVerifyTermination(pod)
@@ -350,6 +358,10 @@ func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *ampho
 	if r.EvalProber == nil {
 		return ctrl.Result{}, errors.New("eval gate requires an EvalProber; refusing to promote without one")
 	}
+	if md.Spec.Rollout != nil && r.Traffic == nil {
+		return r.failRelease(ctx, md, model, pod, reasonRolloutNotConfigured,
+			errors.New("spec.rollout is set but the manager cannot read the proxy's request counts"))
+	}
 	base, q, gateErr := r.probeAndCheck(ctx, md, pod)
 	if gateErr != nil {
 		reason := q.failReason
@@ -373,14 +385,27 @@ func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *ampho
 		log.FromContext(ctx).Error(err, "release withheld: it could not be written to the audit record", "model", model)
 		return r.holdRelease(ctx, md, model, reasonAuditUnavailable, err.Error(), auditRetryInterval)
 	}
-	return r.switchToCandidate(ctx, md, model, req, pod, serving, base, q, digest)
+	res := releaseResult{endpoint: base.URL, digest: digest, qualityReason: q.reason,
+		qualityMessage: truncate(strings.Join(q.messages, "; "), 1024)}
+	if md.Spec.Rollout != nil {
+		return r.startRollout(ctx, md, model, pod, res)
+	}
+	return r.switchToCandidate(ctx, md, model, req, pod, serving, res)
+}
+
+// releaseResult is what the gate found for a candidate, applied when it
+// takes all traffic.
+type releaseResult struct {
+	endpoint       string
+	digest         string
+	qualityReason  string
+	qualityMessage string
 }
 
 // switchToCandidate makes the gated candidate the serving pod: traffic
 // moves when status.endpoint changes, then the old pod is removed.
 func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
-	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod, base PodTarget, q quality,
-	digest string) (ctrl.Result, error) {
+	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod, res releaseResult) (ctrl.Result, error) {
 	mode := md.Status.EffectivePackingMode
 	if p, ok := r.Scheduler.Placement(candidateKey(model)); ok {
 		mode = string(p.Mode)
@@ -391,17 +416,19 @@ func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *a
 		// re-checks it like any restored placement.
 		log.FromContext(ctx).Error(err, "recording the new version's placement", "model", model)
 	}
+	r.tallies.Delete(tallyKey(model, pod.Name))
 	md.Status.ActivePod = pod.Name
 	md.Status.CandidatePod = ""
-	md.Status.Endpoint = base.URL
+	md.Status.Rollout = nil
+	md.Status.Endpoint = res.endpoint
 	md.Status.EvalFailures = 0
-	if digest != "" {
-		md.Status.ModelFilesDigest = digest
+	if res.digest != "" {
+		md.Status.ModelFilesDigest = res.digest
 	}
-	if q.reason != reasonLatencyOnly {
+	if res.qualityReason != reasonLatencyOnly {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
-			Type: conditionQualityVerified, Status: metav1.ConditionTrue, Reason: q.reason,
-			Message: truncate(strings.Join(q.messages, "; "), 1024), ObservedGeneration: md.Generation,
+			Type: conditionQualityVerified, Status: metav1.ConditionTrue, Reason: res.qualityReason,
+			Message: res.qualityMessage, ObservedGeneration: md.Generation,
 		})
 	} else {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
@@ -436,6 +463,9 @@ func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphora
 	log.FromContext(ctx).Info("release failed; the current version keeps serving", "model", model,
 		"candidate", pod.Name, "reason", reason, "error", cause.Error())
 	evalGateResults.WithLabelValues("fail", string(md.Spec.TenancyClass)).Inc()
+	if err := r.stopRollout(ctx, md, model); err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.Delete(ctx, pod, client.GracePeriodSeconds(0)); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, fmt.Errorf("removing release candidate: %w", err)
 	}

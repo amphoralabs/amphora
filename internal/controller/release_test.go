@@ -298,4 +298,170 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		reconcileOnce()
 		Expect(get().Status.ActivePod).To(Equal(candidate))
 	})
+	Context("with spec.rollout", func() {
+		var traffic *fakeTraffic
+		const replica = "proxy-1"
+
+		// startRollout serves the deployment, changes its spec to roll out
+		// with rollout, and gets the candidate through the gate.
+		startRollout := func(name string, rollout amphorav1alpha1.RolloutSpec) string {
+			serve(name, 80000)
+			traffic = &fakeTraffic{counts: map[string]TrafficCounts{replica: {Requests: 7, Errors: 7}}}
+			reconciler.Traffic = traffic
+			gen := changeSpec(func(md *amphorav1alpha1.ModelDeployment) {
+				md.Spec.Image = newImage
+				md.Spec.Rollout = &rollout
+			})
+			candidate := fmt.Sprintf("%s-serve-%d", mdKey.Name, gen)
+			reconcileOnce()
+			candidateReady(candidate)
+			reconcileOnce()
+			return candidate
+		}
+		// count sets what the proxy has counted for the new version, on top
+		// of the 7 failures counted before the rollout began.
+		count := func(requests, errs int64) {
+			traffic.counts = map[string]TrafficCounts{replica: {Requests: 7 + requests, Errors: 7 + errs}}
+		}
+		endStep := func() {
+			md := get()
+			md.Status.Rollout.StepStartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
+			Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
+		}
+
+		It("moves traffic step by step, then gives the new version all of it", func() {
+			tenPercent := int32(10)
+			candidate := startRollout("roll-steps", amphorav1alpha1.RolloutSpec{Steps: []int32{10, 50},
+				StepSeconds: 30, MaxErrorPercent: &tenPercent, MinRequests: 20})
+			old := mdKey.Name + "-serve"
+			md := get()
+			Expect(md.Status.Rollout).NotTo(BeNil())
+			Expect(md.Status.Rollout.Pod).To(Equal(candidate))
+			Expect(md.Status.Rollout.Endpoint).To(Equal(candidateURL))
+			Expect(md.Status.Rollout.Weight).To(Equal(int32(10)))
+			Expect(md.Status.Endpoint).To(Equal(servingURL), "the current version keeps the rest")
+			Expect(md.Status.ActivePod).To(Equal(old))
+			Expect(released().Reason).To(Equal(reasonRolloutInProgress))
+
+			By("failures counted before the rollout do not count against it")
+			count(10, 1)
+			reconcileOnce()
+			md = get()
+			Expect(md.Status.Rollout.Requests).To(Equal(int64(10)))
+			Expect(md.Status.Rollout.Errors).To(Equal(int64(1)))
+			Expect(md.Status.Rollout.Weight).To(Equal(int32(10)), "the step has not lasted stepSeconds")
+
+			By("a step that lasted long enough waits for minRequests")
+			endStep()
+			reconcileOnce()
+			Expect(get().Status.Rollout.Weight).To(Equal(int32(10)))
+			count(30, 1)
+			reconcileOnce()
+			md = get()
+			Expect(md.Status.Rollout.Weight).To(Equal(int32(50)))
+			Expect(md.Status.Rollout.Step).To(Equal(int32(1)))
+			Expect(md.Status.Rollout.StepStartRequests).To(Equal(int64(30)))
+
+			By("after the last step the new version takes all traffic")
+			endStep()
+			count(60, 2)
+			reconcileOnce()
+			md = get()
+			Expect(md.Status.Rollout).To(BeNil())
+			Expect(md.Status.ActivePod).To(Equal(candidate))
+			Expect(md.Status.Endpoint).To(Equal(candidateURL))
+			Expect(released().Status).To(Equal(metav1.ConditionTrue))
+			Expect(gone(old)).To(BeTrue())
+		})
+
+		It("rolls back when too many of the new version's requests fail", func() {
+			candidate := startRollout("roll-errors", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			count(20, 2) // 10% > the default 5%
+			reconcileOnce()
+			md := get()
+			Expect(md.Status.Rollout).To(BeNil())
+			Expect(md.Status.CandidatePod).To(BeEmpty())
+			Expect(md.Status.Endpoint).To(Equal(servingURL))
+			Expect(md.Status.EvalFailures).To(Equal(int32(1)))
+			Expect(released().Reason).To(Equal(reasonReleaseFailed))
+			Expect(released().Message).To(ContainSubstring("2 of 20 requests"))
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, podKey(candidate), &corev1.Pod{}))).To(BeTrue())
+		})
+
+		It("rolls back when the proxy's counts cannot be read", func() {
+			startRollout("roll-unmeasured", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			traffic.err = errors.New("proxy pod proxy-1: connection refused")
+			reconcileOnce()
+			md := get()
+			Expect(md.Status.Rollout).To(BeNil())
+			Expect(md.Status.Endpoint).To(Equal(servingURL))
+			Expect(released().Message).To(ContainSubstring(reasonRolloutUnmeasured))
+		})
+
+		It("rolls back when the new version stops being ready", func() {
+			candidate := startRollout("roll-unready", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			var pod corev1.Pod
+			Expect(k8sClient.Get(ctx, podKey(candidate), &pod)).To(Succeed())
+			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
+			Expect(k8sClient.Status().Update(ctx, &pod)).To(Succeed())
+			reconcileOnce()
+			Expect(get().Status.Rollout).To(BeNil())
+			Expect(released().Message).To(ContainSubstring(reasonRolloutPodNotReady))
+		})
+
+		It("refuses to start a rollout it could not measure", func() {
+			serve("roll-unconfigured", 80000)
+			gen := changeSpec(func(md *amphorav1alpha1.ModelDeployment) {
+				md.Spec.Image = newImage
+				md.Spec.Rollout = &amphorav1alpha1.RolloutSpec{Steps: []int32{50}}
+			})
+			reconcileOnce()
+			candidateReady(fmt.Sprintf("%s-serve-%d", mdKey.Name, gen))
+			reconcileOnce()
+			md := get()
+			Expect(md.Status.Rollout).To(BeNil())
+			Expect(md.Status.Endpoint).To(Equal(servingURL))
+			Expect(released().Message).To(ContainSubstring(reasonRolloutNotConfigured))
+		})
+
+		It("moves traffic back before removing a candidate a newer spec replaces", func() {
+			startRollout("roll-superseded", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			changeSpec(func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage + "-b" })
+			reconcileOnce()
+			md := get()
+			Expect(md.Status.Rollout).To(BeNil())
+			Expect(md.Status.Endpoint).To(Equal(servingURL))
+		})
+
+		It("starts the current step over after a controller restart", func() {
+			startRollout("roll-restart", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			count(10, 0)
+			reconcileOnce()
+			Expect(get().Status.Rollout.Requests).To(Equal(int64(10)))
+			endStep()
+			reconciler.tallies.Clear() // what a restart loses
+			reconcileOnce()
+			md := get()
+			Expect(md.Status.Rollout).NotTo(BeNil(), "not completed on counts it no longer has")
+			Expect(md.Status.Rollout.Requests).To(BeZero())
+			Expect(md.Status.Rollout.StepStartedAt.Time).To(BeTemporally("~", time.Now(), time.Minute))
+		})
+	})
 })
+
+// fakeTraffic stands in for the proxy's request counts.
+type fakeTraffic struct {
+	counts map[string]TrafficCounts
+	err    error
+}
+
+func (f *fakeTraffic) ReadNext(context.Context, string) (map[string]TrafficCounts, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make(map[string]TrafficCounts, len(f.counts))
+	for k, v := range f.counts {
+		out[k] = v
+	}
+	return out, nil
+}
