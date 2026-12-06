@@ -18,8 +18,8 @@ model is allowed to run, and whether a new version may take traffic. Every check
   is pinned by digest and that digest is signed by the key.
 - **Pod gate for other model servers (opt-in per namespace):** in a namespace labelled
   `amphora.amphora.sh/gate=enforce`, every pod (from a Deployment, KServe, OpenShift AI or anything else)
-  must pass the same image signature check, is kept to the namespace's allowed regions, and every
-  decision is recorded.
+  must pass the same image signature check, is kept to the namespace's allowed regions, can have its
+  model files checked against their signature before it starts, and every decision is recorded.
 - **Model file signatures (opt-in):** a deployment can name model files on a volume and their OpenSSF
   Model Signing signature. The server starts only after every file has been checked against the
   signature, and it sees the files read-only.
@@ -190,8 +190,22 @@ MinIO server):
   - **Record:** with the audit record on, every decision (allow or deny, reason, user, images, owner) is
     an entry of kind `pod.admission`; dry runs are not recorded. A pod whose decision cannot be queued,
     or that arrives while the record has gone unwritten for 5 minutes, is refused.
-  - It **fails closed**: an unsigned or unverifiable image, an unconfirmable region or an unavailable
-    record refuses the pod, and the webhooks use `failurePolicy: Fail`, so while the manager is down no
+  - **Model files:** a pod declares the files its server loads with three annotations:
+    `amphora.amphora.sh/model-volume` (a volume of the pod), `amphora.amphora.sh/model-path` (the model
+    directory) and `amphora.amphora.sh/model-signature` (its OpenSSF Model Signing signature, outside
+    the directory), both relative to the volume root. The gate appends the same verification init
+    container `amphora-modelverify` that deployments with `spec.modelFiles` get, after every other init
+    container, so files fetched by an earlier init container (such as KServe's storage initializer)
+    are checked too; if the files do not match, the server never starts. The pod is refused unless
+    nothing that runs after the check can change or reach beyond the files: every container, sidecar,
+    ephemeral container or later init container that mounts the volume must mount it read-only and
+    only at the model directory or below; no ordinary init container may follow the check; the check
+    itself must be unchanged; no second volume may use the same claim; and the declaration cannot
+    change on a running pod. Declaring model files requires `--model-signing-public-key` and
+    `--model-verifier-image`; that image is not sent to image verification. With the namespace
+    annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
+  - It **fails closed**: an unsigned or unverifiable image, an unconfirmable region, unprotected model
+    files or an unavailable record refuses the pod, and the webhooks use `failurePolicy: Fail`, so while the manager is down no
     pod can be created in an enforced namespace (other namespaces are not affected). Pods the manager
     itself creates are exempt, since the controller already checks them; the manager finds its own
     identity with a SelfSubjectReview at startup.
@@ -284,8 +298,12 @@ MinIO server):
 - **Pod gate limits.** Whoever can change a namespace's labels and annotations can turn the gate off or
   widen its regions for that namespace: keep that to cluster administrators. Regions are checked when a
   pod is admitted; a node whose region label changes later does not evict pods already running on it
-  (deployments Amphora runs are evicted and re-placed). The gate does not check model files of pods it
-  admits, and does not route their traffic through the proxy.
+  (deployments Amphora runs are evicted and re-placed). The gate does not route their traffic through
+  the proxy. For model files it checks what a pod declares and that nothing in the pod can change those
+  files after the check; which files the server actually loads is its own configuration, and a volume
+  that something outside the pod can write to (a shared claim, NFS) can change after the check. The
+  outcome of the check is in the pod's status (the verification container's exit code and termination
+  message), not in the audit record.
 - **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
   certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
   are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the

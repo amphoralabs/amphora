@@ -279,6 +279,7 @@ func main() {
 			Reader:        mgr.GetClient(),
 			ImageVerifier: imageVerifier,
 			ExemptUser:    self,
+			ModelVerify:   modelVerify,
 		}
 		if rec != nil {
 			gate.Audit = rec
