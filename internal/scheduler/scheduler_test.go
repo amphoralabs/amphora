@@ -539,3 +539,31 @@ func TestRestoreRejectsPlacementsThatNoLongerSatisfyTheRules(t *testing.T) {
 		t.Errorf("invalid request = %v, want ErrInvalidRequest", err)
 	}
 }
+
+// TestGroupPlacementsDoNotExcludeEachOther: a deployment's release candidate
+// may sit beside its serving pod on a SingleTenant node, but no other
+// deployment may join them, and both still need room.
+func TestGroupPlacementsDoNotExcludeEachOther(t *testing.T) {
+	s := newTestScheduler(t)
+	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 40_000})
+	serving := PlacementRequest{Model: "ns/a", Group: "ns/a", TenancyClass: amphorav1alpha1.TenancySingleTenant,
+		VRAMMB: 16_000, MaxColocatedModels: 1}
+	if _, err := s.Place(serving); err != nil {
+		t.Fatal(err)
+	}
+	candidate := serving
+	candidate.Model = "ns/a#next"
+	if p, err := s.Place(candidate); err != nil || p.NodeID != testNodeID {
+		t.Fatalf("candidate beside its own serving pod: %+v, %v", p, err)
+	}
+	other := PlacementRequest{Model: "ns/b", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000}
+	if _, err := s.Place(other); !errors.Is(err, ErrNoCapacity) {
+		t.Fatalf("another deployment joined a SingleTenant node: err=%v", err)
+	}
+	s.Release(candidate.Model)
+	big := candidate
+	big.VRAMMB = 30_000
+	if _, err := s.Place(big); !errors.Is(err, ErrNoCapacity) {
+		t.Fatalf("a candidate that does not fit beside its serving pod was placed: err=%v", err)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -120,7 +121,7 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 	if err := r.List(ctx, &mine, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
 		return "", false, fmt.Errorf("listing pods owned by %s: %w", md.Name, err)
 	}
-	if owned := activePods(mine.Items); len(owned) > 0 {
+	if owned := servingPods(mine.Items); len(owned) > 0 {
 		sort.Slice(owned, func(i, j int) bool { return owned[i].Name < owned[j].Name })
 		return owned[0].Name, true, nil
 	}
@@ -218,6 +219,7 @@ func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *am
 		pod.Annotations = map[string]string{}
 	}
 	pod.Annotations[modelAnnotation] = md.Name
+	pod.Annotations[generationAnnotation] = strconv.FormatInt(md.Generation, 10)
 
 	pod.Spec.Containers[0].Image = md.Spec.Image
 
@@ -257,13 +259,27 @@ func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *am
 // status write after a previous create failed) adopts the existing pod
 // instead of creating a duplicate.
 func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (string, error) {
+	return r.coldCreatePodAs(ctx, md, placement, md.Name+"-serve", false)
+}
+
+// coldCreatePodAs creates md's pod named name; a candidate is the pod of a
+// release in progress (see reconcileRelease).
+func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	placement scheduler.Placement, name string, candidate bool) (string, error) {
 	runtimeClass := nvidiaRuntimeClassName
+	labels := map[string]string{hijackedByLabel: md.Name, coldStartLabel: labelValueTrue}
+	if candidate {
+		labels[roleLabel] = roleCandidate
+	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:        md.Name + "-serve",
-			Namespace:   md.Namespace,
-			Labels:      map[string]string{hijackedByLabel: md.Name, coldStartLabel: labelValueTrue},
-			Annotations: map[string]string{modelAnnotation: md.Name},
+			Name:      name,
+			Namespace: md.Namespace,
+			Labels:    labels,
+			Annotations: map[string]string{
+				modelAnnotation:      md.Name,
+				generationAnnotation: strconv.FormatInt(md.Generation, 10),
+			},
 		},
 		Spec: corev1.PodSpec{
 			NodeName:         placement.NodeID,
@@ -318,7 +334,9 @@ func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *ampho
 		}
 		return pod.Name, nil
 	}
-	coldCreateFallbacks.WithLabelValues(string(md.Spec.TenancyClass)).Inc()
+	if !candidate {
+		coldCreateFallbacks.WithLabelValues(string(md.Spec.TenancyClass)).Inc()
+	}
 	return pod.Name, nil
 }
 

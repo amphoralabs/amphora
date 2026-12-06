@@ -129,6 +129,19 @@ type PlacementRequest struct {
 	// AllowedRegions restricts placement to nodes in these regions (data
 	// residency, §4.3). Empty means no residency constraint.
 	AllowedRegions []string
+	// Group identifies the deployment the placement belongs to. A
+	// deployment's own placements (its serving pod and the candidate of a
+	// release) do not exclude each other: they are one tenant and one
+	// workload, so SingleTenant exclusivity and MaxColocatedModels count
+	// them once. They still need room for both. Empty means Model.
+	Group string
+}
+
+func (r PlacementRequest) group() string {
+	if r.Group != "" {
+		return r.Group
+	}
+	return r.Model
 }
 
 // Placement is the scheduler's decision for a PlacementRequest.
@@ -149,16 +162,6 @@ func (n *nodeState) freeVRAMMB() int64 {
 	return n.spec.TotalVRAMMB - n.usedVRAMMB
 }
 
-// tenancyClasses returns the set of distinct tenancy classes currently
-// placed on the node.
-func (n *nodeState) tenancyClasses(placedClass map[string]amphorav1alpha1.TenancyClass) map[amphorav1alpha1.TenancyClass]struct{} {
-	classes := make(map[amphorav1alpha1.TenancyClass]struct{})
-	for model := range n.placements {
-		classes[placedClass[model]] = struct{}{}
-	}
-	return classes
-}
-
 // Scheduler is the single-node Packing Scheduler PoC. It is safe for
 // concurrent use.
 type Scheduler struct {
@@ -169,6 +172,8 @@ type Scheduler struct {
 	// placed under, so re-derivation from placements alone doesn't require
 	// threading the CRD spec back through.
 	tenancyClass map[string]amphorav1alpha1.TenancyClass
+	// group tracks each placed model's PlacementRequest group.
+	group map[string]string
 
 	vramUsedRatio     *prometheus.GaugeVec
 	colocatedModels   *prometheus.GaugeVec
@@ -185,6 +190,7 @@ func NewScheduler(reg prometheus.Registerer) *Scheduler {
 	s := &Scheduler{
 		nodes:        make(map[string]*nodeState),
 		tenancyClass: make(map[string]amphorav1alpha1.TenancyClass),
+		group:        make(map[string]string),
 		vramUsedRatio: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metricsNamespace,
 			Subsystem: metricsSubsystem,
@@ -297,6 +303,7 @@ func (s *Scheduler) Release(model string) {
 			n.usedVRAMMB -= p.VRAMMB
 			delete(n.placements, model)
 			delete(s.tenancyClass, model)
+			delete(s.group, model)
 			s.updateNodeMetricsLocked(n)
 			return
 		}
@@ -350,6 +357,7 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 	node.placements[req.Model] = p
 	node.usedVRAMMB += req.VRAMMB
 	s.tenancyClass[req.Model] = req.TenancyClass
+	s.group[req.Model] = req.group()
 	s.updateNodeMetricsLocked(node)
 	return p
 }
@@ -511,7 +519,17 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 		return false
 	}
 
-	existingClasses := n.tenancyClasses(s.tenancyClass)
+	// Placements of the requester's own group are not "others".
+	// MaxColocatedModels counts distinct deployments.
+	existingClasses := make(map[amphorav1alpha1.TenancyClass]struct{})
+	others := map[string]struct{}{}
+	for model := range n.placements {
+		if s.group[model] == req.group() {
+			continue
+		}
+		existingClasses[s.tenancyClass[model]] = struct{}{}
+		others[s.group[model]] = struct{}{}
+	}
 	if len(existingClasses) > 0 {
 		// SingleTenant requires exclusive ownership: reject any node that
 		// already has placements, and reject placing anything else onto a
@@ -535,7 +553,7 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 		}
 	}
 
-	if req.MaxColocatedModels > 0 && int32(len(n.placements)) >= req.MaxColocatedModels {
+	if req.MaxColocatedModels > 0 && int32(len(others)) >= req.MaxColocatedModels {
 		return false
 	}
 

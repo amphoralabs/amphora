@@ -301,6 +301,13 @@ spec:
                   ModelDeployment, after being hijacked from a matching PausePool
                   (Technical Specification §10). Empty until a hijack has occurred.
                 type: string
+              candidatePod:
+                description: |-
+                  CandidatePod names the pod of a release in progress: a Serving
+                  deployment whose spec changed keeps serving from ActivePod while a
+                  pod for the new spec is started beside it and gated. It replaces
+                  ActivePod only if it passes; otherwise ActivePod keeps serving.
+                type: string
               conditions:
                 description: |-
                   Conditions surfaces gate outcomes, e.g. QualityVerified=False with

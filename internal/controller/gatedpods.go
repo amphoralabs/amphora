@@ -18,10 +18,8 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -149,10 +147,7 @@ func (r *GatedModelFilesReconciler) gateStep(pod *corev1.Pod) (string, bool) {
 }
 
 func gatedModelFilesEvent(pod *corev1.Pod, files string, term *corev1.ContainerStateTerminated) audit.Event {
-	var rep verifyReport
-	if json.Unmarshal([]byte(term.Message), &rep) != nil {
-		rep.Error = strings.TrimSpace(term.Message)
-	}
+	rep := parseVerifyReport(term)
 	ev := audit.Event{
 		Kind:    auditKindModelFiles,
 		Subject: pod.Namespace + "/" + pod.Name,

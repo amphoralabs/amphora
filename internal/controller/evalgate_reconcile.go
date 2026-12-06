@@ -48,14 +48,9 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 			evalGateResults.WithLabelValues("paused", class).Inc()
 			return r.recordOutcome(ctx, md, PhasePromotionPaused, string(placement.Mode), errors.New("eval gate failure threshold reached; awaiting approval"))
 		}
-		delete(md.Annotations, approvePromotionAnnotation)
-		if err := r.Update(ctx, md); err != nil {
+		if err := r.consumeApproval(ctx, md); err != nil {
 			return ctrl.Result{}, err
 		}
-		approval := auditEvent(md, auditKindApproval, "allow", approvePromotionAnnotation)
-		approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
-		r.recordDecision(ctx, approval)
-		md.Status.EvalFailures = 0
 	}
 
 	var pod corev1.Pod
@@ -103,21 +98,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 		return ctrl.Result{}, errors.New("eval gate requires an EvalProber; refusing to promote without one")
 	}
 
-	port := probePortFor(md)
-	timeout := time.Duration(md.Spec.EvalGate.TimeoutMillis) * time.Millisecond
-	if timeout <= 0 {
-		timeout = 150 * time.Millisecond
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	base := r.podTarget(&pod, md.Namespace, port)
-	probeTarget := PodTarget{URL: base.URL + probePath, ServerName: base.ServerName}
-
-	gateErr := r.EvalProber.Probe(probeCtx, probeTarget)
-	var q quality
-	if gateErr == nil {
-		q, gateErr = r.runQualityChecks(ctx, md, base)
-	}
+	base, q, gateErr := r.probeAndCheck(ctx, md, &pod)
 	if gateErr != nil {
 		return r.failGate(ctx, md, &pod, placement, gateErr, q.failReason)
 	}
@@ -165,6 +146,40 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 	withheld.Details[auditDetailMessage] = truncate(auditErr.Error(), auditMessageMax)
 	r.recordDecision(ctx, withheld)
 	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
+}
+
+// consumeApproval removes an operator's approve-promotion annotation,
+// records it and resets the failure count.
+func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
+	status := md.Status.DeepCopy()
+	delete(md.Annotations, approvePromotionAnnotation)
+	if err := r.Update(ctx, md); err != nil {
+		return err
+	}
+	md.Status = *status // Update returns the stored status, not the one being built
+	approval := auditEvent(md, auditKindApproval, "allow", approvePromotionAnnotation)
+	approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
+	r.recordDecision(ctx, approval)
+	md.Status.EvalFailures = 0
+	return nil
+}
+
+// probeAndCheck runs the gate's health probe (within timeoutMillis) and
+// then md's quality checks against pod, returning where the pod is reached.
+func (r *ModelDeploymentReconciler) probeAndCheck(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	pod *corev1.Pod) (PodTarget, quality, error) {
+	timeout := time.Duration(md.Spec.EvalGate.TimeoutMillis) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 150 * time.Millisecond
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	base := r.podTarget(pod, md.Namespace, probePortFor(md))
+	if err := r.EvalProber.Probe(probeCtx, PodTarget{URL: base.URL + probePath, ServerName: base.ServerName}); err != nil {
+		return base, quality{}, err
+	}
+	q, err := r.runQualityChecks(ctx, md, base)
+	return base, q, err
 }
 
 // quality is the outcome of md's quality checks: reason is the

@@ -255,7 +255,7 @@ func (r *ModelDeploymentReconciler) ensureModelFilesAllowed(ctx context.Context,
 	if err := r.deleteOwnedPods(ctx, md); err != nil {
 		return ctrl.Result{}, true, err
 	}
-	r.Scheduler.Release(model)
+	r.releasePlacements(model)
 	md.Status.ActivePod = ""
 	md.Status.ModelFilesDigest = ""
 	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
@@ -303,10 +303,7 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 	if term == nil {
 		return ctrl.Result{}, false, nil // still verifying
 	}
-	var rep verifyReport
-	if json.Unmarshal([]byte(term.Message), &rep) != nil {
-		rep.Error = strings.TrimSpace(term.Message)
-	}
+	rep := parseVerifyReport(term)
 	switch term.ExitCode {
 	case 0:
 		digest := "sha256:" + rep.Digest
@@ -339,7 +336,7 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		if err := r.deleteOwnedPods(ctx, md); err != nil {
 			return ctrl.Result{}, true, err
 		}
-		r.Scheduler.Release(model)
+		r.releasePlacements(model)
 		md.Status.ActivePod = ""
 		md.Status.ModelFilesDigest = ""
 		// Remove first so LastTransitionTime marks this refusal, not an
@@ -364,6 +361,16 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		})
 		return ctrl.Result{}, false, nil
 	}
+}
+
+// parseVerifyReport reads the verification step's report from its
+// termination message; an unparsable message becomes the error text.
+func parseVerifyReport(term *corev1.ContainerStateTerminated) verifyReport {
+	var rep verifyReport
+	if json.Unmarshal([]byte(term.Message), &rep) != nil {
+		rep.Error = strings.TrimSpace(term.Message)
+	}
+	return rep
 }
 
 func isModelFilesVerified(md *amphorav1alpha1.ModelDeployment) bool {
