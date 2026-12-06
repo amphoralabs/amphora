@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
 	"time"
 
@@ -233,28 +234,11 @@ func main() {
 		setupLog.Info("audit record disabled (set --audit-signing-key to enable)")
 	}
 
-	if err = (&controller.ModelDeploymentReconciler{
-		Client:    mgr.GetClient(),
-		Scheme:    mgr.GetScheme(),
-		Scheduler: scheduler.NewScheduler(metrics.Registry),
-
-		EvalProber:    &controller.HTTPEvalProber{TLS: podClientTLS},
-		CanaryRunner:  &controller.HTTPCanaryRunner{TLS: podClientTLS},
-		PodTLS:        podTLS,
-		APIReader:     mgr.GetAPIReader(),
-		ImageVerifier: imageVerifier,
-		ModelVerify:   modelVerify,
-		Audit:         auditRecorder,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "ModelDeployment")
-		os.Exit(1)
-	}
-	if err = (&controller.PausePoolReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
-		PodTLS: podTLS,
-	}).SetupWithManager(mgr); err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "PausePool")
+	if err = setupControllers(mgr, controllers{
+		podTLS: podTLS, podClientTLS: podClientTLS, imageVerifier: imageVerifier,
+		modelVerify: modelVerify, audit: auditRecorder,
+	}); err != nil {
+		setupLog.Error(err, "unable to create controllers")
 		os.Exit(1)
 	}
 	// ENABLE_WEBHOOKS=false skips the admission webhooks (e.g. `make run`
@@ -314,6 +298,51 @@ func main() {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}
+}
+
+// controllers is what the reconcilers are configured with.
+type controllers struct {
+	podTLS        *controller.PodTLSConfig
+	podClientTLS  *controller.PodClientTLS
+	imageVerifier controller.ImageVerifier
+	modelVerify   *controller.ModelVerifyConfig
+	audit         controller.DecisionRecorder
+}
+
+func setupControllers(mgr ctrl.Manager, c controllers) error {
+	if err := (&controller.ModelDeploymentReconciler{
+		Client:    mgr.GetClient(),
+		Scheme:    mgr.GetScheme(),
+		Scheduler: scheduler.NewScheduler(metrics.Registry),
+
+		EvalProber:    &controller.HTTPEvalProber{TLS: c.podClientTLS},
+		CanaryRunner:  &controller.HTTPCanaryRunner{TLS: c.podClientTLS},
+		PodTLS:        c.podTLS,
+		APIReader:     mgr.GetAPIReader(),
+		ImageVerifier: c.imageVerifier,
+		ModelVerify:   c.modelVerify,
+		Audit:         c.audit,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("ModelDeployment: %w", err)
+	}
+	// Pods the pod gate gave a model file check: record each run's outcome.
+	if c.modelVerify != nil && c.audit != nil {
+		if err := (&controller.GatedModelFilesReconciler{
+			Client:      mgr.GetClient(),
+			ModelVerify: c.modelVerify,
+			Audit:       c.audit,
+		}).SetupWithManager(mgr); err != nil {
+			return fmt.Errorf("GatedModelFiles: %w", err)
+		}
+	}
+	if err := (&controller.PausePoolReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		PodTLS: c.podTLS,
+	}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("PausePool: %w", err)
+	}
+	return nil
 }
 
 // selfUsername returns the username the API server knows this process as.

@@ -204,6 +204,11 @@ MinIO server):
     change on a running pod. Declaring model files requires `--model-signing-public-key` and
     `--model-verifier-image`; that image is not sent to image verification. With the namespace
     annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
+    With the audit record on as well, every run of the check in such a pod is an entry of kind
+    `model-files.verification` (pass with the files' root digest, refuse with the reason, or error),
+    recorded once per run (the pod's `amphora.amphora.sh/model-files-recorded` annotation holds the
+    last recorded run). Only the exact check the gate adds, in an enforced namespace, is recorded, so a
+    pod cannot put a result of its own in the record.
   - It **fails closed**: an unsigned or unverifiable image, an unconfirmable region, unprotected model
     files or an unavailable record refuses the pod, and the webhooks use `failurePolicy: Fail`, so while the manager is down no
     pod can be created in an enforced namespace (other namespaces are not affected). Pods the manager
@@ -301,9 +306,7 @@ MinIO server):
   (deployments Amphora runs are evicted and re-placed). The gate does not route their traffic through
   the proxy. For model files it checks what a pod declares and that nothing in the pod can change those
   files after the check; which files the server actually loads is its own configuration, and a volume
-  that something outside the pod can write to (a shared claim, NFS) can change after the check. The
-  outcome of the check is in the pod's status (the verification container's exit code and termination
-  message), not in the audit record.
+  that something outside the pod can write to (a shared claim, NFS) can change after the check.
 - **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
   certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
   are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the

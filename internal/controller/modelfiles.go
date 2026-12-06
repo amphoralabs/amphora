@@ -27,6 +27,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -184,6 +185,15 @@ func (c *ModelVerifyConfig) InitContainer(volume, modelPath, signaturePath strin
 			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 	}
+}
+
+// MatchesInitContainer reports whether got is exactly the verification step
+// InitContainer builds for the same files, apart from the image pull policy
+// and resources (which cluster defaulting may set).
+func (c *ModelVerifyConfig) MatchesInitContainer(got corev1.Container, volume, modelPath, signaturePath string) bool {
+	want := c.InitContainer(volume, modelPath, signaturePath)
+	got.ImagePullPolicy, got.Resources = want.ImagePullPolicy, want.Resources
+	return equality.Semantic.DeepEqual(got, want)
 }
 
 // CheckModelPaths checks a model directory and its signature, both relative
