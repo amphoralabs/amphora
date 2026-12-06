@@ -167,23 +167,7 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		errs = append(errs, fmt.Errorf("spec.tenancyClass %q is not a known tenancy class", spec.TenancyClass))
 	}
 
-	seen := map[string]struct{}{}
-	for i, region := range spec.AllowedRegions {
-		if strings.TrimSpace(region) == "" {
-			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d] must not be empty", i))
-			continue
-		}
-		// Regions are matched against the topology.kubernetes.io/region node
-		// label, so a value that is not a valid label value can never match.
-		if problems := validation.IsValidLabelValue(region); len(problems) > 0 {
-			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d] %q cannot be a node region label value: %s",
-				i, region, strings.Join(problems, "; ")))
-		}
-		if _, dup := seen[region]; dup {
-			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d]: duplicate region %q", i, region))
-		}
-		seen[region] = struct{}{}
-	}
+	errs = append(errs, validateRegions(spec.AllowedRegions)...)
 
 	errs = append(errs, validateResources("spec.resources", derefResources(spec.Resources))...)
 	if !hasExtendedResource(derefResources(spec.Resources)) && (spec.GPUFraction != "" || spec.TenancyClass == amphorav1alpha1.TenancyRegulatedMultiTenant) {
@@ -213,6 +197,29 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	}
 
 	return warnings, errors.Join(errs...)
+}
+
+// validateRegions checks spec.allowedRegions.
+func validateRegions(regions []string) []error {
+	var errs []error
+	seen := map[string]struct{}{}
+	for i, region := range regions {
+		if strings.TrimSpace(region) == "" {
+			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d] must not be empty", i))
+			continue
+		}
+		// Regions are matched against the topology.kubernetes.io/region node
+		// label, so a value that is not a valid label value can never match.
+		if problems := validation.IsValidLabelValue(region); len(problems) > 0 {
+			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d] %q cannot be a node region label value: %s",
+				i, region, strings.Join(problems, "; ")))
+		}
+		if _, dup := seen[region]; dup {
+			errs = append(errs, fmt.Errorf("spec.allowedRegions[%d]: duplicate region %q", i, region))
+		}
+		seen[region] = struct{}{}
+	}
+	return errs
 }
 
 // validateRollout checks spec.rollout, if set.

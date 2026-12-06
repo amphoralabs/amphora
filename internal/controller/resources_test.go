@@ -221,14 +221,14 @@ var _ = Describe("Pod resources and finished pods", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
 			Spec: amphorav1alpha1.ModelDeploymentSpec{
 				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &rr,
-				Args: []string{"--model", "/weights/qwen", "--gpu-memory-utilization", "0.4"},
+				Args: []string{"--model", cfgMount + "/qwen", "--gpu-memory-utilization", "0.4"},
 				Env: []amphorav1alpha1.ModelEnvVar{
-					{Name: "HF_HUB_OFFLINE", Value: "1"},
+					{Name: cfgEnv, Value: "1"},
 					{Name: "HF_TOKEN", SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: "hf"}, Key: "token"}},
 				},
 				Volumes: []amphorav1alpha1.ModelVolume{
-					{Name: "weights", MountPath: "/weights", ReadOnly: true, PersistentVolumeClaim: "weights"},
+					{Name: "weights", MountPath: cfgMount, ReadOnly: true, PersistentVolumeClaim: cfgClaim},
 					{Name: "shm", MountPath: "/dev/shm", EmptyDir: &amphorav1alpha1.ModelEmptyDir{
 						Medium: corev1.StorageMediumMemory}},
 				},
@@ -245,10 +245,10 @@ var _ = Describe("Pod resources and finished pods", func() {
 			&pod)).To(Succeed())
 		c := pod.Spec.Containers[0]
 		Expect(c.Args).To(Equal(md.Spec.Args))
-		Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: "HF_HUB_OFFLINE", Value: "1"}))
+		Expect(c.Env).To(ContainElement(corev1.EnvVar{Name: cfgEnv, Value: "1"}))
 		Expect(c.Env).To(ContainElement(HaveField("ValueFrom.SecretKeyRef.Key", "token")))
 		Expect(c.Env).To(ContainElement(HaveField("Name", "AMPHORA_MODEL")), "Amphora's own variables stay")
-		Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "weights", MountPath: "/weights",
+		Expect(c.VolumeMounts).To(ContainElement(corev1.VolumeMount{Name: "weights", MountPath: cfgMount,
 			ReadOnly: true}))
 		Expect(pod.Spec.Volumes).To(ContainElement(HaveField("EmptyDir.Medium", corev1.StorageMediumMemory)))
 	})

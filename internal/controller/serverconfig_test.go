@@ -28,6 +28,9 @@ import (
 const (
 	cfgClaim   = "weights"
 	cfgModelAt = "/models"
+	cfgEnv     = "HF_HUB_OFFLINE"
+	cfgMount   = "/weights"
+	cfgSig     = "m.sig"
 )
 
 func TestValidateServerConfig(t *testing.T) {
@@ -39,9 +42,9 @@ func TestValidateServerConfig(t *testing.T) {
 	}{
 		{"nothing set", ok, ""},
 		{"vllm-style settings", func(s *amphorav1alpha1.ModelDeploymentSpec) {
-			s.Args = []string{"--model", "/weights/m"}
-			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}}
-			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: cfgClaim}}
+			s.Args = []string{"--model", cfgMount + "/m"}
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: cfgEnv, Value: "1"}}
+			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: cfgMount, PersistentVolumeClaim: cfgClaim}}
 		}, ""},
 		{"reserved env", func(s *amphorav1alpha1.ModelDeploymentSpec) {
 			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "x"}}
@@ -76,18 +79,18 @@ func TestValidateServerConfig(t *testing.T) {
 				{Name: "b", MountPath: "/w", ConfigMap: "c"}}
 		}, "used twice"},
 		{"mount inside the model files", func(s *amphorav1alpha1.ModelDeploymentSpec) {
-			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig"}
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
 			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: cfgModelAt + "/extra",
 				EmptyDir: &amphorav1alpha1.ModelEmptyDir{}}}
 		}, "overlaps the model files"},
 		{"mount above the model files", func(s *amphorav1alpha1.ModelDeploymentSpec) {
-			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig",
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig,
 				MountPath: "/data/models"}
 			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/data",
 				EmptyDir: &amphorav1alpha1.ModelEmptyDir{}}}
 		}, "overlaps the model files"},
 		{"the verified claim mounted again", func(s *amphorav1alpha1.ModelDeploymentSpec) {
-			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: "m.sig"}
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
 			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/other", PersistentVolumeClaim: cfgClaim}}
 		}, "holds the model files"},
 		{"disk-backed scratch", func(s *amphorav1alpha1.ModelDeploymentSpec) {

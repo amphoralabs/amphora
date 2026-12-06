@@ -395,7 +395,7 @@ func TestModelDeploymentServerConfig(t *testing.T) {
 	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.ModelDeploymentSpec{
 		Args: []string{"--model", "/weights/m"},
 		Env:  []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}},
-		Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: "weights",
+		Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: modelsClaim,
 			ReadOnly: true}},
 	})); err != nil {
 		t.Errorf("valid settings rejected: %v", err)
