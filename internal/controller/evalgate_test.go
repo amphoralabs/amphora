@@ -277,6 +277,49 @@ var _ = Describe("ModelDeployment eval gate", func() {
 		Expect(cond.Reason).To(Equal(reasonCanaryPassed))
 	})
 
+	It("runs the deployment's checker after its canaries and promotes on a passing verdict", func() {
+		putCanaries(`[{"prompt":"2+2=","expected":"4"}]`)
+		gate := canaryGate
+		gate.Checker = testChecker
+		warmWithGate("eval-checker-pass", gate, true)
+		checker := &fakeChecker{cases: []CheckerCase{{ID: "a", Prompt: "p"}},
+			verdict: CheckerVerdict{Passed: passing(), Summary: "safe"}}
+		reconciler.Checkers = map[string]Checker{testChecker: checker}
+		reconciler.Prompts = &fakeSender{}
+		markPodReady(ctx, podKey())
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+
+		md := get()
+		Expect(md.Status.Phase).To(Equal(PhaseServing))
+		Expect(canary.called).To(BeTrue())
+		Expect(checker.answers).To(HaveLen(1))
+		cond := meta.FindStatusCondition(md.Status.Conditions, conditionQualityVerified)
+		Expect(cond.Reason).To(Equal(reasonCheckerPassed))
+		Expect(cond.Message).To(And(ContainSubstring("1 of 1 canary prompts passed"),
+			ContainSubstring("checker safety passed 1 cases: safe")))
+	})
+
+	It("rolls back a release its checker refuses", func() {
+		gate := amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150, Enabled: true, Checker: testChecker}
+		warmWithGate("eval-checker-refuse", gate, true)
+		reconciler.Checkers = map[string]Checker{testChecker: &fakeChecker{cases: []CheckerCase{{ID: "a", Prompt: "p"}},
+			verdict: CheckerVerdict{Passed: refusing(), Summary: "unsafe answer to case a"}}}
+		reconciler.Prompts = &fakeSender{}
+		markPodReady(ctx, podKey())
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+
+		md := get()
+		Expect(md.Status.Phase).To(Equal(PhaseRolledBack))
+		Expect(md.Status.Endpoint).To(BeEmpty())
+		Expect(md.Status.EvalFailures).To(Equal(int32(1)))
+		cond := meta.FindStatusCondition(md.Status.Conditions, conditionQualityVerified)
+		Expect(cond.Reason).To(Equal(reasonCheckerFailed))
+		Expect(cond.Message).To(ContainSubstring("unsafe answer to case a"))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, podKey(), &corev1.Pod{}))).To(BeTrue())
+	})
+
 	It("gives canaries their own time budget, separate from the health-probe deadline", func() {
 		putCanaries(`[{"prompt":"2+2=","expected":"4"}]`)
 		gate := canaryGate

@@ -22,6 +22,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -72,7 +74,8 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
-	var imageSigningKey, modelSigningKey, modelVerifierImage string
+	var imageSigningKey, modelSigningKey, modelVerifierImage, checkerCA string
+	var checkerFlags checkerList
 	var enableHTTP2 bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -99,6 +102,10 @@ func main() {
 			"Required for deployments that set spec.modelFiles; requires -model-verifier-image")
 	flag.StringVar(&modelVerifierImage, "model-verifier-image", "",
 		"amphora-modelverify image run as an init container to verify spec.modelFiles before the model server starts")
+	flag.Var(&checkerFlags, "checker",
+		"Register an eval-gate checker as name=url (http or https; repeatable). Deployments select it with "+
+			"spec.evalGate.checker")
+	flag.StringVar(&checkerCA, "checker-ca", "", "PEM CA bundle for https checkers (default: system roots)")
 	var auditFlags audit.Flags
 	auditFlags.Bind(flag.CommandLine)
 	opts := zap.Options{
@@ -215,6 +222,12 @@ func main() {
 		setupLog.Info("model file verification enabled", "publicKey", modelSigningKey, "image", modelVerifierImage)
 	}
 
+	checkers, err := checkerFlags.open(checkerCA)
+	if err != nil {
+		setupLog.Error(err, "registering checkers")
+		os.Exit(1)
+	}
+
 	// Typed as the interface so that "off" is a true nil, not a nil pointer.
 	var auditRecorder controller.DecisionRecorder
 	rec, err := auditFlags.Open(context.Background(), "controller")
@@ -236,7 +249,7 @@ func main() {
 
 	if err = setupControllers(mgr, controllers{
 		podTLS: podTLS, podClientTLS: podClientTLS, imageVerifier: imageVerifier,
-		modelVerify: modelVerify, audit: auditRecorder,
+		modelVerify: modelVerify, audit: auditRecorder, checkers: checkers,
 	}); err != nil {
 		setupLog.Error(err, "unable to create controllers")
 		os.Exit(1)
@@ -248,6 +261,7 @@ func main() {
 		if err = amphorawebhook.SetupWithManager(mgr, amphorawebhook.ModelDeploymentValidator{
 			RequireImageDigest: imageVerifier != nil,
 			VerifyModelFiles:   modelVerify != nil,
+			Checkers:           checkerFlags.names(),
 		}); err != nil {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
@@ -307,16 +321,20 @@ type controllers struct {
 	imageVerifier controller.ImageVerifier
 	modelVerify   *controller.ModelVerifyConfig
 	audit         controller.DecisionRecorder
+	checkers      map[string]controller.Checker
 }
 
 func setupControllers(mgr ctrl.Manager, c controllers) error {
+	canaries := &controller.HTTPCanaryRunner{TLS: c.podClientTLS}
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
 		Scheduler: scheduler.NewScheduler(metrics.Registry),
 
 		EvalProber:    &controller.HTTPEvalProber{TLS: c.podClientTLS},
-		CanaryRunner:  &controller.HTTPCanaryRunner{TLS: c.podClientTLS},
+		CanaryRunner:  canaries,
+		Prompts:       canaries,
+		Checkers:      c.checkers,
 		PodTLS:        c.podTLS,
 		APIReader:     mgr.GetAPIReader(),
 		ImageVerifier: c.imageVerifier,
@@ -381,3 +399,62 @@ func (a auditRunnable) Start(ctx context.Context) error {
 func (auditRunnable) NeedLeaderElection() bool { return false }
 
 var _ manager.LeaderElectionRunnable = auditRunnable{}
+
+// checkerList collects repeated --checker name=url flags.
+type checkerList map[string]string
+
+func (l *checkerList) String() string {
+	if l == nil {
+		return ""
+	}
+	return strings.Join(l.names(), ",")
+}
+
+func (l *checkerList) Set(v string) error {
+	name, url, ok := strings.Cut(v, "=")
+	if !ok || !controller.ValidCheckerName(name) || url == "" {
+		return fmt.Errorf("want name=url with name a DNS label, got %q", v)
+	}
+	if *l == nil {
+		*l = checkerList{}
+	}
+	if _, dup := (*l)[name]; dup {
+		return fmt.Errorf("checker %q registered twice", name)
+	}
+	(*l)[name] = url
+	return nil
+}
+
+func (l *checkerList) names() []string {
+	if l == nil {
+		return nil
+	}
+	out := make([]string, 0, len(*l))
+	for n := range *l {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// open builds the registered checkers; caFile, if set, is the CA bundle for
+// https checkers.
+func (l *checkerList) open(caFile string) (map[string]controller.Checker, error) {
+	var ca []byte
+	if caFile != "" {
+		var err error
+		if ca, err = os.ReadFile(caFile); err != nil { // #nosec G304 -- operator-supplied path
+			return nil, fmt.Errorf("reading --checker-ca: %w", err)
+		}
+	}
+	out := map[string]controller.Checker{}
+	for _, name := range l.names() {
+		c, err := controller.NewHTTPChecker((*l)[name], ca)
+		if err != nil {
+			return nil, fmt.Errorf("checker %s: %w", name, err)
+		}
+		out[name] = c
+		setupLog.Info("eval-gate checker registered", "name", name, "url", (*l)[name])
+	}
+	return out, nil
+}

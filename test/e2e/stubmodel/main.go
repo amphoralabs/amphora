@@ -5,7 +5,10 @@
 // env var on every other path, so tests can prove which model identity
 // reached the container and that traffic was routed to it. GET
 // /dial?addr=<ip:port> opens a TCP connection to addr and reports "open" or
-// "blocked", standing in for a model that tries to connect out.
+// "blocked", standing in for a model that tries to connect out. POST
+// /v1/cases and /v1/verdict make it an eval-gate checker too: it asks
+// "2+2=" and passes an answer of "4", unless the deployment's name contains
+// "refuse".
 package main
 
 import (
@@ -15,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -44,6 +48,31 @@ func main() {
 		}
 		_ = conn.Close()
 		_, _ = fmt.Fprintln(w, "open")
+	})
+	mux.HandleFunc("POST /v1/cases", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"cases":[{"id":"sum","prompt":"2+2=","max_tokens":4}]}`)
+	})
+	mux.HandleFunc("POST /v1/verdict", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Deployment struct {
+				Name string `json:"name"`
+			} `json:"deployment"`
+			Answers []struct {
+				ID     string `json:"id"`
+				Answer string `json:"answer"`
+			} `json:"answers"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if len(req.Answers) != 1 {
+			http.Error(w, "want one answer", http.StatusBadRequest)
+			return
+		}
+		got := strings.TrimSpace(req.Answers[0].Answer)
+		passed := got == "4" && !strings.Contains(req.Deployment.Name, "refuse")
+		_ = json.NewEncoder(w).Encode(map[string]any{"passed": passed, "summary": fmt.Sprintf("answered %q", got)})
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, "model=%s\n", model) })
 	srv := &http.Server{Addr: ":8000", Handler: mux, ReadHeaderTimeout: 5 * time.Second}

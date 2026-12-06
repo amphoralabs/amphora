@@ -140,6 +140,24 @@ MinIO server):
   range) fails the gate. A canary the pod cannot answer (error status, bad reply, deadline) fails the
   gate whatever `min_passing` allows; only wrong answers count against it.
   `QualityVerified` reports how many canaries passed.
+- **Checkers** (your own tests): the operator registers checker services with the manager
+  (`--checker name=url`, repeatable, http or https; `--checker-ca` for a private CA), and a deployment
+  selects one with `spec.evalGate.checker: name` (admission refuses a name that is not registered).
+  After the canaries, if any, the controller asks, the checker judges, within `checkerTimeoutMillis`
+  (default 30s):
+  1. `POST <url>/v1/cases` with `{"apiVersion": "amphora.sh/checker/v1", "deployment": {namespace,
+     name, generation, image, servedModelName, modelFilesDigest}}`; the checker replies
+     `{"cases": [{"id", "prompt", "max_tokens"?}]}` (1 to 50 cases, unique ids).
+  2. The controller sends each prompt to the candidate pod (`/v1/completions`, temperature 0); the
+     checker never reaches the pod, so the pod's network policy and TLS sidecar stay as they are.
+  3. `POST <url>/v1/verdict` with the deployment and `{"answers": [{"id", "answer"}]}`; the checker
+     replies `{"passed": true|false, "score"?: number, "summary"?: "..."}`.
+
+  Anything else fails the gate like a failed canary: an unregistered checker, an error status, a
+  redirect, a reply over 1 MiB or with unknown fields, invalid cases, a prompt the pod cannot answer,
+  a verdict without `passed`, or the deadline. A pass sets `QualityVerified` to `CheckerPassed`, and
+  the promotion's audit entry records the checker, its summary and score, and a SHA-256 of the cases
+  and answers exchanged.
   It **fails closed**: a failed pod is deleted, and
   after 3 consecutive failures promotion pauses until an operator approves. Without canaries only
   latency is checked and `QualityVerified` stays `False`.
