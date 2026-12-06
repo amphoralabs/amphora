@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# Takes a fresh Ubuntu machine with one NVIDIA GPU (AMPHORA_GPU_MODE=gpu, the
+# default; run as a user with sudo) or this workstation (AMPHORA_GPU_MODE=kind,
+# a dry run with no GPU) to a cluster with Amphora installed and ready for
+# run.sh. Safe to re-run.
+#
+# gpu mode installs k3s, the NVIDIA GPU Operator (time-slicing the GPU into
+# AMPHORA_GPU_SHARES shares), cert-manager, a MinIO server with an Object Lock
+# bucket for the audit record, and Amphora's images at AMPHORA_TAG from
+# AMPHORA_REGISTRY. It downloads AMPHORA_HF_MODEL to the node and signs it.
+source "$(dirname "$0")/lib.sh"
+
+K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.1+k3s1}"
+GPU_OPERATOR_VERSION="${AMPHORA_GPU_OPERATOR_VERSION:-v25.3.0}"
+GPU_SHARES="${AMPHORA_GPU_SHARES:-4}"
+# Set to true when the image already has the NVIDIA driver (most GPU cloud images).
+DRIVER_PREINSTALLED="${AMPHORA_DRIVER_PREINSTALLED:-true}"
+CERT_MANAGER_VERSION="v1.21.2"
+MINIO_IMAGE="cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589"
+MODELS_DIR="/var/lib/amphora-gpu"   # on the node: models/<name> and models/<name>.sig
+VENV="$STATE/venv"
+PKI="$STATE/pki"
+SYSTEM_NS=amphora-system
+
+# --- cluster ---------------------------------------------------------------
+
+cluster_gpu() {
+  if ! command -v k3s >/dev/null; then
+    log "installing k3s $K3S_VERSION"
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - --write-kubeconfig-mode 600
+  fi
+  sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"
+  chmod 600 "$KUBECONFIG"
+  wait_for 120 kubectl get nodes || die "k3s did not come up"
+
+  command -v helm >/dev/null || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  kubectl create namespace gpu-operator --dry-run=client -o yaml | kubectl apply -f -
+  kubectl apply -n gpu-operator -f - <<EOF
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: time-slicing-config}
+data:
+  any: |-
+    version: v1
+    sharing:
+      timeSlicing:
+        resources:
+        - name: nvidia.com/gpu
+          replicas: $GPU_SHARES
+EOF
+  helm repo add nvidia https://helm.ngc.nvidia.com/nvidia >/dev/null 2>&1 || true
+  helm repo update nvidia >/dev/null
+  log "installing the GPU Operator $GPU_OPERATOR_VERSION"
+  helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
+    --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" \
+    --set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any \
+    --set toolkit.env[0].name=CONTAINERD_CONFIG \
+    --set toolkit.env[0].value=/var/lib/rancher/k3s/agent/etc/containerd/config.toml.tmpl \
+    --set toolkit.env[1].name=CONTAINERD_SOCKET --set toolkit.env[1].value=/run/k3s/containerd/containerd.sock \
+    --wait --timeout 15m
+  local node; node="$(node_name)"
+  wait_for 600 sh -c "kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'" ||
+    die "the node does not offer $GPU_SHARES nvidia.com/gpu shares"
+  local mib
+  mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
+  kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
+    "topology.kubernetes.io/region=$REGION"
+}
+
+cluster_kind() {
+  local kind
+  kind="$(command -v kind || true)"
+  if [ -z "$kind" ]; then
+    (cd "$REPO_ROOT" && make kind >/dev/null)
+    kind="$(ls "$REPO_ROOT"/bin/kind-* | tail -1)"
+  fi
+  if ! "$kind" get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+    "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
+  fi
+  kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
+  printf 'apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: runc\n' |
+    kubectl apply -f -
+  log "building images from this checkout"
+  local c f
+  for c in manager:Dockerfile proxy:Dockerfile.proxy podtls:Dockerfile.podtls modelverify:Dockerfile.modelverify; do
+    f="${c#*:}"; c="${c%%:*}"
+    docker build -q -t "$(image "$c")" -f "$REPO_ROOT/$f" "$REPO_ROOT" >/dev/null
+    "$kind" load docker-image "$(image "$c")" --name "$KIND_CLUSTER" >/dev/null
+  done
+  docker build -q -t "$(model_image)" -f "$REPO_ROOT/test/e2e/stubmodel/Dockerfile" "$REPO_ROOT" >/dev/null
+  "$kind" load docker-image "$(model_image)" --name "$KIND_CLUSTER" >/dev/null
+}
+
+# --- tools, model files and keys --------------------------------------------
+
+tools() {
+  if [ ! -x "$VENV/bin/model_signing" ]; then
+    if gpu_mode; then sudo apt-get install -y -qq python3-venv python3-pip >/dev/null; fi
+    if ! python3 -m venv "$VENV" 2>/dev/null; then
+      # No ensurepip here: an empty venv, given its own pip by the system one.
+      rm -rf "$VENV"; python3 -m venv --without-pip "$VENV"
+      pip3 --python "$VENV/bin/python" install -q --ignore-installed pip
+    fi
+    "$VENV/bin/python" -m pip install -q model-signing certifi pyopenssl huggingface_hub
+  fi
+  if [ ! -x "$STATE/amphora-audit" ]; then
+    command -v go >/dev/null || die "Go is needed to build amphora-audit (see go.mod for the version)"
+    (cd "$REPO_ROOT" && go build -o "$STATE/amphora-audit" ./cmd/amphora-audit)
+  fi
+}
+
+# Puts the model directory, a tampered copy and their signatures under
+# $MODELS_DIR/models on the node.
+model_files() {
+  local stage="$STATE/models" key="$STATE/model.key"
+  mkdir -p "$stage"
+  if [ ! -d "$stage/qwen" ]; then
+    if gpu_mode; then
+      "$VENV/bin/hf" download "$HF_MODEL" --local-dir "$stage/qwen" --exclude '*.md' '.gitattributes'
+      rm -rf "$stage/qwen/.cache"
+    else
+      mkdir -p "$stage/qwen"
+      echo '{"model_type": "stub"}' >"$stage/qwen/config.json"
+      head -c 1048576 /dev/urandom >"$stage/qwen/model.safetensors"
+    fi
+  fi
+  if [ ! -f "$key" ]; then
+    openssl ecparam -name prime256v1 -genkey -noout -out "$key"
+    openssl ec -in "$key" -pubout -out "$STATE/model.pub" 2>/dev/null
+  fi
+  [ -f "$stage/qwen.sig" ] ||
+    "$VENV/bin/model_signing" sign key "$stage/qwen" --private_key "$key" --signature "$stage/qwen.sig"
+  # The tampered copy carries the original signature and one changed file.
+  rm -rf "$stage/tampered"; cp -r "$stage/qwen" "$stage/tampered"; cp "$stage/qwen.sig" "$stage/tampered.sig"
+  echo ' ' >>"$stage/tampered/config.json"
+
+  if gpu_mode; then
+    sudo mkdir -p "$MODELS_DIR"
+    sudo rm -rf "$MODELS_DIR/models"; sudo cp -r "$stage" "$MODELS_DIR/models"
+    # The model server and the verifier run as non-root users.
+    sudo chmod -R a+rX "$MODELS_DIR"
+  else
+    local node="$KIND_CLUSTER-control-plane"
+    docker exec "$node" sh -c "rm -rf $MODELS_DIR && mkdir -p $MODELS_DIR"
+    docker cp "$stage" "$node:$MODELS_DIR/models"
+    docker exec "$node" chmod -R a+rX "$MODELS_DIR"
+  fi
+}
+
+pki() {
+  mkdir -p "$PKI"; cd "$PKI"
+  [ -f ca.key ] || {
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+      -keyout ca.key -out ca.crt -subj "/CN=amphora-gpu-test-ca" 2>/dev/null
+    issue proxy "amphora-proxy" "subjectAltName=DNS:localhost,DNS:amphora-proxy.$SYSTEM_NS.svc,IP:127.0.0.1"
+    issue team-a "$NS" "extendedKeyUsage=clientAuth"
+  }
+  cd - >/dev/null
+  [ -f "$STATE/audit.key" ] || "$STATE/amphora-audit" keygen -out "$STATE/audit"
+}
+
+issue() { # issue <file> <CN> <extension>
+  openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$1.key" -out "$1.csr" \
+    -subj "/CN=$2" 2>/dev/null
+  openssl x509 -req -in "$1.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out "$1.crt" \
+    -extfile <(echo "$3") 2>/dev/null
+}
+
+# --- in-cluster services ----------------------------------------------------
+
+cert_manager() {
+  kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/$CERT_MANAGER_VERSION/cert-manager.yaml" >/dev/null
+  kubectl wait -n cert-manager --for=condition=Available deployment --all --timeout=300s >/dev/null
+}
+
+minio() {
+  local pass
+  if [ ! -f "$STATE/minio.pass" ]; then head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$STATE/minio.pass"; fi
+  pass="$(cat "$STATE/minio.pass")"
+  kubectl create namespace amphora-audit --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl apply -n amphora-audit -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Secret
+metadata: {name: minio}
+stringData: {MINIO_ROOT_USER: amphora, MINIO_ROOT_PASSWORD: "$pass"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: minio}
+spec:
+  selector: {matchLabels: {app: minio}}
+  template:
+    metadata: {labels: {app: minio}}
+    spec:
+      containers:
+      - name: minio
+        image: $MINIO_IMAGE
+        args: [server, /data]
+        envFrom: [{secretRef: {name: minio}}]
+        ports: [{containerPort: 9000}]
+        readinessProbe: {httpGet: {path: /minio/health/ready, port: 9000}}
+        volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, emptyDir: {}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: minio}
+spec:
+  selector: {app: minio}
+  ports: [{port: 9000}]
+EOF
+  kubectl wait -n amphora-audit --for=condition=Available deployment/minio --timeout=300s >/dev/null
+  kubectl port-forward -n amphora-audit svc/minio 19000:9000 >/dev/null 2>&1 &
+  local pf=$!
+  wait_for 30 curl -fsS http://127.0.0.1:19000/minio/health/ready || die "MinIO is not reachable"
+  curl -sS -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" --user "amphora:$pass" \
+    -H "x-amz-bucket-object-lock-enabled: true" http://127.0.0.1:19000/amphora-audit >/dev/null
+  kill "$pf"
+}
+
+# --- Amphora ----------------------------------------------------------------
+
+amphora() {
+  local pass; pass="$(cat "$STATE/minio.pass")"
+  kubectl create namespace "$SYSTEM_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$SYSTEM_NS" create configmap amphora-model-signing --from-file=model.pub="$STATE/model.pub" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$SYSTEM_NS" create secret generic amphora-audit-key --from-file=audit.key="$STATE/audit.key" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$SYSTEM_NS" create secret generic amphora-audit-s3 --from-literal=AWS_ACCESS_KEY_ID=amphora \
+    --from-literal=AWS_SECRET_ACCESS_KEY="$pass" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$SYSTEM_NS" create secret generic amphora-proxy-serving --from-file=tls.crt="$PKI/proxy.crt" \
+    --from-file=tls.key="$PKI/proxy.key" --from-file=ca.crt="$PKI/ca.crt" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
+  local overlay="$REPO_ROOT/test/gpu/.overlay"
+  rm -rf "$overlay"; mkdir -p "$overlay"
+  local audit_args="--audit-signing-key=/etc/amphora/audit/audit.key --audit-s3-bucket=amphora-audit
+    --audit-s3-endpoint=minio.amphora-audit.svc:9000 --audit-s3-region=us-east-1 --audit-s3-insecure"
+  {
+    echo "resources: [../../../config/samples/podtls]"
+    echo "images:"
+    echo "- {name: controller, newName: $(image manager | sed 's/:[^:]*$//'), newTag: $(image manager | sed 's/.*://')}"
+    echo "- {name: proxy, newName: $(image proxy | sed 's/:[^:]*$//'), newTag: $(image proxy | sed 's/.*://')}"
+    echo "patches:"
+    echo "- target: {kind: Deployment, labelSelector: control-plane=controller-manager}"
+    echo "  patch: |-"
+    for a in "--pod-tls-sidecar-image=$(image podtls)" \
+      "--model-signing-public-key=/etc/amphora/model-signing/model.pub" \
+      "--model-verifier-image=$(image modelverify)" $audit_args; do
+      printf '    - {op: add, path: /spec/template/spec/containers/0/args/-, value: "%s"}\n' "$a"
+    done
+    echo "- target: {kind: Deployment, labelSelector: app.kubernetes.io/component=proxy}"
+    echo "  patch: |-"
+    for a in -tls-cert=/etc/amphora/tls/tls.crt -tls-key=/etc/amphora/tls/tls.key \
+      -tls-client-ca=/etc/amphora/tls/ca.crt $audit_args; do
+      printf '    - {op: add, path: /spec/template/spec/containers/0/args/-, value: "%s"}\n' "$a"
+    done
+    echo "- path: manager.yaml"
+    echo "- path: proxy.yaml"
+  } >"$overlay/kustomization.yaml"
+  # Strategic merge patches: these lists merge by name, so nothing the
+  # shipped manifests mount is replaced.
+  cat >"$overlay/manager.yaml" <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: controller-manager, namespace: system}
+spec:
+  template:
+    spec:
+      containers:
+      - name: manager
+        envFrom: [{secretRef: {name: amphora-audit-s3}}]
+        volumeMounts:
+        - {name: audit-key, mountPath: /etc/amphora/audit, readOnly: true}
+        - {name: model-signing, mountPath: /etc/amphora/model-signing, readOnly: true}
+      volumes:
+      - {name: audit-key, secret: {secretName: amphora-audit-key}}
+      - {name: model-signing, configMap: {name: amphora-model-signing}}
+EOF
+  cat >"$overlay/proxy.yaml" <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: proxy, namespace: system}
+spec:
+  template:
+    spec:
+      containers:
+      - name: proxy
+        envFrom: [{secretRef: {name: amphora-audit-s3}}]
+        livenessProbe: {httpGet: {scheme: HTTPS}}
+        readinessProbe: {httpGet: {scheme: HTTPS}}
+        volumeMounts:
+        - {name: audit-key, mountPath: /etc/amphora/audit, readOnly: true}
+        - {name: serving-tls, mountPath: /etc/amphora/tls, readOnly: true}
+      volumes:
+      - {name: audit-key, secret: {secretName: amphora-audit-key}}
+      - {name: serving-tls, secret: {secretName: amphora-proxy-serving}}
+EOF
+  kubectl kustomize "$overlay" >"$STATE/amphora.yaml"
+  kubectl apply -f "$STATE/amphora.yaml" >/dev/null
+  kubectl wait -n "$SYSTEM_NS" --for=condition=Available deployment --all --timeout=300s >/dev/null
+}
+
+tenant() {
+  kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  sed "s/NAMESPACE/$NS/g" "$REPO_ROOT/config/podtls/tenant/serving-certificate.yaml" | kubectl apply -n "$NS" -f - >/dev/null
+  kubectl apply -n "$NS" -f "$REPO_ROOT/config/podtls/tenant/model-pod-ingress-tls.yaml" >/dev/null
+  # The model files, read-only, on the one node.
+  kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: amphora-gpu-models}
+spec:
+  capacity: {storage: 50Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: $NS, name: model-store}
+  local: {path: $MODELS_DIR}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+      - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [$(node_name)]}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: model-store, namespace: $NS}
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: amphora-gpu-models
+  resources: {requests: {storage: 50Gi}}
+EOF
+  # Admission is served by the manager; wait until it answers.
+  cat >"$STATE/admission-probe.yaml" <<EOF
+apiVersion: amphora.amphora.sh/v1alpha1
+kind: ModelDeployment
+metadata: {name: admission-probe, namespace: $NS}
+spec: {image: "$(model_image)", tenancyClass: SingleTenant}
+EOF
+  wait_for 120 kubectl apply --dry-run=server -f "$STATE/admission-probe.yaml" ||
+    die "the admission webhook does not answer"
+}
+
+main() {
+  if gpu_mode; then cluster_gpu; else cluster_kind; fi
+  check_context
+  tools
+  model_files
+  pki
+  cert_manager
+  minio
+  amphora
+  tenant
+  log "ready: run test/gpu/run.sh with the same AMPHORA_GPU_MODE"
+}
+
+main "$@"
