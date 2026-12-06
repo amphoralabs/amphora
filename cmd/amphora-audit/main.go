@@ -14,12 +14,16 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command amphora-audit creates audit signing keys and verifies an audit
-// record independently of the components that wrote it.
+// Command amphora-audit creates audit signing keys, verifies an audit record
+// independently of the components that wrote it, and reports what the
+// record shows: every decision about each deployment, requests per model
+// and the pod gate's decisions, after verifying the record.
 //
 //	amphora-audit keygen -out audit           # writes audit.key and audit.pub
 //	amphora-audit verify -dir <path> -public-key audit.pub [-public-key old.pub]
 //	amphora-audit verify -s3-endpoint <host> -s3-bucket <bucket> [-s3-prefix audit] -public-key audit.pub
+//	amphora-audit report <-dir or -s3-* as for verify> -public-key audit.pub [-namespace ns |
+//	    -deployment ns/name] [-since 2026-01-01] [-until 2026-04-01] [-format markdown|json] [-o file]
 //
 // verify exits 0 only if every chain is intact and, for a bucket, no segment
 // was overwritten, marked deleted or written without compliance retention.
@@ -30,11 +34,13 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ramin-fazli/amphora/internal/audit"
 )
@@ -42,8 +48,12 @@ import (
 const (
 	cmdKeygen = "keygen"
 	cmdVerify = "verify"
-	keyExt    = ".key"
-	pubExt    = ".pub"
+	cmdReport = "report"
+
+	formatMarkdown = "markdown"
+	formatJSON     = "json"
+	keyExt         = ".key"
+	pubExt         = ".pub"
 )
 
 type keyFiles []string
@@ -57,7 +67,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: amphora-audit keygen|verify [flags]")
+		_, _ = fmt.Fprintln(stderr, "usage: amphora-audit keygen|verify|report [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -65,8 +75,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return keygen(args[1:], stdout, stderr)
 	case cmdVerify:
 		return verify(args[1:], stdout, stderr)
+	case cmdReport:
+		return report(args[1:], stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "unknown command %q (want keygen or verify)\n", args[0])
+		_, _ = fmt.Fprintf(stderr, "unknown command %q (want keygen, verify or report)\n", args[0])
 		return 2
 	}
 }
@@ -109,50 +121,70 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 	return f.Close()
 }
 
-func verify(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(cmdVerify, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dir := fs.String("dir", "", "directory holding the audit segments")
-	var s3 audit.ObjectLockConfig
-	fs.StringVar(&s3.Endpoint, "s3-endpoint", "", "S3 endpoint (host[:port]) of the Object Lock bucket")
-	fs.StringVar(&s3.Bucket, "s3-bucket", "", "bucket holding the segments")
-	fs.StringVar(&s3.Prefix, "s3-prefix", "", "key prefix the segments are stored under")
-	fs.StringVar(&s3.Region, "s3-region", "", "bucket region")
-	fs.BoolVar(&s3.Insecure, "s3-insecure", false, "use plain http (test servers only)")
-	var keys keyFiles
-	fs.Var(&keys, "public-key", "trusted public key (PEM); repeat for rotated keys")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	useS3 := s3.Endpoint != "" || s3.Bucket != ""
-	if (*dir == "") == !useS3 || len(keys) == 0 {
-		_, _ = fmt.Fprintln(stderr,
-			"verify needs either -dir or -s3-endpoint and -s3-bucket, and at least one -public-key")
-		return 2
+// recordFlags are the flags that locate a record and the keys it must be
+// signed with.
+type recordFlags struct {
+	dir  string
+	s3   audit.ObjectLockConfig
+	keys keyFiles
+}
+
+func (f *recordFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&f.dir, "dir", "", "directory holding the audit segments")
+	fs.StringVar(&f.s3.Endpoint, "s3-endpoint", "", "S3 endpoint (host[:port]) of the Object Lock bucket")
+	fs.StringVar(&f.s3.Bucket, "s3-bucket", "", "bucket holding the segments")
+	fs.StringVar(&f.s3.Prefix, "s3-prefix", "", "key prefix the segments are stored under")
+	fs.StringVar(&f.s3.Region, "s3-region", "", "bucket region")
+	fs.BoolVar(&f.s3.Insecure, "s3-insecure", false, "use plain http (test servers only)")
+	fs.Var(&f.keys, "public-key", "trusted public key (PEM); repeat for rotated keys")
+}
+
+// open returns the store and trusted keys, or an exit code and false.
+func (f *recordFlags) open(ctx context.Context, cmd string, stderr io.Writer) (audit.Store, []ed25519.PublicKey,
+	int, bool) {
+	useS3 := f.s3.Endpoint != "" || f.s3.Bucket != ""
+	if (f.dir == "") == !useS3 || len(f.keys) == 0 {
+		_, _ = fmt.Fprintf(stderr,
+			"%s needs either -dir or -s3-endpoint and -s3-bucket, and at least one -public-key\n", cmd)
+		return nil, nil, 2, false
 	}
 	var trusted []ed25519.PublicKey
-	for _, k := range keys {
+	for _, k := range f.keys {
 		data, err := os.ReadFile(k) // #nosec G304 -- operator-supplied path
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, err)
-			return 2
+			return nil, nil, 2, false
 		}
 		pub, err := audit.ParsePublicKey(data)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "%s: %v\n", k, err)
-			return 2
+			return nil, nil, 2, false
 		}
 		trusted = append(trusted, pub)
 	}
+	if !useS3 {
+		return audit.DirStore{Root: f.dir}, trusted, 0, true
+	}
+	s, err := audit.NewObjectLockStore(ctx, f.s3)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return nil, nil, 1, false
+	}
+	return s, trusted, 0, true
+}
+
+func verify(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(cmdVerify, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var rf recordFlags
+	rf.bind(fs)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
 	ctx := context.Background()
-	var store audit.Store = audit.DirStore{Root: *dir}
-	if useS3 {
-		s, err := audit.NewObjectLockStore(ctx, s3)
-		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
-			return 1
-		}
-		store = s
+	store, trusted, code, ok := rf.open(ctx, cmdVerify, stderr)
+	if !ok {
+		return code
 	}
 	report, err := audit.Verify(ctx, store, trusted)
 	if err != nil {
@@ -164,6 +196,97 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// report writes an activity report. It exits 1 when the record does not
+// verify, after writing the report (which says so).
+func report(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(cmdReport, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var rf recordFlags
+	rf.bind(fs)
+	var scope audit.ReportScope
+	fs.StringVar(&scope.Namespace, "namespace", "", "only what concerns this namespace")
+	fs.StringVar(&scope.Deployment, "deployment", "", "only this deployment, as <namespace>/<name>")
+	since := fs.String("since", "", "only entries at or after this time (RFC 3339, or a date YYYY-MM-DD)")
+	until := fs.String("until", "", "only entries before this time (RFC 3339, or a date YYYY-MM-DD)")
+	format := fs.String("format", formatMarkdown, "markdown or json")
+	out := fs.String("o", "", "write the report to this file instead of standard output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	var err error
+	if scope.Since, err = parseTime(*since); err != nil {
+		_, _ = fmt.Fprintf(stderr, "-since: %v\n", err)
+		return 2
+	}
+	if scope.Until, err = parseTime(*until); err != nil {
+		_, _ = fmt.Fprintf(stderr, "-until: %v\n", err)
+		return 2
+	}
+	if scope.Deployment != "" && strings.Count(scope.Deployment, "/") != 1 {
+		_, _ = fmt.Fprintln(stderr, "-deployment must be <namespace>/<name>")
+		return 2
+	}
+	if *format != formatMarkdown && *format != formatJSON {
+		_, _ = fmt.Fprintf(stderr, "-format must be %s or %s\n", formatMarkdown, formatJSON)
+		return 2
+	}
+	ctx := context.Background()
+	store, trusted, code, ok := rf.open(ctx, cmdReport, stderr)
+	if !ok {
+		return code
+	}
+	r, err := audit.BuildReport(ctx, store, trusted, scope, time.Now())
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if code := writeReport(r, *format, *out, stdout, stderr); code != 0 {
+		return code
+	}
+	if !r.Verified {
+		_, _ = fmt.Fprintln(stderr, "the audit record does not verify: the report lists the problems")
+		return 1
+	}
+	return 0
+}
+
+func writeReport(r audit.ActivityReport, format, out string, stdout, stderr io.Writer) int {
+	w := stdout
+	if out != "" {
+		f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) // #nosec G304 G302 -- operator-supplied path
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		defer func() { _ = f.Close() }()
+		w = f
+	}
+	var err error
+	if format == formatJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(r)
+	} else {
+		err = audit.WriteMarkdown(w, r)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// parseTime accepts RFC 3339 or a plain date (midnight UTC); "" is zero.
+func parseTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.DateOnly, s)
 }
 
 func printReport(w io.Writer, r audit.Report) {

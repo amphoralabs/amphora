@@ -1,0 +1,59 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package audit
+
+// Kinds of entry Amphora's components write. The components and the
+// reports that read the record share these names.
+const (
+	// KindAccess is one proxy request decision (Subject: the model).
+	KindAccess = "access"
+	// KindPodAdmission is one pod gate decision (Subject: the pod).
+	KindPodAdmission = "pod.admission"
+	// KindDeploymentPhase is a phase change of a ModelDeployment; a change to
+	// Serving with reason ReasonEvalGatePassed is a promotion.
+	KindDeploymentPhase = "deployment.phase"
+	// KindDeploymentRelease is a decision about a new version of a serving
+	// deployment: a failed release or a change of its share of traffic.
+	KindDeploymentRelease = "deployment.release"
+	// KindDeploymentApproval is an operator's approval of a paused promotion.
+	KindDeploymentApproval = "deployment.approval"
+	// KindImageVerification is a passed image signature check.
+	KindImageVerification = "image.verification"
+	// KindModelFilesVerification is a model file check.
+	KindModelFilesVerification = "model-files.verification"
+
+	// ReasonEvalGatePassed marks a promotion to Serving.
+	ReasonEvalGatePassed = "EvalGatePassed"
+)
+
+// Details of entries that reports read.
+const (
+	DetailGeneration       = "generation"
+	DetailImage            = "image"
+	DetailPod              = "pod"
+	DetailFrom             = "from"
+	DetailReplaces         = "replaces"
+	DetailCandidate        = "candidate"
+	DetailQuality          = "quality"
+	DetailModelFilesDigest = "modelFilesDigest"
+	DetailChecker          = "checker"
+	DetailCheckerSummary   = "checkerSummary"
+	DetailMessage          = "message"
+	DetailWeight           = "weight"
+	DetailStatus           = "status"
+	DetailTenantSource     = "tenantSource"
+)

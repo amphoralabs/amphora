@@ -34,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
 
@@ -61,9 +62,9 @@ const (
 	reasonReleaseFailed     = "ReleaseFailed"
 	reasonReleasePaused     = "ReleasePaused"
 
-	auditKindRelease     = "deployment.release"
-	auditDetailCandidate = "candidate"
-	auditDetailReplaces  = "replaces"
+	auditKindRelease     = audit.KindDeploymentRelease
+	auditDetailCandidate = audit.DetailCandidate
+	auditDetailReplaces  = audit.DetailReplaces
 )
 
 // candidateKey is the scheduler key of model's release candidate.

@@ -41,7 +41,7 @@ type AccessRecorder interface {
 const DefaultAuditMaxUnwritten = 5 * time.Minute
 
 const (
-	auditKindAccess = "access"
+	auditKindAccess = audit.KindAccess
 	decisionAllow   = "allow"
 	decisionDeny    = "deny"
 
@@ -74,11 +74,11 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 			"client": clientIP(r),
 			// Whether Actor is a verified certificate identity or only the
 			// client's X-Amphora-Tenant header.
-			"tenantSource": tenantSource,
+			audit.DetailTenantSource: tenantSource,
 		},
 	}
 	if status != 0 {
-		ev.Details["status"] = strconv.Itoa(status)
+		ev.Details[audit.DetailStatus] = strconv.Itoa(status)
 	}
 	return ev
 }

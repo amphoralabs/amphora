@@ -46,15 +46,15 @@ const (
 	// auditKindPhase is a deployment's phase change. Decision is the new
 	// phase; a change to Serving is a promotion and is written to the store
 	// before traffic may reach the pod.
-	auditKindPhase = "deployment.phase"
+	auditKindPhase = audit.KindDeploymentPhase
 	// auditKindApproval is an operator's approve-promotion annotation being
 	// consumed after the eval gate paused promotion.
-	auditKindApproval = "deployment.approval"
+	auditKindApproval = audit.KindDeploymentApproval
 	// auditKindImage is a model image passing signature verification.
-	auditKindImage = "image.verification"
+	auditKindImage = audit.KindImageVerification
 	// auditKindModelFiles is a pod's model files passing or failing
 	// signature verification.
-	auditKindModelFiles = "model-files.verification"
+	auditKindModelFiles = audit.KindModelFilesVerification
 
 	auditActorController = "controller"
 
@@ -73,18 +73,18 @@ const (
 
 // Keys of audit entry details.
 const (
-	auditDetailFrom         = "from"
-	auditDetailPod          = "pod"
+	auditDetailFrom         = audit.DetailFrom
+	auditDetailPod          = audit.DetailPod
 	auditDetailNode         = "node"
-	auditDetailMessage      = "message"
+	auditDetailMessage      = audit.DetailMessage
 	auditDetailEndpoint     = "endpoint"
-	auditDetailQuality      = "quality"
+	auditDetailQuality      = audit.DetailQuality
 	auditDetailPackingMode  = "packingMode"
-	auditDetailGeneration   = "generation"
-	auditDetailImage        = "image"
+	auditDetailGeneration   = audit.DetailGeneration
+	auditDetailImage        = audit.DetailImage
 	auditDetailTenancyClass = "tenancyClass"
 	auditDetailEvalFailures = "evalFailures"
-	auditDetailModelDigest  = "modelFilesDigest"
+	auditDetailModelDigest  = audit.DetailModelFilesDigest
 )
 
 var auditRecordFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -155,7 +155,7 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	if r.Audit == nil {
 		return nil
 	}
-	ev := auditEvent(md, auditKindPhase, PhaseServing, "EvalGatePassed")
+	ev := auditEvent(md, auditKindPhase, PhaseServing, audit.ReasonEvalGatePassed)
 	ev.Details[auditDetailFrom] = md.Status.Phase
 	ev.Details[auditDetailPod] = md.Status.ActivePod
 	ev.Details[auditDetailNode] = node

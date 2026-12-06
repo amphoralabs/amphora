@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
 
@@ -53,7 +54,7 @@ const (
 	rolloutCheckInterval       = 5 * time.Second
 
 	auditDecisionRolloutStep = "step"
-	auditDetailWeight        = "weight"
+	auditDetailWeight        = audit.DetailWeight
 )
 
 // tallyKey identifies one rollout: a candidate of model.
