@@ -98,7 +98,7 @@ gRPC link, so there is also no proxy → controller wakeup path yet (nothing sca
 ## What works today
 
 All of this is covered by unit/envtest tests and a kind-cluster end-to-end suite
-(`make test-e2e`, 42 specs, also run in CI; `make test-deploy` additionally installs the shipped
+(`make test-e2e`, 45 specs, also run in CI; `make test-deploy` additionally installs the shipped
 manifests with a real cert-manager, and `make test-objectlock` runs the audit store against a real
 MinIO server):
 
@@ -174,6 +174,20 @@ MinIO server):
   created, never taken from a pause pool, and both pods need room at once: without it the release
   waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an
   out-of-region pod is still removed at once.
+- **Gradual rollout** (`spec.rollout`): a new version that passed the gate, and whose promotion is
+  recorded, first gets only part of the traffic: `steps` are the percentages it receives in turn (for
+  example `[10, 50]`), each for `stepSeconds` (default 60) and, with `minRequests`, until it has
+  answered that many requests; after the last step it takes all traffic. The proxy splits requests
+  between the two versions (`status.rollout` holds the new version's endpoint and share) and counts
+  each version's requests and failures (a 5xx answer, or none) in
+  `amphora_proxy_upstream_responses_total`. Every 5s the controller reads those counts from every
+  Ready proxy pod, over the proxy's plain-HTTP metrics listener (`-metrics-addr` on the proxy,
+  `--proxy-metrics-port` on the manager, which then admits `spec.rollout`). If more than
+  `maxErrorPercent` (default 5) of the new version's requests have failed since the rollout began, it
+  is rolled back: traffic leaves it before it is removed, and the release counts as failed (retried,
+  then paused after 3 failures). It **fails closed**: counts that cannot be read from every Ready
+  proxy pod, or a new version that stops being ready, roll it back too. After a manager restart the
+  current step starts over, because the counts are kept in memory.
 - **Proxy** with connection deferral (requests for a model that exists but is not warm yet are held
   open rather than failed; a model that does not exist is an immediate `404`, and the number of
   parked requests is capped per model and overall, shedding load with `503` + `Retry-After`),
@@ -611,6 +625,8 @@ a properly sized pool, and a regression test pins the reuse.
     regex, numeric and JSON matching with an optional pass threshold
   - [x] Tamper-evident audit record of every proxy and controller decision, on S3 Object Lock
         (#55, #56, #57, #58)
+  - [x] Safe replacement of a serving model's changed spec (#66) and gradual rollout with automatic
+        rollback on failed requests
   - [ ] Other matchers (embedding similarity, judge model), multi-cluster
 - [ ] **Phase 4** — Cost-aware routing, predictive pre-warming, security review, GA hardening
 - [ ] **Not yet scheduled** — container configuration (args, env, volumes) for serving pods, real-GPU validation of resource requests, storage/streaming

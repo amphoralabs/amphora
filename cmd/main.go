@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -32,6 +33,7 @@ import (
 
 	authenticationv1 "k8s.io/api/authentication/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -76,6 +78,8 @@ func main() {
 	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
 	var imageSigningKey, modelSigningKey, modelVerifierImage, checkerCA string
 	var checkerFlags checkerList
+	var proxyMetricsPort int
+	var proxyNamespace, proxySelector string
 	var enableHTTP2 bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -106,6 +110,13 @@ func main() {
 		"Register an eval-gate checker as name=url (http or https; repeatable). Deployments select it with "+
 			"spec.evalGate.checker")
 	flag.StringVar(&checkerCA, "checker-ca", "", "PEM CA bundle for https checkers (default: system roots)")
+	flag.IntVar(&proxyMetricsPort, "proxy-metrics-port", 0,
+		"Port of the proxy's plain-HTTP metrics listener (its -metrics-addr). Required for spec.rollout: a rollout "+
+			"is judged on the request counts read there from every Ready proxy pod. 0 turns rollouts off")
+	flag.StringVar(&proxyNamespace, "proxy-namespace", "",
+		"Namespace of the proxy pods (default: the manager's own namespace)")
+	flag.StringVar(&proxySelector, "proxy-selector", "app.kubernetes.io/component=proxy",
+		"Label selector of the proxy pods")
 	var auditFlags audit.Flags
 	auditFlags.Bind(flag.CommandLine)
 	opts := zap.Options{
@@ -248,6 +259,7 @@ func main() {
 	}
 
 	if err = setupControllers(mgr, controllers{
+		proxyMetricsPort: proxyMetricsPort, proxyNamespace: proxyNamespace, proxySelector: proxySelector,
 		podTLS: podTLS, podClientTLS: podClientTLS, imageVerifier: imageVerifier,
 		modelVerify: modelVerify, audit: auditRecorder, checkers: checkers,
 	}); err != nil {
@@ -262,6 +274,7 @@ func main() {
 			RequireImageDigest: imageVerifier != nil,
 			VerifyModelFiles:   modelVerify != nil,
 			Checkers:           checkerFlags.names(),
+			MeasuresTraffic:    proxyMetricsPort != 0, // a bad setting stopped setupControllers
 		}); err != nil {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
@@ -322,9 +335,45 @@ type controllers struct {
 	modelVerify   *controller.ModelVerifyConfig
 	audit         controller.DecisionRecorder
 	checkers      map[string]controller.Checker
+	// Where rollouts read the proxy's request counts (proxyTraffic).
+	proxyMetricsPort int
+	proxyNamespace   string
+	proxySelector    string
+}
+
+// proxyTraffic reads the proxy's request counts for rollouts, or is nil
+// (rollouts refused) when port is 0.
+func proxyTraffic(mgr ctrl.Manager, port int, namespace, selector string) (controller.TrafficReader, error) {
+	if port == 0 {
+		return nil, nil
+	}
+	if port < 1 || port > 65535 {
+		return nil, fmt.Errorf("--proxy-metrics-port %d is not a port", port)
+	}
+	sel, err := labels.Parse(selector)
+	if err != nil || sel.Empty() {
+		return nil, fmt.Errorf("--proxy-selector %q must be a non-empty label selector (%v)", selector, err)
+	}
+	if namespace == "" {
+		own, err := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+		if err != nil {
+			return nil, fmt.Errorf("--proxy-namespace is unset and the manager's own namespace is unknown: %w", err)
+		}
+		namespace = strings.TrimSpace(string(own))
+	}
+	setupLog.Info("rollouts read the proxy's request counts", "namespace", namespace, "selector", selector,
+		"port", port)
+	return &controller.ProxyMetricsReader{
+		Client: mgr.GetClient(), Namespace: namespace, Selector: sel, Port: port,
+		HTTP: &http.Client{Timeout: 3 * time.Second},
+	}, nil
 }
 
 func setupControllers(mgr ctrl.Manager, c controllers) error {
+	traffic, err := proxyTraffic(mgr, c.proxyMetricsPort, c.proxyNamespace, c.proxySelector)
+	if err != nil {
+		return fmt.Errorf("configuring the proxy's request counts: %w", err)
+	}
 	canaries := &controller.HTTPCanaryRunner{TLS: c.podClientTLS}
 	if err := (&controller.ModelDeploymentReconciler{
 		Client:    mgr.GetClient(),
@@ -340,6 +389,7 @@ func setupControllers(mgr ctrl.Manager, c controllers) error {
 		ImageVerifier: c.imageVerifier,
 		ModelVerify:   c.modelVerify,
 		Audit:         c.audit,
+		Traffic:       traffic,
 	}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("ModelDeployment: %w", err)
 	}

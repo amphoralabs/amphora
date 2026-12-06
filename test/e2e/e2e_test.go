@@ -179,6 +179,8 @@ var _ = BeforeSuite(func() {
 		{verbBuild, "-q", "-t", "amphora-manager:e2e", "."},
 		{verbBuild, "-q", "-t", "amphora-proxy:e2e", "-f", "Dockerfile.proxy", "."},
 		{verbBuild, "-q", "-t", "amphora-stubmodel:e2e", "-f", "test/e2e/stubmodel/Dockerfile", "."},
+		{verbBuild, "-q", "-t", stubFailingImage, "--build-arg", "FAIL_REQUESTS=1", "-f",
+			"test/e2e/stubmodel/Dockerfile", "."},
 		{verbBuild, "-q", "-t", "amphora-podtls:e2e", "-f", "Dockerfile.podtls", "."},
 		{verbBuild, "-q", "-t", "amphora-modelverify:e2e", "-f", "Dockerfile.modelverify", "."},
 	} {
@@ -188,7 +190,7 @@ var _ = BeforeSuite(func() {
 		Expect(err).NotTo(HaveOccurred(), "docker %v:\n%s", args, out)
 	}
 	images := []string{"amphora-manager:e2e", "amphora-proxy:e2e", "amphora-stubmodel:e2e", "amphora-podtls:e2e",
-		"amphora-modelverify:e2e"}
+		"amphora-modelverify:e2e", stubFailingImage}
 	for _, img := range images {
 		out, err := run(kind, "load", "docker-image", img, "--name", cluster)
 		Expect(err).NotTo(HaveOccurred(), "kind load %s:\n%s", img, out)

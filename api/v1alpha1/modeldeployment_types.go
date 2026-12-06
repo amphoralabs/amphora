@@ -190,6 +190,87 @@ type ModelDeploymentSpec struct {
 	// with a model signing key. Immutable after creation.
 	// +optional
 	ModelFiles *ModelFilesSpec `json:"modelFiles,omitempty"`
+
+	// Rollout moves traffic to a new version gradually. When a Serving
+	// deployment's spec changes, the new version is first gated like any
+	// release; with Rollout set it then receives a growing share of requests
+	// (Steps) instead of all of them at once, and is rolled back if too many
+	// of its requests fail. Without Rollout a new version that passes the
+	// gate takes all traffic at once.
+	// +optional
+	Rollout *RolloutSpec `json:"rollout,omitempty"`
+}
+
+// RolloutSpec sets how traffic moves to a new version.
+type RolloutSpec struct {
+	// Steps are the percentages of requests sent to the new version, in
+	// strictly increasing order; after the last step it takes all of them.
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=10
+	// +kubebuilder:validation:items:Minimum=1
+	// +kubebuilder:validation:items:Maximum=99
+	// +listType=atomic
+	Steps []int32 `json:"steps"`
+
+	// StepSeconds is how long each step lasts. Defaults to 60.
+	// +kubebuilder:validation:Minimum=5
+	// +kubebuilder:validation:Maximum=86400
+	// +optional
+	StepSeconds int32 `json:"stepSeconds,omitempty"`
+
+	// MaxErrorPercent is the share of the new version's requests that may
+	// fail (a 5xx answer, or no answer) before it is rolled back, measured
+	// over the whole rollout. Defaults to 5; 0 rolls back on any failure.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=100
+	// +optional
+	MaxErrorPercent *int32 `json:"maxErrorPercent,omitempty"`
+
+	// MinRequests is how many requests the new version must answer during a
+	// step before the rollout moves on; the step lasts longer until it has.
+	// Defaults to 0 (time alone).
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	MinRequests int64 `json:"minRequests,omitempty"`
+}
+
+// RolloutStatus is the state of a rollout in progress.
+type RolloutStatus struct {
+	// Pod is the new version's pod (status.candidatePod).
+	Pod string `json:"pod"`
+
+	// Endpoint is the new version's base URL. The Proxy sends Weight percent
+	// of requests there and the rest to status.endpoint.
+	Endpoint string `json:"endpoint"`
+
+	// Weight is the percentage of requests sent to Endpoint.
+	Weight int32 `json:"weight"`
+
+	// Step is the index of the current step in spec.rollout.steps.
+	Step int32 `json:"step"`
+
+	// StepStartedAt is when the current step began.
+	StepStartedAt metav1.Time `json:"stepStartedAt"`
+
+	// StepStartRequests is Requests when the current step began.
+	// +optional
+	StepStartRequests int64 `json:"stepStartRequests,omitempty"`
+
+	// Requests and Errors count the new version's requests, and those that
+	// failed, since the rollout began (as the Proxy reports them).
+	// +optional
+	Requests int64 `json:"requests,omitempty"`
+	// +optional
+	Errors int64 `json:"errors,omitempty"`
+
+	// ModelFilesDigest, QualityReason and QualityMessage are the new
+	// version's gate results, applied when it takes all traffic.
+	// +optional
+	ModelFilesDigest string `json:"modelFilesDigest,omitempty"`
+	// +optional
+	QualityReason string `json:"qualityReason,omitempty"`
+	// +optional
+	QualityMessage string `json:"qualityMessage,omitempty"`
 }
 
 // ModelDeploymentStatus defines the observed state of ModelDeployment
@@ -215,6 +296,11 @@ type ModelDeploymentStatus struct {
 	// ActivePod only if it passes; otherwise ActivePod keeps serving.
 	// +optional
 	CandidatePod string `json:"candidatePod,omitempty"`
+
+	// Rollout is set while a new version that passed the gate receives part
+	// of the traffic (spec.rollout).
+	// +optional
+	Rollout *RolloutStatus `json:"rollout,omitempty"`
 
 	// Endpoint is the base URL (e.g. "http://10.0.0.5:8000") of the pod
 	// serving this deployment. Set only while Phase is Serving; the Proxy

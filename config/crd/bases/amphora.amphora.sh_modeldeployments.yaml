@@ -268,6 +268,55 @@ spec:
                       More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
                     type: object
                 type: object
+              rollout:
+                description: |-
+                  Rollout moves traffic to a new version gradually. When a Serving
+                  deployment's spec changes, the new version is first gated like any
+                  release; with Rollout set it then receives a growing share of requests
+                  (Steps) instead of all of them at once, and is rolled back if too many
+                  of its requests fail. Without Rollout a new version that passes the
+                  gate takes all traffic at once.
+                properties:
+                  maxErrorPercent:
+                    description: |-
+                      MaxErrorPercent is the share of the new version's requests that may
+                      fail (a 5xx answer, or no answer) before it is rolled back, measured
+                      over the whole rollout. Defaults to 5; 0 rolls back on any failure.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  minRequests:
+                    description: |-
+                      MinRequests is how many requests the new version must answer during a
+                      step before the rollout moves on; the step lasts longer until it has.
+                      Defaults to 0 (time alone).
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  stepSeconds:
+                    description: StepSeconds is how long each step lasts. Defaults
+                      to 60.
+                    format: int32
+                    maximum: 86400
+                    minimum: 5
+                    type: integer
+                  steps:
+                    description: |-
+                      Steps are the percentages of requests sent to the new version, in
+                      strictly increasing order; after the last step it takes all of them.
+                    items:
+                      format: int32
+                      maximum: 99
+                      minimum: 1
+                      type: integer
+                    maxItems: 10
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - steps
+                type: object
               tenancyClass:
                 description: |-
                   TenancyClass is immutable post-creation: downgrading isolation guarantees on a
@@ -401,6 +450,61 @@ spec:
                 description: Phase is a coarse human-readable state (e.g. Pending,
                   Warm, Serving, RolledBack).
                 type: string
+              rollout:
+                description: |-
+                  Rollout is set while a new version that passed the gate receives part
+                  of the traffic (spec.rollout).
+                properties:
+                  endpoint:
+                    description: |-
+                      Endpoint is the new version's base URL. The Proxy sends Weight percent
+                      of requests there and the rest to status.endpoint.
+                    type: string
+                  errors:
+                    format: int64
+                    type: integer
+                  modelFilesDigest:
+                    description: |-
+                      ModelFilesDigest, QualityReason and QualityMessage are the new
+                      version's gate results, applied when it takes all traffic.
+                    type: string
+                  pod:
+                    description: Pod is the new version's pod (status.candidatePod).
+                    type: string
+                  qualityMessage:
+                    type: string
+                  qualityReason:
+                    type: string
+                  requests:
+                    description: |-
+                      Requests and Errors count the new version's requests, and those that
+                      failed, since the rollout began (as the Proxy reports them).
+                    format: int64
+                    type: integer
+                  step:
+                    description: Step is the index of the current step in spec.rollout.steps.
+                    format: int32
+                    type: integer
+                  stepStartRequests:
+                    description: StepStartRequests is Requests when the current step
+                      began.
+                    format: int64
+                    type: integer
+                  stepStartedAt:
+                    description: StepStartedAt is when the current step began.
+                    format: date-time
+                    type: string
+                  weight:
+                    description: Weight is the percentage of requests sent to Endpoint.
+                    format: int32
+                    type: integer
+                required:
+                - endpoint
+                - pod
+                - step
+                - stepStartedAt
+                - weight
+                type: object
             type: object
         type: object
     served: true

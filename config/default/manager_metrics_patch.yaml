@@ -17,6 +17,7 @@ spec:
         - "--metrics-bind-address=:8443"
         - "--metrics-secure"
         - "--leader-elect"
+        - "--proxy-metrics-port=9090"
         ports:
         - containerPort: 8443
           name: https

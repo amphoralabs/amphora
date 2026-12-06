@@ -130,6 +130,14 @@ type ModelDeploymentReconciler struct {
 	// switches the endpoint and gate probes to https (spec §5).
 	PodTLS *PodTLSConfig
 
+	// Traffic reads the Proxy's request counts, which a rollout
+	// (spec.rollout) is judged on. Nil fails every rollout closed.
+	Traffic TrafficReader
+
+	// tallies holds each rollout's counts (tallyKey -> *trafficTally). Not
+	// persisted: after a restart the current step starts over.
+	tallies sync.Map
+
 	// restoreMu/restored make the one-time scheduler rebuild (ensureRestored)
 	// safe across concurrent reconciles. Zero values are ready to use.
 	restoreMu sync.Mutex
@@ -287,6 +295,7 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 		// deleted. Fall through to the gate: it clears status.endpoint (the
 		// proxy stops routing) and requires a fresh pass before traffic returns.
 		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
+		md.Status.Rollout = nil // nothing is served while the gate runs again
 	}
 	if md.Status.Phase != PhaseServing {
 		// Nothing is serving yet: a pod built for an earlier spec is
@@ -399,6 +408,7 @@ func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amp
 	r.releasePlacements(model)
 	md.Status.ActivePod = ""
 	md.Status.CandidatePod = ""
+	md.Status.Rollout = nil
 	if res, err := r.recordOutcome(ctx, md, PhasePending, "", cause); err != nil {
 		return res, err
 	}

@@ -132,6 +132,7 @@ func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md 
 	r.releasePlacements(model)
 	md.Status.ActivePod = ""
 	md.Status.CandidatePod = ""
+	md.Status.Rollout = nil
 	if res, err := r.recordOutcome(ctx, md, phase, "", fmt.Errorf("image verification: %w", verifyErr)); err != nil {
 		return res, true, err
 	}

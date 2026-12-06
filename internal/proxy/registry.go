@@ -41,6 +41,10 @@ type Target struct {
 	// ServerName is the TLS name to verify when Upstream is https: the
 	// tenant's serving-certificate name. Empty for plaintext upstreams.
 	ServerName string
+	// Next, while a new version is being rolled out, is that version's
+	// target; it receives NextWeight percent of requests.
+	Next       *Target
+	NextWeight int
 }
 
 // Registry tracks which models currently have a warm (ready-to-serve)

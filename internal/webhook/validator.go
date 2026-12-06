@@ -80,6 +80,10 @@ type ModelDeploymentValidator struct {
 	// Checkers are the names of the checkers registered with the manager;
 	// spec.evalGate.checker must name one of them.
 	Checkers []string
+	// MeasuresTraffic is set when the manager can read the Proxy's request
+	// counts; without them a rollout could never be judged, so
+	// spec.rollout is refused.
+	MeasuresTraffic bool
 }
 
 var _ admission.CustomValidator = &ModelDeploymentValidator{}
@@ -189,6 +193,8 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 			"gpuFraction and tenancyClass are placement policy only, so Kubernetes will not allocate or isolate a device for this model")
 	}
 
+	errs = append(errs, v.validateRollout(spec.Rollout)...)
+
 	gate := spec.EvalGate
 	if gate.CanaryConfigMapRef != "" {
 		if problems := validation.IsDNS1123Subdomain(gate.CanaryConfigMapRef); len(problems) > 0 {
@@ -204,6 +210,26 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	}
 
 	return warnings, errors.Join(errs...)
+}
+
+// validateRollout checks spec.rollout, if set.
+func (v *ModelDeploymentValidator) validateRollout(ro *amphorav1alpha1.RolloutSpec) []error {
+	if ro == nil {
+		return nil
+	}
+	var errs []error
+	if !v.MeasuresTraffic {
+		errs = append(errs, errors.New("spec.rollout: the manager cannot read the proxy's request counts "+
+			"(--proxy-metrics-port), so a rollout could not be judged"))
+	}
+	for i := 1; i < len(ro.Steps); i++ {
+		if ro.Steps[i] <= ro.Steps[i-1] {
+			errs = append(errs, fmt.Errorf("spec.rollout.steps must be strictly increasing: step %d (%d%%) "+
+				"is not above step %d (%d%%)", i, ro.Steps[i], i-1, ro.Steps[i-1]))
+			break
+		}
+	}
+	return errs
 }
 
 // PausePoolValidator validates PausePool create/update.

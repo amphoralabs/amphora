@@ -59,19 +59,38 @@ func ApplyModelDeployment(reg *Registry, md *amphorav1alpha1.ModelDeployment, lo
 		reg.MarkCold(key)
 		return
 	}
-	u, err := url.Parse(md.Status.Endpoint)
-	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+	target, ok := targetFor(key, md.Namespace, md.Status.Endpoint)
+	if !ok {
 		logger.Error("ignoring Serving deployment with invalid endpoint", "model", key, "endpoint", md.Status.Endpoint)
 		reg.MarkCold(key)
 		return
 	}
-	target := Target{Model: key, Tenant: md.Namespace, Upstream: md.Status.Endpoint}
+	if ro := md.Status.Rollout; ro != nil && ro.Weight > 0 {
+		// A new version that passed the gate takes a share of the traffic.
+		// An invalid split is ignored: everything stays on the current one.
+		if next, ok := targetFor(key, md.Namespace, ro.Endpoint); ok && ro.Weight < 100 {
+			target.Next, target.NextWeight = &next, int(ro.Weight)
+		} else {
+			logger.Error("ignoring invalid rollout", "model", key, "endpoint", ro.Endpoint, "weight", ro.Weight)
+		}
+	}
+	reg.MarkWarm(target)
+}
+
+// targetFor is the target for model at endpoint, if endpoint is a valid
+// http(s) URL.
+func targetFor(model, namespace, endpoint string) (Target, bool) {
+	u, err := url.Parse(endpoint)
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return Target{}, false
+	}
+	target := Target{Model: model, Tenant: namespace, Upstream: endpoint}
 	if u.Scheme == schemeHTTPS {
 		// The pod fronts its model with the TLS sidecar; verify the tenant's
 		// serving-certificate name, not the pod IP.
-		target.ServerName = controller.PodTLSServerName(md.Namespace)
+		target.ServerName = controller.PodTLSServerName(namespace)
 	}
-	reg.MarkWarm(target)
+	return target, true
 }
 
 // SyncFromCluster keeps reg in step with ModelDeployment status by watching
