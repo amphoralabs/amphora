@@ -44,6 +44,10 @@ const (
 	exitVerified = 0
 	exitRefused  = 1
 	exitError    = 2
+
+	resultVerified = "verified"
+	resultRefused  = "refused"
+	resultError    = "error"
 )
 
 type report struct {
@@ -89,32 +93,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 	keyPEM, err := os.ReadFile(*keyPath)
 	if err != nil {
-		rep.Result = "error"
+		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
 	v, err := modelverify.NewFromPEM(keyPEM)
 	if err != nil {
-		rep.Result = "error"
+		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
 	sig, err := readCapped(*sigPath, modelverify.MaxSignatureBytes)
 	if err != nil {
-		rep.Result = "error"
+		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
 
 	res, err := v.Verify(ctx, *modelDir, sig)
 	switch {
 	case err == nil:
-		rep.Result, rep.Model, rep.Digest, rep.Files = "verified", res.Name, res.Digest, res.Files
+		rep.Result, rep.Model, rep.Digest, rep.Files = resultVerified, res.Name, res.Digest, res.Files
 		return emit(stdout, exitVerified, nil)
 	case errors.Is(err, modelverify.ErrSignatureInvalid),
 		errors.Is(err, modelverify.ErrUnsupported),
 		errors.Is(err, modelverify.ErrModelMismatch):
-		rep.Result = "refused"
+		rep.Result = resultRefused
 		return emit(stderr, exitRefused, err)
 	default:
-		rep.Result = "error"
+		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
 }

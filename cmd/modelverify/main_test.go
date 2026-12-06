@@ -27,7 +27,12 @@ import (
 	ms "github.com/ramin-fazli/amphora/internal/modelverify/modelsigntest"
 )
 
-const weights = "model.safetensors"
+const (
+	weights      = "model.safetensors"
+	flagModelDir = "-model-dir"
+	flagSig      = "-signature"
+	flagKey      = "-public-key"
+)
 
 func TestRun(t *testing.T) {
 	key := ms.NewKey(t)
@@ -56,15 +61,15 @@ func TestRun(t *testing.T) {
 		wantCode   int
 		wantResult string
 	}{
-		{"verified", []string{"-model-dir", signed, "-signature", sigFile, "-public-key", keyFile},
-			exitVerified, "verified"},
-		{"tampered files refused", []string{"-model-dir", tampered, "-signature", sigFile, "-public-key", keyFile},
-			exitRefused, "refused"},
-		{"untrusted key refused", []string{"-model-dir", signed, "-signature", sigFile, "-public-key", otherKeyFile},
-			exitRefused, "refused"},
-		{"missing signature is an error", []string{"-model-dir", signed, "-signature",
-			filepath.Join(aux, "absent.sig"), "-public-key", keyFile}, exitError, "error"},
-		{"missing flags", []string{"-model-dir", signed}, exitError, ""},
+		{"verified", []string{flagModelDir, signed, flagSig, sigFile, flagKey, keyFile},
+			exitVerified, resultVerified},
+		{"tampered files refused", []string{flagModelDir, tampered, flagSig, sigFile, flagKey, keyFile},
+			exitRefused, resultRefused},
+		{"untrusted key refused", []string{flagModelDir, signed, flagSig, sigFile, flagKey, otherKeyFile},
+			exitRefused, resultRefused},
+		{"missing signature is an error", []string{flagModelDir, signed, flagSig,
+			filepath.Join(aux, "absent.sig"), flagKey, keyFile}, exitError, resultError},
+		{"missing flags", []string{flagModelDir, signed}, exitError, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

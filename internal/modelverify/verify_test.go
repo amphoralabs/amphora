@@ -34,6 +34,9 @@ const (
 	weightsFile = "weights/model.safetensors"
 	configFile  = "config.json"
 	ignoredFile = ".git/HEAD"
+	nestedFile  = "a/b"
+	dashFile    = "a-c"
+	modelName   = "tiny"
 )
 
 type resource = ms.Resource
@@ -62,15 +65,31 @@ var modelFiles = map[string]string{
 	configFile:  `{"hidden_size":8}`,
 	// "a/b" sorts before "a-c" by path component but after it as a string:
 	// verification must not depend on the order the signer listed files in.
-	"a/b": "nested",
-	"a-c": "dash",
+	nestedFile: "nested",
+	dashFile:   "dash",
+}
+
+// withFiles returns modelFiles with set added or replaced and drop removed.
+func withFiles(set map[string]string, drop ...string) map[string]string {
+	out := make(map[string]string, len(modelFiles)+len(set))
+	for n, d := range modelFiles {
+		out[n] = d
+	}
+	for n, d := range set {
+		out[n] = d
+	}
+	for _, n := range drop {
+		delete(out, n)
+	}
+	return out
 }
 
 // signedResources lists modelFiles in the reference signer's order (by path
 // component).
 func signedResources() []resource {
-	var res []resource
-	for _, n := range []string{"a/b", "a-c", configFile, weightsFile} {
+	names := []string{nestedFile, dashFile, configFile, weightsFile}
+	res := make([]resource, 0, len(names))
+	for _, n := range names {
 		res = append(res, ms.File(n, modelFiles[n]))
 	}
 	return res
@@ -92,13 +111,13 @@ func TestVerifyAcceptsSignedModel(t *testing.T) {
 				files[n] = d
 			}
 			dir := writeModel(t, files)
-			st := payload("tiny", signedResources(), defaultSerialization())
+			st := payload(modelName, signedResources(), defaultSerialization())
 			res, err := newVerifier(t, k).Verify(context.Background(), dir, sign(t, k, st))
 			if err != nil {
 				t.Fatalf("Verify: %v", err)
 			}
-			subject := st["subject"].([]map[string]any)[0]["digest"].(map[string]string)["sha256"]
-			if res.Name != "tiny" || res.Files != len(modelFiles) || res.Digest != subject {
+			subject := st["subject"].([]map[string]any)[0]["digest"].(map[string]string)[sha256Name]
+			if res.Name != modelName || res.Files != len(modelFiles) || res.Digest != subject {
 				t.Fatalf("result = %+v, want name tiny, %d files, digest %s", res, len(modelFiles), subject)
 			}
 		})
@@ -110,15 +129,15 @@ func TestVerifyAcceptsSignedModel(t *testing.T) {
 func TestVerifyFailsClosed(t *testing.T) {
 	k := ms.NewKey(t)
 	other := ms.NewKey(t)
-	good := sign(t, k, payload("tiny", signedResources(), defaultSerialization()))
+	good := sign(t, k, payload(modelName, signedResources(), defaultSerialization()))
 
 	withSer := func(change func(map[string]any)) []byte {
 		ser := defaultSerialization()
 		change(ser)
-		return sign(t, k, payload("tiny", signedResources(), ser))
+		return sign(t, k, payload(modelName, signedResources(), ser))
 	}
 	withRes := func(change func([]resource) []resource) []byte {
-		return sign(t, k, payload("tiny", change(signedResources()), defaultSerialization()))
+		return sign(t, k, payload(modelName, change(signedResources()), defaultSerialization()))
 	}
 	tamperedPayload := func() []byte {
 		var b map[string]any
@@ -141,31 +160,27 @@ func TestVerifyFailsClosed(t *testing.T) {
 		want   error
 		msg    string
 	}{
-		{name: "signed by another key", bundle: sign(t, other, payload("tiny", signedResources(),
+		{name: "signed by another key", bundle: sign(t, other, payload(modelName, signedResources(),
 			defaultSerialization())), want: ErrSignatureInvalid},
 		{name: "payload altered after signing", bundle: tamperedPayload(), want: ErrSignatureInvalid},
 		{name: "not a bundle", bundle: []byte(`{"nope":true}`), want: ErrSignatureInvalid},
-		{name: "changed weights", files: map[string]string{weightsFile: "evil", configFile: modelFiles[configFile],
-			"a/b": "nested", "a-c": "dash"}, bundle: good, want: ErrModelMismatch, msg: "1 changed (" + weightsFile},
-		{name: "unsigned extra file", files: map[string]string{weightsFile: modelFiles[weightsFile],
-			configFile: modelFiles[configFile], "a/b": "nested", "a-c": "dash", "pickle.bin": "x"},
-			bundle: good, want: ErrModelMismatch, msg: "1 unsigned (pickle.bin)"},
-		{name: "missing file", files: map[string]string{configFile: modelFiles[configFile], "a/b": "nested",
-			"a-c": "dash"}, bundle: good, want: ErrModelMismatch, msg: "1 missing (" + weightsFile},
+		{name: "changed weights", files: withFiles(map[string]string{weightsFile: "evil"}), bundle: good, want: ErrModelMismatch, msg: "1 changed (" + weightsFile},
+		{name: "unsigned extra file", files: withFiles(map[string]string{"pickle.bin": "x"}), bundle: good, want: ErrModelMismatch, msg: "1 unsigned (pickle.bin)"},
+		{name: "missing file", files: withFiles(nil, weightsFile), bundle: good, want: ErrModelMismatch, msg: "1 missing (" + weightsFile},
 		{name: "legacy predicate", bundle: sign(t, k, func() map[string]any {
-			st := payload("tiny", signedResources(), defaultSerialization())
+			st := payload(modelName, signedResources(), defaultSerialization())
 			st["predicateType"] = "https://model_signing/Digests/v0.1"
 			return st
 		}()), want: ErrUnsupported},
 		{name: "blake3", bundle: withSer(func(s map[string]any) { s["hash_type"] = "blake3" }), want: ErrUnsupported},
 		{name: "sharded", bundle: withSer(func(s map[string]any) { s["method"] = "shards" }), want: ErrUnsupported},
 		{name: "root digest does not match files", bundle: sign(t, k, func() map[string]any {
-			st := payload("tiny", signedResources(), defaultSerialization())
-			st["subject"].([]map[string]any)[0]["digest"] = map[string]string{"sha256": digestOf("other")}
+			st := payload(modelName, signedResources(), defaultSerialization())
+			st["subject"].([]map[string]any)[0]["digest"] = map[string]string{sha256Name: digestOf("other")}
 			return st
 		}()), want: ErrUnsupported},
 		{name: "path escapes the model", bundle: withRes(func(r []resource) []resource {
-			return append(r, resource{Name: "../etc/passwd", Algorithm: "sha256", Digest: digestOf("x")})
+			return append(r, resource{Name: "../etc/passwd", Algorithm: sha256Name, Digest: digestOf("x")})
 		}), want: ErrUnsupported},
 		{name: "file listed twice", bundle: withRes(func(r []resource) []resource {
 			return append(r, r[0])
@@ -192,7 +207,7 @@ func TestVerifyIgnorePaths(t *testing.T) {
 	k := ms.NewKey(t)
 	files := map[string]string{"cache/blob": "unsigned", "cachefile": "signed"}
 	dir := writeModel(t, files)
-	res := []resource{{Name: "cachefile", Algorithm: "sha256", Digest: digestOf("signed")}}
+	res := []resource{{Name: "cachefile", Algorithm: sha256Name, Digest: digestOf("signed")}}
 	ser := defaultSerialization()
 	// "cache" covers cache/blob but not cachefile; paths outside the model
 	// are dropped, as in the reference implementation.
@@ -204,18 +219,16 @@ func TestVerifyIgnorePaths(t *testing.T) {
 
 func TestVerifySymlinks(t *testing.T) {
 	k := ms.NewKey(t)
-	res := []resource{
-		{Name: "real", Algorithm: "sha256", Digest: digestOf("data")},
-		{Name: "link", Algorithm: "sha256", Digest: digestOf("data")},
-	}
+	const realName, linkName, data = "real", "link", "data"
+	res := []resource{ms.File(realName, data), ms.File(linkName, data)}
 	setup := func(t *testing.T, dirLink bool) string {
-		dir := writeModel(t, map[string]string{"real": "data"})
+		dir := writeModel(t, map[string]string{realName: data})
 		if dirLink {
 			outside := writeModel(t, map[string]string{"hidden": "unsigned"})
-			if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+			if err := os.Symlink(outside, filepath.Join(dir, linkName)); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := os.Symlink("real", filepath.Join(dir, "link")); err != nil {
+		} else if err := os.Symlink(realName, filepath.Join(dir, linkName)); err != nil {
 			t.Fatal(err)
 		}
 		return dir
@@ -241,7 +254,7 @@ func TestVerifySymlinks(t *testing.T) {
 func TestVerifyOperationalErrors(t *testing.T) {
 	k := ms.NewKey(t)
 	v := newVerifier(t, k)
-	good := sign(t, k, payload("tiny", signedResources(), defaultSerialization()))
+	good := sign(t, k, payload(modelName, signedResources(), defaultSerialization()))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
