@@ -196,12 +196,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
-	// No pod may run an image that has not passed verification (when on).
-	if res, stop, err := r.ensureImageVerified(ctx, &md, model); stop || err != nil {
-		return res, err
-	}
-	// Nor may a pod load model files that cannot be verified.
-	if res, stop, err := r.ensureModelFilesAllowed(ctx, &md, model); stop || err != nil {
+	// No pod may run an image, or load model files, that cannot be verified.
+	if res, stop, err := r.ensureVerifiable(ctx, &md, model); stop || err != nil {
 		return res, err
 	}
 
@@ -275,18 +271,6 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
 	}
 	md.Status.ActivePod = podName
-	if md.Spec.ModelFiles != nil {
-		var pod corev1.Pod
-		if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: podName}, &pod); err != nil {
-			if apierrors.IsNotFound(err) {
-				return ctrl.Result{RequeueAfter: requeueShortly}, nil
-			}
-			return ctrl.Result{}, err
-		}
-		if res, stop, err := r.checkModelFiles(ctx, &md, model, &pod); stop || err != nil {
-			return res, err
-		}
-	}
 	return r.runEvalGate(ctx, &md, placement)
 }
 

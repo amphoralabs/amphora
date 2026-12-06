@@ -87,6 +87,10 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 		}
 		return ctrl.Result{RequeueAfter: time.Second}, nil
 	}
+	// Model files must have passed verification before anything else.
+	if res, stop, err := r.checkModelFiles(ctx, md, md.Namespace+"/"+md.Name, &pod); stop || err != nil {
+		return res, err
+	}
 	if !pod.DeletionTimestamp.IsZero() || !podReady(&pod) {
 		res, err := r.recordOutcome(ctx, md, PhaseWarming, string(placement.Mode), nil)
 		if err != nil {

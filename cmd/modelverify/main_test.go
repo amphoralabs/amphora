@@ -32,6 +32,7 @@ const (
 	flagModelDir = "-model-dir"
 	flagSig      = "-signature"
 	flagKey      = "-public-key"
+	flagKeyEnv   = "-public-key-env"
 )
 
 func TestRun(t *testing.T) {
@@ -112,7 +113,7 @@ func TestRunKeyFromEnvAndTerminationLog(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile,
-		"-public-key-env", env, "-termination-log", termLog}, &stdout, &stderr)
+		flagKeyEnv, env, "-termination-log", termLog}, &stdout, &stderr)
 	if code != exitVerified {
 		t.Fatalf("exit %d, want %d; stderr: %s", code, exitVerified, stderr.String())
 	}
@@ -125,11 +126,11 @@ func TestRunKeyFromEnvAndTerminationLog(t *testing.T) {
 	}
 
 	t.Setenv(env, "")
-	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, "-public-key-env", env},
+	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, flagKeyEnv, env},
 		&stdout, &stderr); code != exitError {
 		t.Fatalf("empty key variable: exit %d, want %d", code, exitError)
 	}
-	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, "-public-key-env", env,
+	if code := run(context.Background(), []string{flagModelDir, signed, flagSig, sigFile, flagKeyEnv, env,
 		flagKey, sigFile}, &stdout, &stderr); code != exitError {
 		t.Fatalf("both key flags: exit %d, want %d", code, exitError)
 	}

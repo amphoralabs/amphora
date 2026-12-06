@@ -47,6 +47,7 @@ const (
 	testModelPath     = "models/tiny"
 	testModelSigPath  = "models/tiny.sig"
 	testModelRootHex  = "1111111111111111111111111111111111111111111111111111111111111111"
+	pathField         = "spec.modelFiles.path"
 	verifiedReportMsg = `{"result":"verified","model":"tiny","digest":"` + testModelRootHex + `","files":3}`
 )
 
@@ -362,10 +363,10 @@ func TestValidateModelFiles(t *testing.T) {
 		{"signature next to a prefix-sharing dir", func(m *amphorav1alpha1.ModelFilesSpec) {
 			m.SignaturePath = "m/tiny2.sig"
 		}, ""},
-		{"absolute path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "/m" }, "spec.modelFiles.path"},
-		{"escaping path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "../m" }, "spec.modelFiles.path"},
-		{"unclean path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "m//tiny" }, "spec.modelFiles.path"},
-		{"volume root", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "." }, "spec.modelFiles.path"},
+		{"absolute path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "/m" }, pathField},
+		{"escaping path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "../m" }, pathField},
+		{"unclean path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "m//tiny" }, pathField},
+		{"volume root", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "." }, pathField},
 		{"signature inside the model", func(m *amphorav1alpha1.ModelFilesSpec) {
 			m.SignaturePath = "m/tiny/model.sig"
 		}, "outside"},

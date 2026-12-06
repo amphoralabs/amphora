@@ -174,6 +174,16 @@ func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1a
 	})
 }
 
+// ensureVerifiable runs before md is placed: its image must have passed
+// verification (when on) and its model files, if any, must be verifiable.
+func (r *ModelDeploymentReconciler) ensureVerifiable(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	model string) (ctrl.Result, bool, error) {
+	if res, stop, err := r.ensureImageVerified(ctx, md, model); stop || err != nil {
+		return res, stop, err
+	}
+	return r.ensureModelFilesAllowed(ctx, md, model)
+}
+
 // ensureModelFilesAllowed runs before md is placed. It stops reconcile when
 // md names model files that cannot be verified (invalid paths, verification
 // not configured) or whose files were refused recently.
@@ -258,8 +268,8 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 	if json.Unmarshal([]byte(term.Message), &rep) != nil {
 		rep.Error = strings.TrimSpace(term.Message)
 	}
-	switch {
-	case term.ExitCode == 0:
+	switch term.ExitCode {
+	case 0:
 		digest := "sha256:" + rep.Digest
 		if md.Status.ModelFilesDigest == digest && isModelFilesVerified(md) {
 			return ctrl.Result{}, false, nil
@@ -278,7 +288,7 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		// Persisted with the phase the eval gate records next.
 		return ctrl.Result{}, false, nil
 
-	case term.ExitCode == exitModelRefused:
+	case exitModelRefused:
 		modelFileVerifications.WithLabelValues(reasonModelFilesRefused).Inc()
 		msg := truncate("model files refused: "+rep.Error, auditMessageMax)
 		log.FromContext(ctx).Info("model files do not match their signature; the model will not run",
