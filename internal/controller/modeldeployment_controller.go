@@ -198,7 +198,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return ctrl.Result{}, err
 	}
 
-	placementReq, err := placementRequestFor(&md)
+	placementReq, err := validDeployment(&md)
 	if err != nil {
 		return r.recordOutcome(ctx, &md, PhaseRejected, "", err)
 	}

@@ -129,8 +129,9 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 	// A pool pod's readiness probe is fixed at the default port, so only a
 	// deployment probing that port can hijack one; others cold-create. A
 	// deployment with model files always cold-creates: its files must be
-	// verified by an init container, which a running pool pod cannot gain.
-	if probePortFor(md) != defaultProbePort || md.Spec.ModelFiles != nil {
+	// verified by an init container, which a running pool pod cannot gain;
+	// nor can it gain the server's own args, env or volumes.
+	if probePortFor(md) != defaultProbePort || md.Spec.ModelFiles != nil || hasServerConfig(md) {
 		return "", false, nil
 	}
 	pool, pod, err := r.findIdlePausePod(ctx, md, placement)
@@ -296,6 +297,7 @@ func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amp
 			}},
 		},
 	}
+	applyServerConfig(pod, md)
 	if r.PodTLS.Enabled() {
 		pod.Spec.Containers = append(pod.Spec.Containers, r.PodTLS.sidecar(probePortFor(md)))
 		pod.Spec.Volumes = append(pod.Spec.Volumes, r.PodTLS.volume())

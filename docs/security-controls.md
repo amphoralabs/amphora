@@ -8,6 +8,22 @@ How Amphora controls who reaches a model, which tenants share hardware, where mo
 (`SingleTenant` / `TrustedMultiTenant` / `RegulatedMultiTenant`), `gpuFraction` (MIG profile),
 `allowedRegions`, and `evalGate`.
 
+## Model server settings
+
+`spec.args`, `spec.env` and `spec.volumes` configure a stock model server image (for example vLLM's
+`--model`, a Hugging Face token from a Secret, the weights from a claim, a memory-backed `/dev/shm`).
+They are kept narrow so a deployment cannot reach beyond its own namespace or undo Amphora's checks:
+- env values come only from a literal, a ConfigMap key or a Secret key in the deployment's
+  namespace; names starting with `AMPHORA_` are reserved;
+- volumes are PersistentVolumeClaims, ConfigMaps, Secrets (both always mounted read-only) or
+  emptyDir (disk or `Memory`); there is no hostPath. Names starting with `amphora-` are reserved;
+- with `spec.modelFiles`, no volume may be mounted at, above or inside the verified model directory,
+  and the claim holding the model files cannot be mounted a second time.
+
+Admission refuses anything else, and the controller rejects it too if admission was bypassed.
+Reading a Secret this way needs no more than the right to create a `ModelDeployment` in that
+namespace, so grant that right as you would the right to create pods.
+
 ## Requests go through the proxy
 
 The proxy has connection deferral (requests for a model that exists but is not warm yet are held
