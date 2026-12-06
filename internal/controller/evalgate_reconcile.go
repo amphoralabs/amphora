@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -113,31 +114,24 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	probeTarget := PodTarget{URL: base.URL + probePath, ServerName: base.ServerName}
 
 	gateErr := r.EvalProber.Probe(probeCtx, probeTarget)
-	reason, canaryResult := "", ""
-	canary := md.Spec.EvalGate.Enabled && md.Spec.EvalGate.CanaryConfigMapRef != ""
-	if gateErr == nil && canary {
-		reason = reasonCanaryFailed
-		canaryCtx, cancelCanary := context.WithTimeout(ctx, canaryTimeoutFor(md))
-		canaryResult, gateErr = r.runCanaries(canaryCtx, md, base)
-		cancelCanary()
+	var q quality
+	if gateErr == nil {
+		q, gateErr = r.runQualityChecks(ctx, md, base)
 	}
 	if gateErr != nil {
-		return r.failGate(ctx, md, &pod, placement, gateErr, reason)
+		return r.failGate(ctx, md, &pod, placement, gateErr, q.failReason)
 	}
 
 	evalGateResults.WithLabelValues("pass", class).Inc()
-	quality := reasonLatencyOnly
-	if canary {
-		quality = reasonCanaryPassed
-	}
-	if err := r.recordPromotion(ctx, md, placement.NodeID, string(placement.Mode), base.URL, quality); err != nil {
+	if err := r.recordPromotion(ctx, md, placement.NodeID, string(placement.Mode), base.URL, q.reason,
+		q.details); err != nil {
 		return r.withholdPromotion(ctx, md, placement, err)
 	}
 	md.Status.EvalFailures = 0
-	if canary {
+	if q.reason != reasonLatencyOnly {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
-			Type: conditionQualityVerified, Status: metav1.ConditionTrue, Reason: reasonCanaryPassed,
-			Message: canaryResult, ObservedGeneration: md.Generation,
+			Type: conditionQualityVerified, Status: metav1.ConditionTrue, Reason: q.reason,
+			Message: truncate(strings.Join(q.messages, "; "), 1024), ObservedGeneration: md.Generation,
 		})
 	} else {
 		// Without a canary set only the latency probe ran: say so instead
@@ -173,6 +167,47 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
 }
 
+// quality is the outcome of md's quality checks: reason is the
+// QualityVerified reason of a pass (reasonLatencyOnly when none ran),
+// failReason that of a failure.
+type quality struct {
+	reason, failReason string
+	messages           []string
+	details            map[string]string
+}
+
+// runQualityChecks runs md's canaries and then its checker, each within its
+// own budget.
+func (r *ModelDeploymentReconciler) runQualityChecks(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	base PodTarget) (quality, error) {
+	q := quality{reason: reasonLatencyOnly}
+	gate := md.Spec.EvalGate
+	if !gate.Enabled {
+		return q, nil
+	}
+	if gate.CanaryConfigMapRef != "" {
+		q.failReason = reasonCanaryFailed
+		cctx, cancel := context.WithTimeout(ctx, canaryTimeoutFor(md))
+		msg, err := r.runCanaries(cctx, md, base)
+		cancel()
+		if err != nil {
+			return q, err
+		}
+		q.reason, q.messages = reasonCanaryPassed, append(q.messages, msg)
+	}
+	if gate.Checker != "" {
+		q.failReason = reasonCheckerFailed
+		cctx, cancel := context.WithTimeout(ctx, checkerTimeoutFor(md))
+		out, err := r.runChecker(cctx, md, base)
+		cancel()
+		if err != nil {
+			return q, err
+		}
+		q.reason, q.messages, q.details = reasonCheckerPassed, append(q.messages, out.message), out.details
+	}
+	return q, nil
+}
+
 // runCanaries loads and runs md's canary set against the serving pod and
 // summarises a pass. A missing, unreadable, or malformed set fails closed: a
 // pod whose quality cannot be verified is not promoted.
@@ -185,11 +220,7 @@ func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphora
 	if err != nil {
 		return "", err
 	}
-	model := md.Spec.EvalGate.ServedModelName
-	if model == "" {
-		model = md.Name
-	}
-	passed, err := r.CanaryRunner.Run(ctx, base, model, set)
+	passed, err := r.CanaryRunner.Run(ctx, base, servedModelName(md), set)
 	if err != nil {
 		return "", err
 	}

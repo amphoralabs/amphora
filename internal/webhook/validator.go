@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -76,6 +77,9 @@ type ModelDeploymentValidator struct {
 	// Without one, spec.modelFiles could never be verified, so it is
 	// refused at admission.
 	VerifyModelFiles bool
+	// Checkers are the names of the checkers registered with the manager;
+	// spec.evalGate.checker must name one of them.
+	Checkers []string
 }
 
 var _ admission.CustomValidator = &ModelDeploymentValidator{}
@@ -122,6 +126,16 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		}
 		if err := controller.ValidateModelFiles(spec.ModelFiles); err != nil {
 			errs = append(errs, err)
+		}
+	}
+
+	if c := spec.EvalGate.Checker; c != "" {
+		if !slices.Contains(v.Checkers, c) {
+			errs = append(errs, fmt.Errorf("spec.evalGate.checker: %q is not registered with the manager", c))
+		}
+		if !spec.EvalGate.Enabled {
+			warnings = append(warnings, "spec.evalGate.checker is set but spec.evalGate.enabled is false: "+
+				"the checker will not run")
 		}
 	}
 
@@ -184,9 +198,9 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		if !gate.Enabled {
 			warnings = append(warnings, "spec.evalGate.canaryConfigMapRef is ignored unless spec.evalGate.enabled is true")
 		}
-	} else if gate.Enabled {
-		warnings = append(warnings, "spec.evalGate.enabled has no canaryConfigMapRef: only the latency probe will run "+
-			"and output quality stays unverified")
+	} else if gate.Enabled && gate.Checker == "" {
+		warnings = append(warnings, "spec.evalGate.enabled has no canaryConfigMapRef or checker: only the latency "+
+			"probe will run and output quality stays unverified")
 	}
 
 	return warnings, errors.Join(errs...)

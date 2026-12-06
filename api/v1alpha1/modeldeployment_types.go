@@ -80,6 +80,25 @@ type EvalGateSpec struct {
 	// +kubebuilder:validation:MaxLength=253
 	// +optional
 	ServedModelName string `json:"servedModelName,omitempty"`
+
+	// Checker names a checker registered with the manager (--checker
+	// name=url). Honored only when Enabled is true. The controller asks the
+	// checker for prompts, sends them to the serving pod, and promotes only
+	// if the checker's verdict on the answers passes; it runs after the
+	// canaries, if any. A checker that is not registered, unreachable or
+	// malformed fails closed.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +optional
+	Checker string `json:"checker,omitempty"`
+
+	// CheckerTimeoutMillis bounds the whole checker run: fetching the
+	// cases, sending them to the pod and fetching the verdict. Exceeding it
+	// fails closed.
+	// +kubebuilder:default=30000
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=120000
+	CheckerTimeoutMillis int32 `json:"checkerTimeoutMillis,omitempty"`
 }
 
 // ModelFilesSpec names the model files (weights, configuration, tokenizer) a

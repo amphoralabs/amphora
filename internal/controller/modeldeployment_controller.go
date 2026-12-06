@@ -100,6 +100,12 @@ type ModelDeploymentReconciler struct {
 	// fail closed rather than being promoted unverified.
 	CanaryRunner CanaryRunner
 
+	// Checkers are the checkers registered with the manager, by name;
+	// spec.evalGate.checker selects one. Prompts sends their prompts to the
+	// serving pod.
+	Checkers map[string]Checker
+	Prompts  PromptSender
+
 	// APIReader reads the canary ConfigMap uncached (get-only RBAC). Use
 	// mgr.GetAPIReader().
 	APIReader client.Reader

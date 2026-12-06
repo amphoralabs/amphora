@@ -333,3 +333,29 @@ func TestModelDeploymentModelFiles(t *testing.T) {
 		t.Errorf("deployment without modelFiles rejected: %v", err)
 	}
 }
+
+const (
+	registeredChecker   = "safety"
+	unregisteredChecker = "unknown-checker"
+)
+
+func TestModelDeploymentChecker(t *testing.T) {
+	spec := func(gate amphorav1alpha1.EvalGateSpec) *amphorav1alpha1.ModelDeployment {
+		return md(amphorav1alpha1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, EvalGate: gate,
+		})
+	}
+	v := &ModelDeploymentValidator{Checkers: []string{registeredChecker}}
+	ctx := context.Background()
+	if w, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Enabled: true, Checker: registeredChecker})); err != nil ||
+		len(w) != 0 {
+		t.Errorf("a registered checker: warnings=%v err=%v", w, err)
+	}
+	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Enabled: true, Checker: unregisteredChecker})); err == nil ||
+		!strings.Contains(err.Error(), "not registered") {
+		t.Errorf("an unregistered checker admitted (err=%v)", err)
+	}
+	if w, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Checker: registeredChecker})); err != nil || len(w) != 1 {
+		t.Errorf("a checker with the gate off: warnings=%v err=%v, want one warning", w, err)
+	}
+}

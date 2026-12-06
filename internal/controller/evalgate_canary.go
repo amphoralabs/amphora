@@ -157,6 +157,35 @@ type HTTPCanaryRunner struct {
 	TLS *PodClientTLS
 }
 
+// PromptSender sends one prompt to a serving pod and returns its answer.
+type PromptSender interface {
+	Send(ctx context.Context, base PodTarget, model, prompt string, maxTokens int) (string, error)
+}
+
+// Send implements PromptSender with the same rules as Run.
+func (h *HTTPCanaryRunner) Send(ctx context.Context, base PodTarget, model, prompt string, maxTokens int) (string,
+	error) {
+	client, err := clientFor(h.Client, h.TLS, base)
+	if err != nil {
+		return "", err
+	}
+	return askCompletion(ctx, client, base, model, prompt, maxTokens)
+}
+
+func askCompletion(ctx context.Context, client *http.Client, base PodTarget, model, prompt string,
+	maxTokens int) (string, error) {
+	body, err := json.Marshal(map[string]any{"model": model, "prompt": prompt, "max_tokens": maxTokens, "temperature": 0})
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.URL+canaryPath, bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	return doCanary(client, req)
+}
+
 // Run implements CanaryRunner. Redirects are not followed and replies are
 // size-limited: the pod is untrusted until it passes. A canary that cannot
 // be asked (error status, bad reply, deadline) fails the whole run; only
@@ -179,16 +208,7 @@ func (h *HTTPCanaryRunner) Run(ctx context.Context, base PodTarget, model string
 		if maxTokens == 0 {
 			maxTokens = defaultCanaryMaxTokens
 		}
-		body, err := json.Marshal(map[string]any{"model": model, "prompt": c.Prompt, "max_tokens": maxTokens, "temperature": 0})
-		if err != nil {
-			return passed, err
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.URL+canaryPath, bytes.NewReader(body))
-		if err != nil {
-			return passed, err
-		}
-		req.Header.Set("Content-Type", "application/json")
-		got, err := doCanary(client, req)
+		got, err := askCompletion(ctx, client, base, model, c.Prompt, maxTokens)
 		if err != nil {
 			return passed, fmt.Errorf("canary %d: %w", i, err)
 		}

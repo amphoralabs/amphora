@@ -151,7 +151,7 @@ func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *a
 // not on record, so an error here must stop the promotion. It is a no-op
 // when the audit record is off.
 func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
-	node, packingMode, endpoint, quality string) error {
+	node, packingMode, endpoint, quality string, details map[string]string) error {
 	if r.Audit == nil {
 		return nil
 	}
@@ -162,6 +162,9 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	ev.Details[auditDetailPackingMode] = packingMode
 	ev.Details[auditDetailEndpoint] = endpoint
 	ev.Details[auditDetailQuality] = quality
+	for k, v := range details {
+		ev.Details[k] = v
+	}
 	if md.Status.ModelFilesDigest != "" {
 		ev.Details[auditDetailModelDigest] = md.Status.ModelFilesDigest
 	}
