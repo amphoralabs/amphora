@@ -49,8 +49,8 @@ const (
 	// GateLabel on a namespace, set to GateEnforce, puts every pod created
 	// in it under the pod gate, whatever created it (a Deployment, KServe,
 	// an operator). The webhook configuration selects only such namespaces.
-	GateLabel   = "amphora.amphora.sh/gate"
-	GateEnforce = "enforce"
+	GateLabel   = controller.GateLabel
+	GateEnforce = controller.GateEnforce
 	// AllowedRegionsAnnotation on an enforced namespace is a comma-separated
 	// list of regions (the topology.kubernetes.io/region node label) its pods
 	// may run in. Pods get a matching required node affinity.

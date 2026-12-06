@@ -23,7 +23,6 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/equality"
 
 	"github.com/ramin-fazli/amphora/internal/controller"
 )
@@ -35,12 +34,12 @@ import (
 // pod unless nothing that runs after the check can change them.
 const (
 	// ModelVolumeAnnotation names the pod volume holding the model files.
-	ModelVolumeAnnotation = "amphora.amphora.sh/model-volume"
+	ModelVolumeAnnotation = controller.ModelVolumeAnnotation
 	// ModelPathAnnotation is the model directory, relative to the volume root.
-	ModelPathAnnotation = "amphora.amphora.sh/model-path"
+	ModelPathAnnotation = controller.ModelPathAnnotation
 	// ModelSignatureAnnotation is the OpenSSF Model Signing signature of the
 	// model directory, relative to the volume root and outside the directory.
-	ModelSignatureAnnotation = "amphora.amphora.sh/model-signature"
+	ModelSignatureAnnotation = controller.ModelSignatureAnnotation
 	// RequireModelFilesAnnotation on an enforced namespace, set to "true",
 	// refuses pods that do not declare their model files.
 	RequireModelFilesAnnotation = "amphora.amphora.sh/require-model-files"
@@ -164,10 +163,7 @@ func (g *PodGate) checkVerificationStep(pod *corev1.Pod, mf modelFiles) []error 
 		return []error{errors.New("the verification step is missing")}
 	}
 	var errs []error
-	want := g.ModelVerify.InitContainer(mf.volume, mf.path, mf.signature)
-	got := pod.Spec.InitContainers[idx]
-	got.ImagePullPolicy, got.Resources = want.ImagePullPolicy, want.Resources
-	if !equality.Semantic.DeepEqual(got, want) {
+	if !g.ModelVerify.MatchesInitContainer(pod.Spec.InitContainers[idx], mf.volume, mf.path, mf.signature) {
 		errs = append(errs, errors.New("the verification step was changed"))
 	}
 	for _, c := range pod.Spec.InitContainers[idx+1:] {
