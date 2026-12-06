@@ -127,6 +127,50 @@ spec:
                 format: int32
                 minimum: 1
                 type: integer
+              modelFiles:
+                description: |-
+                  ModelFiles names model files the model server loads from a volume and
+                  the signature that must cover them. When set, the files are verified
+                  before the server starts and the deployment always runs in a newly
+                  created pod, never one taken from a PausePool (a running pod cannot
+                  gain the verification step). Requires the manager to be configured
+                  with a model signing key. Immutable after creation.
+                properties:
+                  mountPath:
+                    default: /models
+                    description: |-
+                      MountPath is where the model server sees the model directory,
+                      read-only. Point the server at it (for example vLLM's --model).
+                    maxLength: 1024
+                    type: string
+                  path:
+                    description: |-
+                      Path is the model directory inside the volume, relative to its root.
+                      Every file under it must be covered by the signature.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                  persistentVolumeClaim:
+                    description: |-
+                      PersistentVolumeClaim names the claim, in the deployment's namespace,
+                      that holds the files. Serving pods are bound to a node directly, so the
+                      claim must already be bound and reachable from any node the deployment
+                      may run on (for example a ReadOnlyMany or ReadWriteMany network volume).
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  signaturePath:
+                    description: |-
+                      SignaturePath is the signature file inside the volume, relative to its
+                      root, as written by `model_signing sign key`. It must be outside Path.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                required:
+                - path
+                - persistentVolumeClaim
+                - signaturePath
+                type: object
               priorityClass:
                 description: PriorityClass governs preemption order among co-located
                   models on a shared GPU.
@@ -222,6 +266,9 @@ spec:
             - message: resources are immutable; delete and recreate to change them
               rule: has(self.resources) == has(oldSelf.resources) && (!has(self.resources)
                 || self.resources == oldSelf.resources)
+            - message: modelFiles is immutable; delete and recreate to change it
+              rule: has(self.modelFiles) == has(oldSelf.modelFiles) && (!has(self.modelFiles)
+                || self.modelFiles == oldSelf.modelFiles)
           status:
             description: ModelDeploymentStatus defines the observed state of ModelDeployment
             properties:
@@ -308,6 +355,13 @@ spec:
                   an operator approves (circuit breaker, §3.2.1).
                 format: int32
                 type: integer
+              modelFilesDigest:
+                description: |-
+                  ModelFilesDigest is the root digest ("sha256:<hex>") of the model files
+                  the active pod verified against spec.modelFiles' signature: a digest
+                  over every file's digest, as the signature records it. Empty until
+                  verification passes for the active pod.
+                type: string
               observedGeneration:
                 description: ObservedGeneration is the most recent generation reconciled
                   by the controller.

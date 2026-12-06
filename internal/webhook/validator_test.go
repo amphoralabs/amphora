@@ -305,3 +305,31 @@ func TestModelDeploymentImageDigestRequiredWhenVerifying(t *testing.T) {
 		t.Errorf("tag-only image rejected with verification off: %v", err)
 	}
 }
+
+func TestModelDeploymentModelFiles(t *testing.T) {
+	spec := func(mf *amphorav1alpha1.ModelFilesSpec) *amphorav1alpha1.ModelDeployment {
+		return md(amphorav1alpha1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, ModelFiles: mf,
+		})
+	}
+	good := &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny", SignaturePath: "m/tiny.sig"}
+	inside := &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny",
+		SignaturePath: "m/tiny/model.sig"}
+	verifying := &ModelDeploymentValidator{VerifyModelFiles: true}
+
+	if _, err := verifying.ValidateCreate(context.Background(), spec(good)); err != nil {
+		t.Errorf("valid modelFiles rejected: %v", err)
+	}
+	if _, err := verifying.ValidateCreate(context.Background(), spec(inside)); err == nil ||
+		!strings.Contains(err.Error(), "outside spec.modelFiles.path") {
+		t.Errorf("signature inside the model directory admitted (err=%v)", err)
+	}
+	// Fail closed: files that could never be verified are refused up front.
+	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(good)); err == nil ||
+		!strings.Contains(err.Error(), "no model signing key") {
+		t.Errorf("modelFiles admitted without a model signing key (err=%v)", err)
+	}
+	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(nil)); err != nil {
+		t.Errorf("deployment without modelFiles rejected: %v", err)
+	}
+}

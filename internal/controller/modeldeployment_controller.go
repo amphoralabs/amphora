@@ -109,6 +109,11 @@ type ModelDeploymentReconciler struct {
 	// closed; see ensureImageVerified). Nil turns the check off.
 	ImageVerifier ImageVerifier
 
+	// ModelVerify, when set, makes every serving pod of a deployment with
+	// spec.modelFiles verify those files against their signature before the
+	// model server starts. Nil rejects such deployments (fails closed).
+	ModelVerify *ModelVerifyConfig
+
 	// Audit, when set, receives the controller's decisions for the audit
 	// record. A promotion to Serving is written to the store before traffic
 	// may flow, and is withheld (the pod stays Warming) while it cannot be;
@@ -195,6 +200,10 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if res, stop, err := r.ensureImageVerified(ctx, &md, model); stop || err != nil {
 		return res, err
 	}
+	// Nor may a pod load model files that cannot be verified.
+	if res, stop, err := r.ensureModelFilesAllowed(ctx, &md, model); stop || err != nil {
+		return res, err
+	}
 
 	// The scheduler is in memory: after a controller restart it has no record
 	// of deployments whose pods are still running. Re-adopt them where they
@@ -266,6 +275,18 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
 	}
 	md.Status.ActivePod = podName
+	if md.Spec.ModelFiles != nil {
+		var pod corev1.Pod
+		if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: podName}, &pod); err != nil {
+			if apierrors.IsNotFound(err) {
+				return ctrl.Result{RequeueAfter: requeueShortly}, nil
+			}
+			return ctrl.Result{}, err
+		}
+		if res, stop, err := r.checkModelFiles(ctx, &md, model, &pod); stop || err != nil {
+			return res, err
+		}
+	}
 	return r.runEvalGate(ctx, &md, placement)
 }
 

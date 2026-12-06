@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -125,8 +126,10 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 	}
 
 	// A pool pod's readiness probe is fixed at the default port, so only a
-	// deployment probing that port can hijack one; others cold-create.
-	if probePortFor(md) != defaultProbePort {
+	// deployment probing that port can hijack one; others cold-create. A
+	// deployment with model files always cold-creates: its files must be
+	// verified by an init container, which a running pool pod cannot gain.
+	if probePortFor(md) != defaultProbePort || md.Spec.ModelFiles != nil {
 		return "", false, nil
 	}
 	pool, pod, err := r.findIdlePausePod(ctx, md, placement)
@@ -280,6 +283,12 @@ func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *ampho
 	if r.PodTLS.Enabled() {
 		pod.Spec.Containers = append(pod.Spec.Containers, r.PodTLS.sidecar(probePortFor(md)))
 		pod.Spec.Volumes = append(pod.Spec.Volumes, r.PodTLS.volume())
+	}
+	if md.Spec.ModelFiles != nil {
+		if r.ModelVerify == nil {
+			return "", errors.New("modelFiles cannot be verified: model verification is not configured")
+		}
+		r.ModelVerify.addModelVerification(pod, md)
 	}
 	if err := controllerutil.SetControllerReference(md, pod, r.Scheme); err != nil {
 		return "", fmt.Errorf("setting ModelDeployment owner reference: %w", err)

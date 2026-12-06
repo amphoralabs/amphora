@@ -52,10 +52,10 @@ import (
 //+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1alpha1-pausepool,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=pausepools,verbs=create;update,versions=v1alpha1,name=vpausepool.kb.io,admissionReviewVersions=v1
 
 // SetupWithManager registers both validators with mgr's webhook server.
-// requireImageDigest is on when image signature verification is enabled.
-func SetupWithManager(mgr ctrl.Manager, requireImageDigest bool) error {
+// md configures the ModelDeployment validator from what the manager verifies.
+func SetupWithManager(mgr ctrl.Manager, md ModelDeploymentValidator) error {
 	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.ModelDeployment{}).
-		WithValidator(&ModelDeploymentValidator{RequireImageDigest: requireImageDigest}).Complete(); err != nil {
+		WithValidator(&md).Complete(); err != nil {
 		return fmt.Errorf("registering ModelDeployment webhook: %w", err)
 	}
 	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.PausePool{}).
@@ -72,20 +72,24 @@ type ModelDeploymentValidator struct {
 	// a tag-only image could never pass, and failing at admission is clearer
 	// than a Rejected deployment later.
 	RequireImageDigest bool
+	// VerifyModelFiles is set when the manager has a model signing key.
+	// Without one, spec.modelFiles could never be verified, so it is
+	// refused at admission.
+	VerifyModelFiles bool
 }
 
 var _ admission.CustomValidator = &ModelDeploymentValidator{}
 
 // ValidateCreate implements admission.CustomValidator.
 func (v *ModelDeploymentValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	return validateModelDeployment(obj, v.RequireImageDigest)
+	return v.validate(obj)
 }
 
 // ValidateUpdate implements admission.CustomValidator. The same rules apply
 // to the new object; tenancyClass immutability is enforced by the CRD's CEL
 // rule and is deliberately not duplicated here.
 func (v *ModelDeploymentValidator) ValidateUpdate(_ context.Context, _, newObj runtime.Object) (admission.Warnings, error) {
-	return validateModelDeployment(newObj, v.RequireImageDigest)
+	return v.validate(newObj)
 }
 
 // ValidateDelete implements admission.CustomValidator. Deletes are not
@@ -94,7 +98,7 @@ func (v *ModelDeploymentValidator) ValidateDelete(context.Context, runtime.Objec
 	return nil, nil
 }
 
-func validateModelDeployment(obj runtime.Object, requireImageDigest bool) (admission.Warnings, error) {
+func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warnings, error) {
 	md, ok := obj.(*amphorav1alpha1.ModelDeployment)
 	if !ok {
 		return nil, fmt.Errorf("expected a ModelDeployment, got %T", obj)
@@ -105,9 +109,19 @@ func validateModelDeployment(obj runtime.Object, requireImageDigest bool) (admis
 
 	if strings.TrimSpace(spec.Image) == "" {
 		errs = append(errs, errors.New("spec.image must not be empty"))
-	} else if requireImageDigest {
+	} else if v.RequireImageDigest {
 		if _, err := imageverify.ParseDigest(spec.Image); err != nil {
 			errs = append(errs, fmt.Errorf("spec.image: image signature verification is enabled, so %w", err))
+		}
+	}
+
+	if spec.ModelFiles != nil {
+		if !v.VerifyModelFiles {
+			errs = append(errs, errors.New("spec.modelFiles: the manager has no model signing key, so the files "+
+				"could never be verified"))
+		}
+		if err := controller.ValidateModelFiles(spec.ModelFiles); err != nil {
+			errs = append(errs, err)
 		}
 	}
 

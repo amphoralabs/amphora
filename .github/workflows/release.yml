@@ -1,7 +1,7 @@
 name: Release
 
 # Publishing happens ONLY on a version tag push. Running the workflow by hand
-# (Actions -> Release -> Run workflow) is a dry run: it builds all three images
+# (Actions -> Release -> Run workflow) is a dry run: it builds every image
 # and generates their SBOMs but never logs in to the registry, pushes, signs, or
 # touches a GitHub release, so the pipeline can be checked without releasing.
 on:
@@ -38,6 +38,9 @@ jobs:
           - component: podtls
             dockerfile: Dockerfile.podtls
             image_suffix: "-podtls"
+          - component: modelverify
+            dockerfile: Dockerfile.modelverify
+            image_suffix: "-modelverify"
     env:
       IMAGE: ghcr.io/${{ github.repository }}${{ matrix.image_suffix }}
       PUBLISH: ${{ github.event_name == 'push' }}

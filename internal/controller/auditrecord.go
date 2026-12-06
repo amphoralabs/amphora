@@ -52,6 +52,9 @@ const (
 	auditKindApproval = "deployment.approval"
 	// auditKindImage is a model image passing signature verification.
 	auditKindImage = "image.verification"
+	// auditKindModelFiles is a pod's model files passing or failing
+	// signature verification.
+	auditKindModelFiles = "model-files.verification"
 
 	auditActorController = "controller"
 
@@ -81,6 +84,7 @@ const (
 	auditDetailImage        = "image"
 	auditDetailTenancyClass = "tenancyClass"
 	auditDetailEvalFailures = "evalFailures"
+	auditDetailModelDigest  = "modelFilesDigest"
 )
 
 var auditRecordFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -158,6 +162,9 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	ev.Details[auditDetailPackingMode] = packingMode
 	ev.Details[auditDetailEndpoint] = endpoint
 	ev.Details[auditDetailQuality] = quality
+	if md.Status.ModelFilesDigest != "" {
+		ev.Details[auditDetailModelDigest] = md.Status.ModelFilesDigest
+	}
 	if err := r.Audit.Record(ev); err != nil {
 		auditRecordFailures.WithLabelValues(ev.Kind).Inc()
 		return err

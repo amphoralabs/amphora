@@ -43,6 +43,7 @@ import (
 	"github.com/ramin-fazli/amphora/internal/audit"
 	"github.com/ramin-fazli/amphora/internal/controller"
 	"github.com/ramin-fazli/amphora/internal/imageverify"
+	"github.com/ramin-fazli/amphora/internal/modelverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 	amphorawebhook "github.com/ramin-fazli/amphora/internal/webhook"
 	//+kubebuilder:scaffold:imports
@@ -66,7 +67,7 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
-	var imageSigningKey string
+	var imageSigningKey, modelSigningKey, modelVerifierImage string
 	var enableHTTP2 bool
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -88,6 +89,11 @@ func main() {
 	flag.StringVar(&imageSigningKey, "image-signing-public-key", "",
 		"PEM public key (cosign) every model image must be signed with. When set, images must be pinned by digest "+
 			"and a deployment whose image signature does not verify never runs")
+	flag.StringVar(&modelSigningKey, "model-signing-public-key", "",
+		"PEM public key (ECDSA) model files must be signed with (OpenSSF Model Signing, `model_signing sign key`). "+
+			"Required for deployments that set spec.modelFiles; requires -model-verifier-image")
+	flag.StringVar(&modelVerifierImage, "model-verifier-image", "",
+		"amphora-modelverify image run as an init container to verify spec.modelFiles before the model server starts")
 	var auditFlags audit.Flags
 	auditFlags.Bind(flag.CommandLine)
 	opts := zap.Options{
@@ -184,6 +190,26 @@ func main() {
 		setupLog.Info("model image signature verification enabled", "publicKey", imageSigningKey)
 	}
 
+	var modelVerify *controller.ModelVerifyConfig
+	if (modelSigningKey == "") != (modelVerifierImage == "") {
+		setupLog.Error(nil, "-model-signing-public-key and -model-verifier-image must be set together")
+		os.Exit(1)
+	}
+	if modelSigningKey != "" {
+		keyPEM, err := os.ReadFile(modelSigningKey) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			setupLog.Error(err, "reading -model-signing-public-key")
+			os.Exit(1)
+		}
+		// Fail at startup on a key the verifier could not use, not in every pod.
+		if _, err := modelverify.NewFromPEM(keyPEM); err != nil {
+			setupLog.Error(err, "loading -model-signing-public-key")
+			os.Exit(1)
+		}
+		modelVerify = &controller.ModelVerifyConfig{Image: modelVerifierImage, PublicKeyPEM: string(keyPEM)}
+		setupLog.Info("model file verification enabled", "publicKey", modelSigningKey, "image", modelVerifierImage)
+	}
+
 	// Typed as the interface so that "off" is a true nil, not a nil pointer.
 	var auditRecorder controller.DecisionRecorder
 	rec, err := auditFlags.Open(context.Background(), "controller")
@@ -213,6 +239,7 @@ func main() {
 		PodTLS:        podTLS,
 		APIReader:     mgr.GetAPIReader(),
 		ImageVerifier: imageVerifier,
+		ModelVerify:   modelVerify,
 		Audit:         auditRecorder,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "ModelDeployment")
@@ -230,7 +257,10 @@ func main() {
 	// locally, where no serving certificate exists). Enabled by default so a
 	// deployment is never unintentionally unvalidated.
 	if os.Getenv("ENABLE_WEBHOOKS") != "false" {
-		if err = amphorawebhook.SetupWithManager(mgr, imageVerifier != nil); err != nil {
+		if err = amphorawebhook.SetupWithManager(mgr, amphorawebhook.ModelDeploymentValidator{
+			RequireImageDigest: imageVerifier != nil,
+			VerifyModelFiles:   modelVerify != nil,
+		}); err != nil {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
 		}
