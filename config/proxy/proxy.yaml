@@ -4,7 +4,7 @@
 #
 # This runs plain HTTP, which logs a warning that the tenant header is
 # client-asserted. For client identity and TLS add -tls-cert/-tls-key/
-# -tls-client-ca (see the README), and for encrypted transport to model pods
+# -tls-client-ca (see docs/security-controls.md), and for encrypted transport to model pods
 # include the config/podtls component.
 apiVersion: apps/v1
 kind: Deployment

@@ -1,0 +1,83 @@
+# Release gate
+
+A model version takes traffic only after it passes the eval gate, and a version that fails, or starts failing real requests, is rolled back while the previous version keeps serving. Everything here fails closed.
+
+## Eval gate
+
+Before a version takes traffic, its pod must be Ready and pass a health probe within
+`timeoutMillis`, and, if `canaryConfigMapRef` is set, answer its canary prompts
+(`/v1/completions`, temperature 0) within `canaryTimeoutMillis` (default 10s; set
+`servedModelName` if the server registers the model under a name other than the deployment's).
+The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
+`{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
+`match` (answers are whitespace-trimmed first):
+- `exact` (default): equals `expected`, or one of `any_of`;
+- `normalized`: equal after lower-casing, collapsing whitespace and dropping surrounding quotes and
+  trailing punctuation (`any_of` allowed);
+- `contains`: the normalized answer contains the normalized `expected` (or one of `any_of`);
+- `regex`: the whole answer matches the RE2 pattern in `expected`;
+- `number`: the answer is a number within `tolerance` of `expected`;
+- `json`: the answer (optionally in a ```` ``` ```` fence) is JSON containing `expected_json`: every
+  expected field present and matching, arrays equal element by element, numbers within `tolerance`.
+
+A canary set that cannot be checked as written (unknown match, invalid pattern, `min_passing` out of
+range) fails the gate. A canary the pod cannot answer (error status, bad reply, deadline) fails the
+gate whatever `min_passing` allows; only wrong answers count against it.
+`QualityVerified` reports how many canaries passed.
+
+## Checkers: your own tests
+
+The operator registers checker services with the manager
+(`--checker name=url`, repeatable, http or https; `--checker-ca` for a private CA), and a deployment
+selects one with `spec.evalGate.checker: name` (admission refuses a name that is not registered).
+After the canaries, if any, the controller asks, the checker judges, within `checkerTimeoutMillis`
+(default 30s):
+1. `POST <url>/v1/cases` with `{"apiVersion": "amphora.sh/checker/v1", "deployment": {namespace,
+   name, generation, image, servedModelName, modelFilesDigest}}`; the checker replies
+   `{"cases": [{"id", "prompt", "max_tokens"?}]}` (1 to 50 cases, unique ids).
+2. The controller sends each prompt to the candidate pod (`/v1/completions`, temperature 0); the
+   checker never reaches the pod, so the pod's network policy and TLS sidecar stay as they are.
+3. `POST <url>/v1/verdict` with the deployment and `{"answers": [{"id", "answer"}]}`; the checker
+   replies `{"passed": true|false, "score"?: number, "summary"?: "..."}`.
+
+Anything else fails the gate like a failed canary: an unregistered checker, an error status, a
+redirect, a reply over 1 MiB or with unknown fields, invalid cases, a prompt the pod cannot answer,
+a verdict without `passed`, or the deadline. A pass sets `QualityVerified` to `CheckerPassed`, and
+the promotion's audit entry records the checker, its summary and score, and a SHA-256 of the cases
+and answers exchanged.
+It **fails closed**: a failed pod is deleted, and
+after 3 consecutive failures promotion pauses until an operator approves. Without canaries only
+latency is checked and `QualityVerified` stays `False`.
+
+## Replacing a serving model
+
+A change to the spec of a `Serving` deployment (new image,
+gate settings, resources) is never applied to the pod in service. The controller places a new pod
+(`<name>-serve-<generation>`, labelled `amphora.amphora.sh/role: candidate`, shown in
+`status.candidatePod`) beside the serving one, verifies its image and model files, and runs the full
+eval gate on it while the old version keeps serving. Only when it passes, and its promotion is
+recorded, does `status.endpoint` switch to it in one update; the old pod is then deleted with its
+normal grace period, so requests it is answering can finish. If the new version fails, it is removed
+and the old one keeps serving (condition `Released=False`, reason `ReleaseFailed`), and it is
+retried after 5s; after 3 failures the release pauses until an operator approves, and a newer spec
+gets fresh attempts. A newer spec during a release replaces the candidate. A new pod is always
+created, never taken from a pause pool, and both pods need room at once: without it the release
+waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an
+out-of-region pod is still removed at once.
+
+## Gradual rollout
+
+With `spec.rollout`, a new version that passed the gate, and whose promotion is
+recorded, first gets only part of the traffic: `steps` are the percentages it receives in turn (for
+example `[10, 50]`), each for `stepSeconds` (default 60) and, with `minRequests`, until it has
+answered that many requests; after the last step it takes all traffic. The proxy splits requests
+between the two versions (`status.rollout` holds the new version's endpoint and share) and counts
+each version's requests and failures (a 5xx answer, or none) in
+`amphora_proxy_upstream_responses_total`. Every 5s the controller reads those counts from every
+Ready proxy pod, over the proxy's plain-HTTP metrics listener (`-metrics-addr` on the proxy,
+`--proxy-metrics-port` on the manager, which then admits `spec.rollout`). If more than
+`maxErrorPercent` (default 5) of the new version's requests have failed since the rollout began, it
+is rolled back: traffic leaves it before it is removed, and the release counts as failed (retried,
+then paused after 3 failures). It **fails closed**: counts that cannot be read from every Ready
+proxy pod, or a new version that stops being ready, roll it back too. After a manager restart the
+current step starts over, because the counts are kept in memory.

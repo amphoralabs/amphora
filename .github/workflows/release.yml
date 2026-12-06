@@ -89,7 +89,7 @@ jobs:
         if: env.PUBLISH == 'true'
         run: cosign sign --yes ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
 
-      # Verify exactly what the README tells users to run. The signing step only
+      # Verify exactly what docs/install.md tells users to run. The signing step only
       # proves cosign ran; this proves the signature is there and carries the
       # identity consumers are told to expect.
       - name: Verify the signature we just made
