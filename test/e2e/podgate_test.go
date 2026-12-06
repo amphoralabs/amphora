@@ -51,13 +51,19 @@ spec:
 }
 
 func gatedPodField(name, jsonpath string) string {
-	out, _ := kubectlTry(verbGet, kindPod, name, "-n", gatedNS, "-o", "jsonpath="+jsonpath)
+	out, err := kubectlTry(verbGet, kindPod, name, "-n", gatedNS, "-o", "jsonpath="+jsonpath)
+	if err != nil {
+		return "" // kubectl prints its error to the output
+	}
 	return out
 }
 
 // podOf returns the name of the Deployment's pod, once there is one.
 func podOf(app string) string {
-	out, _ := kubectlTry(verbGet, "pods", "-n", gatedNS, "-l", "app="+app, "-o", "jsonpath={.items[0].metadata.name}")
+	out, err := kubectlTry(verbGet, "pods", "-n", gatedNS, "-l", "app="+app, "-o", "jsonpath={.items[0].metadata.name}")
+	if err != nil {
+		return "" // kubectl prints its error to the output
+	}
 	return out
 }
 
