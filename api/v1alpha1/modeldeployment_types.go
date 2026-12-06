@@ -209,6 +209,13 @@ type ModelDeploymentStatus struct {
 	// (Technical Specification §10). Empty until a hijack has occurred.
 	ActivePod string `json:"activePod,omitempty"`
 
+	// CandidatePod names the pod of a release in progress: a Serving
+	// deployment whose spec changed keeps serving from ActivePod while a
+	// pod for the new spec is started beside it and gated. It replaces
+	// ActivePod only if it passes; otherwise ActivePod keeps serving.
+	// +optional
+	CandidatePod string `json:"candidatePod,omitempty"`
+
 	// Endpoint is the base URL (e.g. "http://10.0.0.5:8000") of the pod
 	// serving this deployment. Set only while Phase is Serving; the Proxy
 	// watches it to learn which models are warm.

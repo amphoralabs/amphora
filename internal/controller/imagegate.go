@@ -110,15 +110,28 @@ func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md 
 	imageVerifications.WithLabelValues(reason).Inc()
 	log.FromContext(ctx).Info("model image not verified; it will not run", "model", model, "reason", reason,
 		"error", verifyErr.Error())
-	if err := r.deleteOwnedPods(ctx, md); err != nil {
-		return ctrl.Result{}, true, err
-	}
-	r.Scheduler.Release(model)
-	md.Status.ActivePod = ""
 	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 		Type: conditionImageVerified, Status: metav1.ConditionFalse, Reason: reason,
 		Message: verifyErr.Error(), ObservedGeneration: md.Generation,
 	})
+	// A release of a new image: the version serving was verified when it was
+	// promoted and keeps serving; only the new image is held back.
+	if older, err := r.servingOlderGeneration(ctx, md); err != nil {
+		return ctrl.Result{}, true, err
+	} else if older {
+		if err := r.removeCandidates(ctx, md, model, ""); err != nil {
+			return ctrl.Result{}, true, err
+		}
+		res, err := r.holdRelease(ctx, md, model, reasonReleaseBlocked, "new image not verified: "+verifyErr.Error(),
+			retry)
+		return res, true, err
+	}
+	if err := r.deleteOwnedPods(ctx, md); err != nil {
+		return ctrl.Result{}, true, err
+	}
+	r.releasePlacements(model)
+	md.Status.ActivePod = ""
+	md.Status.CandidatePod = ""
 	if res, err := r.recordOutcome(ctx, md, phase, "", fmt.Errorf("image verification: %w", verifyErr)); err != nil {
 		return res, true, err
 	}

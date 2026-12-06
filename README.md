@@ -98,7 +98,7 @@ gRPC link, so there is also no proxy → controller wakeup path yet (nothing sca
 ## What works today
 
 All of this is covered by unit/envtest tests and a kind-cluster end-to-end suite
-(`make test-e2e`, 25 specs, also run in CI; `make test-deploy` additionally installs the shipped
+(`make test-e2e`, 42 specs, also run in CI; `make test-deploy` additionally installs the shipped
 manifests with a real cert-manager, and `make test-objectlock` runs the audit store against a real
 MinIO server):
 
@@ -161,6 +161,19 @@ MinIO server):
   It **fails closed**: a failed pod is deleted, and
   after 3 consecutive failures promotion pauses until an operator approves. Without canaries only
   latency is checked and `QualityVerified` stays `False`.
+- **Safe replacement of a serving model**: a change to the spec of a `Serving` deployment (new image,
+  gate settings, resources) is never applied to the pod in service. The controller places a new pod
+  (`<name>-serve-<generation>`, labelled `amphora.amphora.sh/role: candidate`, shown in
+  `status.candidatePod`) beside the serving one, verifies its image and model files, and runs the full
+  eval gate on it while the old version keeps serving. Only when it passes, and its promotion is
+  recorded, does `status.endpoint` switch to it in one update; the old pod is then deleted with its
+  normal grace period, so requests it is answering can finish. If the new version fails, it is removed
+  and the old one keeps serving (condition `Released=False`, reason `ReleaseFailed`), and it is
+  retried after 5s; after 3 failures the release pauses until an operator approves, and a newer spec
+  gets fresh attempts. A newer spec during a release replaces the candidate. A new pod is always
+  created, never taken from a pause pool, and both pods need room at once: without it the release
+  waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an
+  out-of-region pod is still removed at once.
 - **Proxy** with connection deferral (requests for a model that exists but is not warm yet are held
   open rather than failed; a model that does not exist is an immediate `404`, and the number of
   parked requests is capped per model and overall, shedding load with `503` + `Retry-After`),

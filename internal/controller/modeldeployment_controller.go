@@ -168,7 +168,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 
 	if !md.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&md, schedulerFinalizer) {
-			r.Scheduler.Release(model)
+			r.releasePlacements(model)
 			controllerutil.RemoveFinalizer(&md, schedulerFinalizer)
 			if err := r.Update(ctx, &md); err != nil {
 				return ctrl.Result{}, err
@@ -263,21 +263,40 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	logger.Info("pod assigned", "model", model, "pod", podName)
+	return r.reconcileAssigned(ctx, &md, model, podName, placement, placementReq)
+}
+
+// reconcileAssigned continues once md has a pod: a promoted, healthy pod
+// is left serving (and a changed spec released beside it); otherwise the
+// pod is gated.
+func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	model, podName string, placement scheduler.Placement, placementReq scheduler.PlacementRequest) (ctrl.Result,
+	error) {
+	logger := log.FromContext(ctx)
 	if md.Status.Phase == PhaseServing && md.Status.ActivePod == podName {
 		healthy, err := r.servingPodHealthy(ctx, md.Namespace, podName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
 		if healthy {
-			return ctrl.Result{}, nil // already promoted; don't re-gate every reconcile
+			// Already promoted: don't re-gate it. A changed spec is released
+			// beside it (reconcileRelease), never applied to it in place.
+			return r.reconcileRelease(ctx, md, model, placementReq)
 		}
 		// The pod crashed, stopped passing readiness, finished, or is being
 		// deleted. Fall through to the gate: it clears status.endpoint (the
 		// proxy stops routing) and requires a fresh pass before traffic returns.
 		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
 	}
+	if md.Status.Phase != PhaseServing {
+		// Nothing is serving yet: a pod built for an earlier spec is
+		// replaced rather than promoted.
+		if res, stop, err := r.replaceStalePod(ctx, md, podName); stop || err != nil {
+			return res, err
+		}
+	}
 	md.Status.ActivePod = podName
-	return r.runEvalGate(ctx, &md, placement)
+	return r.runEvalGate(ctx, md, placement)
 }
 
 // servingPodHealthy reports whether a promoted pod may keep receiving
@@ -342,6 +361,21 @@ func (r *ModelDeploymentReconciler) observedNode(ctx context.Context, md *amphor
 	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
 		return "", fmt.Errorf("listing pods to find the observed node: %w", err)
 	}
+	for _, p := range servingPods(owned.Items) {
+		if p.Spec.NodeName != "" {
+			return p.Spec.NodeName, nil
+		}
+	}
+	return "", nil
+}
+
+// observedCandidateNode returns the node of md's release candidate, if any.
+func (r *ModelDeploymentReconciler) observedCandidateNode(ctx context.Context, md *amphorav1alpha1.ModelDeployment) (string, error) {
+	var owned corev1.PodList
+	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace),
+		client.MatchingLabels{hijackedByLabel: md.Name, roleLabel: roleCandidate}); err != nil {
+		return "", fmt.Errorf("listing release candidates: %w", err)
+	}
 	for _, p := range activePods(owned.Items) {
 		if p.Spec.NodeName != "" {
 			return p.Spec.NodeName, nil
@@ -362,8 +396,9 @@ func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amp
 	if err := r.deleteOwnedPods(ctx, md); err != nil {
 		return ctrl.Result{}, err
 	}
-	r.Scheduler.Release(model)
+	r.releasePlacements(model)
 	md.Status.ActivePod = ""
+	md.Status.CandidatePod = ""
 	if res, err := r.recordOutcome(ctx, md, PhasePending, "", cause); err != nil {
 		return res, err
 	}
@@ -397,6 +432,7 @@ func placementRequestFor(md *amphorav1alpha1.ModelDeployment) (scheduler.Placeme
 	}
 	return scheduler.PlacementRequest{
 		Model:              md.Namespace + "/" + md.Name,
+		Group:              md.Namespace + "/" + md.Name,
 		TenancyClass:       md.Spec.TenancyClass,
 		VRAMMB:             vramMB,
 		RequestedMode:      requestedMode,
@@ -450,6 +486,17 @@ func (r *ModelDeploymentReconciler) ensureRestored(ctx context.Context) error {
 			continue
 		}
 		restoredCount++
+		// A release in progress holds room for its candidate too.
+		cnode, err := r.observedCandidateNode(ctx, md)
+		if err != nil {
+			return err
+		}
+		if cnode != "" {
+			if _, err := r.Scheduler.Restore(candidateRequest(req), cnode); err != nil {
+				logger.Info("could not restore a release candidate; its release restarts", "model", req.Model,
+					"node", cnode, "reason", err.Error())
+			}
+		}
 	}
 	r.restored = true
 	logger.Info("scheduler placements rebuilt from cluster state", "restored", restoredCount, "deployments", len(all.Items))
