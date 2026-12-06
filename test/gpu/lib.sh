@@ -1,0 +1,89 @@
+# Shared settings and helpers for bootstrap.sh, run.sh and collect.sh.
+# shellcheck shell=bash
+
+set -euo pipefail
+
+GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$GPU_DIR/../.." && pwd)"
+
+# gpu: a real NVIDIA machine running k3s. kind: a local dry run with the stub
+# model server and no GPU, to check the scripts themselves.
+MODE="${AMPHORA_GPU_MODE:-gpu}"
+STATE="${AMPHORA_GPU_STATE:-$HOME/amphora-gpu}"
+OUT="${AMPHORA_GPU_OUT:-$STATE/results}"
+KIND_CLUSTER="${AMPHORA_GPU_KIND_CLUSTER:-amphora-gpu-dryrun}"
+NS="${AMPHORA_GPU_NAMESPACE:-team-a}"
+REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
+
+# Images. In gpu mode the Amphora images are pulled from REGISTRY at TAG; in
+# kind mode they are built from this checkout.
+REGISTRY="${AMPHORA_REGISTRY:-ghcr.io/amphoralabs}"
+TAG="${AMPHORA_TAG:-}"
+VLLM_IMAGE="${AMPHORA_VLLM_IMAGE:-vllm/vllm-openai:v0.11.0}"
+HF_MODEL="${AMPHORA_HF_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
+
+export KUBECONFIG="$STATE/kubeconfig"
+
+mkdir -p "$STATE" "$OUT"
+
+log() { printf '%s  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
+die() { log "ERROR: $*"; exit 1; }
+
+gpu_mode() { [ "$MODE" = gpu ]; }
+
+image() { # image <component>: the Amphora image reference for this mode
+  local suffix="" name="$1"
+  [ "$name" = manager ] || suffix="-$name"
+  if gpu_mode; then
+    [ -n "$TAG" ] || die "set AMPHORA_TAG to the image tag to test"
+    echo "$REGISTRY/amphora$suffix:$TAG"
+  else
+    echo "amphora$suffix:gpu-dryrun"
+  fi
+}
+
+model_image() { if gpu_mode; then echo "$VLLM_IMAGE"; else echo "amphora-stubmodel:gpu-dryrun"; fi; }
+
+node_name() { kubectl get nodes -o jsonpath='{.items[0].metadata.name}'; }
+
+# The context must be the one this suite created, never an ambient cluster.
+check_context() {
+  local ctx
+  ctx="$(kubectl config current-context 2>/dev/null || true)"
+  case "$MODE:$ctx" in
+    gpu:default | "kind:kind-$KIND_CLUSTER") ;;
+    *) die "refusing to run against context '$ctx' (KUBECONFIG=$KUBECONFIG)" ;;
+  esac
+}
+
+# --- results ---------------------------------------------------------------
+
+RESULTS="$OUT/results.tsv"
+TIMINGS="$OUT/timings.tsv"
+
+result() { # result <check> PASS|FAIL|SKIP <detail>
+  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$RESULTS"
+  log "[$2] $1: $3"
+}
+
+timing() { printf '%s\t%s\n' "$1" "$2" >>"$TIMINGS"; log "time $1 = ${2}s"; }
+
+# --- waiting -----------------------------------------------------------------
+
+md_field() { kubectl get modeldeployment "$1" -n "$NS" -o jsonpath="{$2}" 2>/dev/null || true; }
+
+wait_for() { # wait_for <seconds> <command...>: until the command succeeds
+  local deadline=$((SECONDS + $1)); shift
+  until "$@" >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 3
+  done
+}
+
+phase_is() { [ "$(md_field "$1" .status.phase)" = "$2" ]; }
+serving_pod_is_not() { phase_is "$1" Serving && [ "$(md_field "$1" .status.activePod)" != "$2" ]; }
+
+# How long a model server may take to load; vLLM downloads nothing here (the
+# weights are local) but compiles kernels on first start.
+START_TIMEOUT="${AMPHORA_GPU_START_TIMEOUT:-900}"
+if ! gpu_mode; then START_TIMEOUT=180; fi

@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# Runs the validation checks against the cluster bootstrap.sh prepared. Each
+# check prints PASS, FAIL or SKIP and is written to $OUT/results.tsv; timings
+# go to $OUT/timings.tsv. Run one check with: run.sh c04_release
+source "$(dirname "$0")/lib.sh"
+check_context
+
+PKI="$STATE/pki"
+PROXY_PORT=18443
+METRICS_PORT=19090
+
+# --- access through the proxy ----------------------------------------------
+
+forward() { # forward <local port> <target> <remote port>
+  kubectl port-forward -n amphora-system "$2" "$1:$3" >/dev/null 2>&1 &
+  FORWARDS="${FORWARDS:-} $!"
+  wait_for 30 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" || die "port-forward to $2 failed"
+}
+cleanup() { for p in ${FORWARDS:-}; do kill "$p" 2>/dev/null || true; done; }
+trap cleanup EXIT
+
+# ask <model> <prompt> [curl args...]: prints the HTTP status, the body goes to $OUT/last-response
+ask() {
+  local model="$1" prompt="$2"; shift 2
+  curl -sS -o "$OUT/last-response" -w '%{http_code}' --max-time 120 \
+    --cacert "$PKI/ca.crt" --cert "$PKI/team-a.crt" --key "$PKI/team-a.key" \
+    -H "X-Amphora-Model: $NS/$model" -H 'Content-Type: application/json' \
+    -d "{\"model\": \"$model\", \"prompt\": \"$prompt\", \"max_tokens\": 8, \"temperature\": 0}" \
+    "$@" "https://localhost:$PROXY_PORT/v1/completions" || echo 000
+}
+
+# --- deployments -------------------------------------------------------------
+
+gpu_resources() { if gpu_mode; then echo "resources: {limits: {nvidia.com/gpu: \"${1:-1}\"}}"; fi; }
+
+# server_args <name> [gpu memory share] [extra args...]: vLLM's arguments, as a YAML list
+server_args() {
+  local name="$1" mem="${2:-0.35}"; shift 2 || shift $#
+  local args=(--model /weights/models/qwen --served-model-name "$name" --gpu-memory-utilization "$mem"
+    --max-model-len 2048 --enforce-eager "$@")
+  printf '[%s]' "$(printf '"%s",' "${args[@]}" | sed 's/,$//')"
+}
+
+# deploy <name> <extra spec YAML lines...>: a deployment of the model server with the gate on
+deploy() {
+  local name="$1"; shift
+  {
+    cat <<EOF
+apiVersion: amphora.amphora.sh/v1alpha1
+kind: ModelDeployment
+metadata: {name: $name, namespace: $NS}
+spec:
+  image: $(model_image)
+  tenancyClass: SingleTenant
+  allowedRegions: [$REGION]
+  evalGate: {enabled: true, canaryConfigMapRef: canaries, canaryTimeoutMillis: 60000${GATE_EXTRA:-}}
+EOF
+    for line in "$@"; do echo "  $line"; done
+  } | kubectl apply -f - >/dev/null
+}
+
+# A deployment configured entirely through its spec: a stock image, the weights
+# from the model store, args, env and a memory-backed /dev/shm.
+deploy_server() { # deploy_server <name> [gpu memory share] [extra args...]
+  local name="$1"; shift
+  deploy "$name" "args: $(server_args "$name" "$@")" \
+    "env: [{name: HF_HUB_OFFLINE, value: \"1\"}]" \
+    "volumes: [{name: weights, mountPath: /weights, persistentVolumeClaim: model-store, readOnly: true}, {name: shm, mountPath: /dev/shm, emptyDir: {medium: Memory, sizeLimit: 2Gi}}]" \
+    "$(gpu_resources)"
+}
+
+undeploy() { kubectl delete modeldeployment "$@" -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true; }
+
+serve_within() { # serve_within <name> <timing label>: waits for Serving and records how long it took
+  local start=$SECONDS
+  wait_for "$START_TIMEOUT" phase_is "$1" Serving || return 1
+  timing "$2" $((SECONDS - start))
+}
+
+canaries() {
+  local wanted="${1:-4}" name="${2:-canaries}" extra=""
+  # The stub model answers only "2+2="; a real model also gets a factual question.
+  if gpu_mode; then extra=', {"prompt": "The capital of France is", "max_tokens": 4, "match": "contains", "expected": "Paris"}'; fi
+  kubectl create configmap "$name" -n "$NS" --dry-run=client -o yaml \
+    --from-literal=canaries.json="[{\"prompt\": \"2+2=\", \"max_tokens\": 2, \"match\": \"number\", \"expected\": \"$wanted\"}$extra]" |
+    kubectl apply -f - >/dev/null
+}
+
+# --- checks ------------------------------------------------------------------
+
+c01_gpu() {
+  gpu_mode || { result c01_gpu SKIP "no GPU in kind mode"; return; }
+  local shares
+  shares="$(kubectl get node "$(node_name)" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')"
+  if kubectl get runtimeclass nvidia >/dev/null 2>&1 && [ "${shares:-0}" -ge 2 ]; then
+    result c01_gpu PASS "RuntimeClass nvidia, $shares nvidia.com/gpu shares"
+  else
+    result c01_gpu FAIL "RuntimeClass or GPU shares missing (shares=${shares:-none})"
+  fi
+}
+
+c02_cold_create() {
+  undeploy llm
+  deploy_server llm
+  if ! serve_within llm cold_create_to_serving; then
+    result c02_cold_create FAIL "not Serving within ${START_TIMEOUT}s (phase $(md_field llm .status.phase))"; return
+  fi
+  local pod code
+  pod="$(md_field llm .status.activePod)"
+  code="$(ask llm '2+2=')"
+  if [ "$code" != 200 ]; then result c02_cold_create FAIL "request through the proxy: HTTP $code"; return; fi
+  if gpu_mode && ! kubectl exec -n "$NS" "$pod" -c model -- nvidia-smi -L >"$OUT/c02-nvidia-smi.txt" 2>&1; then
+    result c02_cold_create FAIL "nvidia-smi in the model container failed"; return
+  fi
+  result c02_cold_create PASS "$pod serving; quality $(md_field llm '.status.conditions[?(@.type=="QualityVerified")].reason')"
+}
+
+c03_hijack() {
+  undeploy llm hijack
+  kubectl apply -f - >/dev/null <<EOF
+apiVersion: amphora.amphora.sh/v1alpha1
+kind: PausePool
+metadata: {name: gpu-pool, namespace: $NS}
+spec:
+  nodeName: $(node_name)
+  tenancyClass: SingleTenant
+  gpuSlice: full
+  targetSize: 1
+  $(gpu_resources)
+EOF
+  wait_for 300 sh -c "kubectl get pausepool gpu-pool -n $NS -o jsonpath='{.status.currentSize}' | grep -qx 1" ||
+    { result c03_hijack FAIL "the pool never had an idle pod"; return; }
+  local idle; idle="$(kubectl get pausepool gpu-pool -n "$NS" -o jsonpath='{.status.pausePodNames[0]}')"
+  # No args, env or volumes: a running pool pod cannot gain them. In gpu mode
+  # the server runs with its image's defaults, so set AMPHORA_HIJACK_SERVED_NAME
+  # to the model the image serves when started without arguments.
+  local served="${AMPHORA_HIJACK_SERVED_NAME:-}"
+  GATE_EXTRA="${served:+, servedModelName: \"$served\"}" deploy hijack "$(gpu_resources)"
+  if ! serve_within hijack hijack_to_serving; then
+    result c03_hijack FAIL "not Serving within ${START_TIMEOUT}s (phase $(md_field hijack .status.phase))"
+  elif [ "$(md_field hijack .status.activePod)" != "$idle" ]; then
+    result c03_hijack FAIL "served from $(md_field hijack .status.activePod), not the pool pod $idle"
+  elif gpu_mode && ! kubectl exec -n "$NS" "$idle" -c pause -- nvidia-smi -L >"$OUT/c03-nvidia-smi.txt" 2>&1; then
+    result c03_hijack FAIL "no GPU visible after the image swap"
+  else
+    result c03_hijack PASS "pool pod $idle took the model"
+  fi
+  undeploy hijack
+  kubectl delete pausepool gpu-pool -n "$NS" --ignore-not-found >/dev/null
+}
+
+c04_release() {
+  ensure_llm || true
+  local old; old="$(md_field llm .status.activePod)"
+  # A version that answers wrongly: the gate refuses it and the old one keeps serving.
+  canaries 5 canaries-wrong
+  kubectl patch modeldeployment llm -n "$NS" --type merge -p '{"spec": {"evalGate": {"canaryConfigMapRef": "canaries-wrong"}}}' >/dev/null
+  if ! wait_for "$START_TIMEOUT" sh -c "kubectl get modeldeployment llm -n $NS -o jsonpath='{.status.conditions[?(@.type==\"Released\")].reason}' | grep -Eq 'ReleaseFailed|ReleasePaused'"; then
+    result c04_release FAIL "the wrong version was not refused"; return
+  fi
+  if [ "$(md_field llm .status.activePod)" != "$old" ] || [ "$(ask llm '2+2=')" != 200 ]; then
+    result c04_release FAIL "the old version stopped serving during a failed release"; return
+  fi
+  # A good new version (new server arguments) replaces it.
+  local start=$SECONDS
+  kubectl patch modeldeployment llm -n "$NS" --type merge -p \
+    "{\"spec\": {\"evalGate\": {\"canaryConfigMapRef\": \"canaries\"}, \"args\": $(server_args llm 0.35 --max-num-seqs 64)}}" >/dev/null
+  if wait_for "$START_TIMEOUT" serving_pod_is_not llm "$old"; then
+    timing release_to_switch $((SECONDS - start))
+    result c04_release PASS "wrong version refused while $old served; new version $(md_field llm .status.activePod) took over"
+  else
+    result c04_release FAIL "the good version did not take over (phase $(md_field llm .status.phase))"
+  fi
+}
+
+c05_rollout() {
+  ensure_llm || true
+  local old; old="$(md_field llm .status.activePod)"
+  kubectl patch modeldeployment llm -n "$NS" --type merge -p \
+    "{\"spec\": {\"rollout\": {\"steps\": [10, 50], \"stepSeconds\": 30}, \"args\": $(server_args llm 0.35 --max-num-seqs 32)}}" >/dev/null
+  # Steady load for the whole rollout.
+  ( while true; do ask llm '2+2=' >/dev/null; done ) &
+  local load=$! saw_share=""
+  local deadline=$((SECONDS + START_TIMEOUT + 180))
+  while [ $SECONDS -lt $deadline ]; do
+    [ -n "$(md_field llm .status.rollout.weight)" ] && saw_share="${saw_share} $(md_field llm .status.rollout.weight)"
+    serving_pod_is_not llm "$old" && [ -z "$(md_field llm .status.rollout.weight)" ] && break
+    sleep 5
+  done
+  kill "$load" 2>/dev/null || true
+  local counts
+  counts="$(curl -s "http://127.0.0.1:$METRICS_PORT/metrics" | grep '^amphora_proxy_upstream_responses_total' || true)"
+  echo "$counts" >"$OUT/c05-proxy-counts.txt"
+  if serving_pod_is_not llm "$old" && [ -n "$saw_share" ] && grep -q 'version="next"' <<<"$counts"; then
+    result c05_rollout PASS "shares seen:$(tr ' ' '\n' <<<"$saw_share" | sort -un | tr '\n' ' ')then all traffic"
+  else
+    result c05_rollout FAIL "shares seen:${saw_share:- none}; phase $(md_field llm .status.phase)"
+  fi
+  kubectl patch modeldeployment llm -n "$NS" --type json -p '[{"op": "remove", "path": "/spec/rollout"}]' >/dev/null || true
+}
+
+c06_identity_and_streaming() {
+  ensure_llm || { result c06_identity_and_streaming FAIL "llm is not Serving"; return; }
+  local pod no_cert other stream
+  pod="$(md_field llm .status.activePod)"
+  no_cert="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$PKI/ca.crt" -H "X-Amphora-Model: $NS/llm" \
+    -d '{}' "https://localhost:$PROXY_PORT/v1/completions" || echo 000)"
+  other="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$PKI/ca.crt" --cert "$PKI/team-a.crt" \
+    --key "$PKI/team-a.key" -H "X-Amphora-Model: team-b/llm" -d '{}' "https://localhost:$PROXY_PORT/v1/completions" || echo 000)"
+  local problems=""
+  [ "$no_cert" = 401 ] || problems="$problems no certificate got $no_cert;"
+  [ "$other" = 403 ] || problems="$problems another tenant's model got $other;"
+  kubectl get pod "$pod" -n "$NS" -o jsonpath='{.spec.containers[*].name}' | grep -qw amphora-tls ||
+    problems="$problems no TLS sidecar on $pod;"
+  if gpu_mode; then
+    curl -sS -N --max-time 60 --cacert "$PKI/ca.crt" --cert "$PKI/team-a.crt" --key "$PKI/team-a.key" \
+      -H "X-Amphora-Model: $NS/llm" -H 'Content-Type: application/json' \
+      -d '{"model": "llm", "prompt": "Count from one to ten:", "max_tokens": 32, "temperature": 0, "stream": true}' \
+      "https://localhost:$PROXY_PORT/v1/completions" >"$OUT/c06-stream.txt" || true
+    stream="$(grep -c '^data:' "$OUT/c06-stream.txt" || true)"
+    { [ "${stream:-0}" -ge 3 ] && grep -q '\[DONE\]' "$OUT/c06-stream.txt"; } ||
+      problems="$problems streamed answer had ${stream:-0} chunks;"
+  fi
+  if [ -z "$problems" ]; then
+    result c06_identity_and_streaming PASS "401 without certificate, 403 for another tenant, sidecar on, streaming ok"
+  else
+    result c06_identity_and_streaming FAIL "$problems"
+  fi
+}
+
+model_files_spec() { # model_files_spec <dir name>
+  echo "modelFiles: {persistentVolumeClaim: model-store, path: models/$1, signaturePath: models/$1.sig, mountPath: /models}"
+}
+
+# SingleTenant gives a model group the whole node, so checks that start other
+# models first remove llm; the checks after them start it again.
+ensure_llm() {
+  phase_is llm Serving && return
+  deploy_server llm
+  serve_within llm cold_create_to_serving
+}
+
+c07_model_files() {
+  undeploy llm signed tampered
+  local args='["--model", "/models", "--served-model-name", "signed", "--gpu-memory-utilization", "0.35", "--max-model-len", "2048", "--enforce-eager"]'
+  deploy signed "$(model_files_spec qwen)" "args: $args" "env: [{name: HF_HUB_OFFLINE, value: \"1\"}]" "$(gpu_resources)"
+  if ! serve_within signed model_files_to_serving; then
+    result c07_model_files FAIL "signed files: not Serving (phase $(md_field signed .status.phase))"; return
+  fi
+  undeploy signed
+  deploy tampered "$(model_files_spec tampered)" "args: ${args/signed/tampered}" "$(gpu_resources)"
+  if wait_for 300 phase_is tampered Rejected; then
+    result c07_model_files PASS "signed files served; one changed byte rejected ($(md_field tampered '.status.conditions[?(@.type=="ModelFilesVerified")].reason'))"
+  else
+    result c07_model_files FAIL "tampered files not rejected (phase $(md_field tampered .status.phase))"
+  fi
+  undeploy tampered
+}
+
+c08_residency() {
+  ensure_llm || { result c08_residency FAIL "llm is not Serving"; return; }
+  local node; node="$(node_name)"
+  kubectl label node "$node" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null
+  if wait_for 120 sh -c "! kubectl get modeldeployment llm -n $NS -o jsonpath='{.status.phase}' | grep -qx Serving"; then
+    local after; after="$(md_field llm .status.phase)"
+    kubectl label node "$node" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    if serve_within llm residency_back_to_serving; then
+      result c08_residency PASS "moved out of region: stopped ($after); back in region: Serving again"
+    else
+      result c08_residency FAIL "did not come back after the region was restored"
+    fi
+  else
+    kubectl label node "$node" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    result c08_residency FAIL "still Serving on a node outside its regions"
+  fi
+}
+
+c09_failures() {
+  gpu_mode || { result c09_failures SKIP "GPU resources and memory are not modelled in kind mode"; return; }
+  undeploy llm toobig nofit
+  local problems=""
+  # More GPU shares than the node has: placed, but the kubelet cannot admit it.
+  deploy toobig "$(gpu_resources 64)"
+  sleep 60
+  phase_is toobig Serving && problems="$problems a deployment asking for 64 GPUs is Serving;"
+  local toobig_state; toobig_state="$(md_field toobig .status.phase)"
+  undeploy toobig
+  # A server that cannot fit its cache in the GPU memory it was given fails to start.
+  deploy_server nofit 0.02
+  sleep 240
+  phase_is nofit Serving && problems="$problems a server without enough GPU memory is Serving;"
+  kubectl logs -n "$NS" -l amphora.amphora.sh/hijacked-by=nofit -c model --tail=40 --previous \
+    >"$OUT/c09-nofit.log" 2>&1 || true
+  local nofit_state; nofit_state="$(md_field nofit .status.phase), $(md_field nofit .status.evalFailures) gate failures"
+  undeploy nofit
+  if [ -z "$problems" ]; then
+    result c09_failures PASS "64 GPUs: $toobig_state; too little memory: $nofit_state"
+  else
+    result c09_failures FAIL "$problems"
+  fi
+}
+
+c10_audit() {
+  sleep 15   # let the last entries be written
+  local pass; pass="$(cat "$STATE/minio.pass")"
+  kubectl port-forward -n amphora-audit svc/minio 19000:9000 >/dev/null 2>&1 &
+  FORWARDS="$FORWARDS $!"
+  wait_for 30 curl -fsS http://127.0.0.1:19000/minio/health/ready || { result c10_audit FAIL "MinIO unreachable"; return; }
+  local s3=(-s3-endpoint 127.0.0.1:19000 -s3-bucket amphora-audit -s3-region us-east-1 -s3-insecure
+    -public-key "$STATE/audit.pub")
+  if AWS_ACCESS_KEY_ID=amphora AWS_SECRET_ACCESS_KEY="$pass" "$STATE/amphora-audit" verify "${s3[@]}" \
+    >"$OUT/audit-verify.txt" 2>&1 &&
+    AWS_ACCESS_KEY_ID=amphora AWS_SECRET_ACCESS_KEY="$pass" "$STATE/amphora-audit" report "${s3[@]}" \
+      -namespace "$NS" -o "$OUT/audit-report.md" >>"$OUT/audit-verify.txt" 2>&1; then
+    result c10_audit PASS "record verified; report in audit-report.md"
+  else
+    result c10_audit FAIL "see audit-verify.txt"
+  fi
+}
+
+ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
+  c08_residency c09_failures c10_audit)
+
+main() {
+  forward "$PROXY_PORT" svc/amphora-proxy 8080
+  forward "$METRICS_PORT" deployment/amphora-proxy 9090
+  canaries
+  [ ! -s "$RESULTS" ] || mv "$RESULTS" "$OUT/results.$(date -u +%Y%m%dT%H%M%S).tsv"
+  local checks=("$@")
+  [ ${#checks[@]} -gt 0 ] || checks=("${ALL[@]}")
+  for c in "${checks[@]}"; do
+    log "--- $c"
+    "$c" || result "$c" FAIL "the check itself failed (exit $?)"
+  done
+  echo
+  column -t -s $'\t' "$RESULTS" 2>/dev/null || cat "$RESULTS"
+  ! grep -q $'\tFAIL\t' "$RESULTS"
+}
+
+main "$@"

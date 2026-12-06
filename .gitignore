@@ -24,3 +24,4 @@ config/local/
 # Local session handoff notes - not part of the tracked repo history
 STATUS.md
 overlay-*/
+test/gpu/.overlay/
