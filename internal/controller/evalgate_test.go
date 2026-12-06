@@ -53,16 +53,19 @@ type fakeCanary struct {
 	got    []Canary
 }
 
-func (f *fakeCanary) Run(ctx context.Context, base PodTarget, model string, canaries []Canary) error {
-	f.called, f.url, f.model, f.got = true, base.URL, model, canaries
+func (f *fakeCanary) Run(ctx context.Context, base PodTarget, model string, set CanarySet) (int, error) {
+	f.called, f.url, f.model, f.got = true, base.URL, model, set.Canaries
 	if f.delay > 0 {
 		select {
 		case <-time.After(f.delay):
 		case <-ctx.Done():
-			return ctx.Err()
+			return 0, ctx.Err()
 		}
 	}
-	return f.err
+	if f.err != nil {
+		return 0, f.err
+	}
+	return len(set.Canaries), nil
 }
 
 type fakeProber struct {
@@ -438,9 +441,20 @@ func TestParseCanaries(t *testing.T) {
 		}
 	}
 	got, err := parseCanaries(cm(map[string]string{canaryConfigKey: `[{"prompt":"2+2=","expected":"4","max_tokens":3}]`}))
-	if err != nil || len(got) != 1 || got[0].MaxTokens != 3 {
+	if err != nil || len(got.Canaries) != 1 || got.Canaries[0].MaxTokens != 3 || got.MinPassing != 1 ||
+		got.Canaries[0].Match != matchExact {
 		t.Fatalf("parseCanaries = %+v, %v", got, err)
 	}
+}
+
+// exactSet is canaries that must all pass, prepared as parseCanaries would.
+func exactSet(canaries ...Canary) CanarySet {
+	for i := range canaries {
+		if err := canaries[i].prepare(); err != nil {
+			panic(err)
+		}
+	}
+	return CanarySet{Canaries: canaries, MinPassing: len(canaries)}
 }
 
 func TestHTTPCanaryRunner(t *testing.T) {
@@ -465,23 +479,24 @@ func TestHTTPCanaryRunner(t *testing.T) {
 	r := &HTTPCanaryRunner{}
 	ctx := context.Background()
 
-	if err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", []Canary{{Prompt: mathPrompt, Expected: "4"}}); err != nil {
+	if _, err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", exactSet(Canary{Prompt: mathPrompt, Expected: "4"})); err != nil {
 		t.Fatalf("matching canary (whitespace-trimmed) = %v, want nil", err)
 	}
 	if gotBody["model"] != "m" || gotBody["temperature"] != float64(0) || gotBody["max_tokens"] != float64(defaultCanaryMaxTokens) {
 		t.Errorf("request body = %v", gotBody)
 	}
 	for _, p := range []string{otherPrompt, "empty", "garbage", "500"} {
-		if err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", []Canary{{Prompt: p, Expected: "4"}}); err == nil {
+		if _, err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", exactSet(Canary{Prompt: p, Expected: "4"})); err == nil {
 			t.Errorf("prompt %q: Run = nil, want error", p)
 		}
 	}
-	if err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", []Canary{{Prompt: mathPrompt, Expected: "4"}, {Prompt: otherPrompt, Expected: "4"}}); err == nil {
+	if _, err := r.Run(ctx, PodTarget{URL: srv.URL}, "m", exactSet(Canary{Prompt: mathPrompt, Expected: "4"},
+		Canary{Prompt: otherPrompt, Expected: "4"})); err == nil {
 		t.Error("second canary mismatch must fail the whole run")
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := r.Run(cctx, PodTarget{URL: srv.URL}, "m", []Canary{{Prompt: mathPrompt, Expected: "4"}}); err == nil {
+	if _, err := r.Run(cctx, PodTarget{URL: srv.URL}, "m", exactSet(Canary{Prompt: mathPrompt, Expected: "4"})); err == nil {
 		t.Error("cancelled context: Run = nil, want error")
 	}
 }

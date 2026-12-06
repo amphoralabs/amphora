@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -49,53 +50,100 @@ const (
 	reasonCanaryFailed = "CanaryFailed"
 )
 
-// Canary is one prompt with the completion a healthy model must produce.
-// Matching is exact after trimming surrounding whitespace.
+// Canary is one prompt with the answer a healthy model must give. Match
+// selects how the answer is compared (matchExact by default, see
+// evalgate_match.go).
 type Canary struct {
-	Prompt    string `json:"prompt"`
-	Expected  string `json:"expected"`
-	MaxTokens int    `json:"max_tokens,omitempty"`
+	Prompt   string `json:"prompt"`
+	Expected string `json:"expected,omitempty"`
+	// AnyOf lists further accepted answers (exact, normalized, contains).
+	AnyOf []string `json:"any_of,omitempty"`
+	// ExpectedJSON is the value a json-matched answer must contain.
+	ExpectedJSON json.RawMessage `json:"expected_json,omitempty"`
+	Match        string          `json:"match,omitempty"`
+	// Tolerance is the largest accepted difference for number matching and
+	// for numbers inside json matching.
+	Tolerance float64 `json:"tolerance,omitempty"`
+	MaxTokens int     `json:"max_tokens,omitempty"`
+
+	re     *regexp.Regexp
+	number float64
+	json   any
 }
 
-// CanaryRunner sends canaries to a serving pod and verifies the answers.
-// A nil error means every canary matched within ctx's deadline.
+// CanarySet is a deployment's canaries and how many must pass.
+type CanarySet struct {
+	Canaries []Canary
+	// MinPassing is how many canaries must pass; all of them by default.
+	MinPassing int
+}
+
+// CanaryRunner sends canaries to a serving pod and checks the answers. A
+// nil error means at least MinPassing canaries passed within ctx's
+// deadline; passed is how many did.
 type CanaryRunner interface {
-	Run(ctx context.Context, base PodTarget, model string, canaries []Canary) error
+	Run(ctx context.Context, base PodTarget, model string, set CanarySet) (passed int, err error)
+}
+
+// canaryFile is the object form of canaries.json; a plain array is also
+// accepted and means every canary must pass.
+type canaryFile struct {
+	MinPassing *int     `json:"min_passing"`
+	Canaries   []Canary `json:"canaries"`
 }
 
 // parseCanaries validates a canary ConfigMap: present key, valid JSON, 1 to
-// maxCanaries entries, each with a non-empty prompt and expected answer.
-func parseCanaries(cm *corev1.ConfigMap) ([]Canary, error) {
+// maxCanaries valid canaries, and min_passing (if set) between 1 and their
+// number.
+func parseCanaries(cm *corev1.ConfigMap) (CanarySet, error) {
+	where := fmt.Sprintf("ConfigMap %s/%s", cm.Namespace, cm.Name)
 	raw, ok := cm.Data[canaryConfigKey]
 	if !ok {
-		return nil, fmt.Errorf("ConfigMap %s/%s has no %q key", cm.Namespace, cm.Name, canaryConfigKey)
+		return CanarySet{}, fmt.Errorf("%s has no %q key", where, canaryConfigKey)
 	}
-	var canaries []Canary
-	if err := json.Unmarshal([]byte(raw), &canaries); err != nil {
-		return nil, fmt.Errorf("ConfigMap %s/%s: invalid %s: %w", cm.Namespace, cm.Name, canaryConfigKey, err)
+	var file canaryFile
+	trimmed := strings.TrimSpace(raw)
+	var err error
+	if strings.HasPrefix(trimmed, "{") {
+		dec := json.NewDecoder(strings.NewReader(trimmed))
+		dec.DisallowUnknownFields()
+		err = dec.Decode(&file)
+	} else {
+		err = json.Unmarshal([]byte(trimmed), &file.Canaries)
 	}
-	if len(canaries) == 0 || len(canaries) > maxCanaries {
-		return nil, fmt.Errorf("ConfigMap %s/%s: need 1 to %d canaries, got %d", cm.Namespace, cm.Name, maxCanaries, len(canaries))
+	if err != nil {
+		return CanarySet{}, fmt.Errorf("%s: invalid %s: %w", where, canaryConfigKey, err)
 	}
-	for i, c := range canaries {
-		if c.Prompt == "" || strings.TrimSpace(c.Expected) == "" || c.MaxTokens < 0 {
-			return nil, fmt.Errorf("ConfigMap %s/%s: canary %d needs a prompt and a non-empty expected answer", cm.Namespace, cm.Name, i)
+	n := len(file.Canaries)
+	if n == 0 || n > maxCanaries {
+		return CanarySet{}, fmt.Errorf("%s: need 1 to %d canaries, got %d", where, maxCanaries, n)
+	}
+	for i := range file.Canaries {
+		if err := file.Canaries[i].prepare(); err != nil {
+			return CanarySet{}, fmt.Errorf("%s: canary %d: %w", where, i, err)
 		}
 	}
-	return canaries, nil
+	set := CanarySet{Canaries: file.Canaries, MinPassing: n}
+	if file.MinPassing != nil {
+		if *file.MinPassing < 1 || *file.MinPassing > n {
+			return CanarySet{}, fmt.Errorf("%s: min_passing must be between 1 and %d", where, n)
+		}
+		set.MinPassing = *file.MinPassing
+	}
+	return set, nil
 }
 
 // loadCanaries reads md's canary ConfigMap, in md's own namespace, through the
 // uncached reader so the controller needs only `get` on configmaps rather than
 // a cluster-wide ConfigMap informer.
-func (r *ModelDeploymentReconciler) loadCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment) ([]Canary, error) {
+func (r *ModelDeploymentReconciler) loadCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment) (CanarySet, error) {
 	if r.APIReader == nil {
-		return nil, errors.New("no APIReader configured to read the canary ConfigMap")
+		return CanarySet{}, errors.New("no APIReader configured to read the canary ConfigMap")
 	}
 	var cm corev1.ConfigMap
 	key := client.ObjectKey{Namespace: md.Namespace, Name: md.Spec.EvalGate.CanaryConfigMapRef}
 	if err := r.APIReader.Get(ctx, key, &cm); err != nil {
-		return nil, fmt.Errorf("reading canary ConfigMap: %w", err)
+		return CanarySet{}, fmt.Errorf("reading canary ConfigMap: %w", err)
 	}
 	return parseCanaries(&cm)
 }
@@ -110,35 +158,58 @@ type HTTPCanaryRunner struct {
 }
 
 // Run implements CanaryRunner. Redirects are not followed and replies are
-// size-limited: the pod is untrusted until it passes.
-func (h *HTTPCanaryRunner) Run(ctx context.Context, base PodTarget, model string, canaries []Canary) error {
+// size-limited: the pod is untrusted until it passes. A canary that cannot
+// be asked (error status, bad reply, deadline) fails the whole run; only
+// wrong answers count against MinPassing. The run stops once MinPassing can
+// no longer be reached.
+func (h *HTTPCanaryRunner) Run(ctx context.Context, base PodTarget, model string, set CanarySet) (int, error) {
 	client, err := clientFor(h.Client, h.TLS, base)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	for i, c := range canaries {
+	canaries := set.Canaries
+	if set.MinPassing < 1 || set.MinPassing > len(canaries) {
+		return 0, fmt.Errorf("min passing %d out of range for %d canaries", set.MinPassing, len(canaries))
+	}
+	passed := 0
+	var wrong []string
+	for i := range canaries {
+		c := &canaries[i]
 		maxTokens := c.MaxTokens
 		if maxTokens == 0 {
 			maxTokens = defaultCanaryMaxTokens
 		}
 		body, err := json.Marshal(map[string]any{"model": model, "prompt": c.Prompt, "max_tokens": maxTokens, "temperature": 0})
 		if err != nil {
-			return err
+			return passed, err
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base.URL+canaryPath, bytes.NewReader(body))
 		if err != nil {
-			return err
+			return passed, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		got, err := doCanary(client, req)
 		if err != nil {
-			return fmt.Errorf("canary %d: %w", i, err)
+			return passed, fmt.Errorf("canary %d: %w", i, err)
 		}
-		if strings.TrimSpace(got) != strings.TrimSpace(c.Expected) {
-			return fmt.Errorf("canary %d: got %q, want %q", i, truncate(got, 80), truncate(c.Expected, 80))
+		if c.matches(got) {
+			passed++
+			continue
+		}
+		wrong = append(wrong, fmt.Sprintf("canary %d (%s): got %q, want %q", i, c.Match,
+			truncate(strings.TrimSpace(got), 80), truncate(c.describeExpected(), 80)))
+		if len(wrong) > len(canaries)-set.MinPassing {
+			break // MinPassing can no longer be reached
 		}
 	}
-	return nil
+	if passed < set.MinPassing {
+		if len(wrong) > 3 {
+			wrong = append(wrong[:3], fmt.Sprintf("and %d more", len(wrong)-3))
+		}
+		return passed, fmt.Errorf("%d of %d canaries passed, %d required: %s", passed, len(canaries), set.MinPassing,
+			strings.Join(wrong, "; "))
+	}
+	return passed, nil
 }
 
 func doCanary(client *http.Client, req *http.Request) (string, error) {

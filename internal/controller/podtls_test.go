@@ -151,7 +151,7 @@ func TestProberReachesSidecarOnlyWithCredentialsAndTheRightName(t *testing.T) {
 		}
 	})
 	t.Run("canary runner uses the same credentials", func(t *testing.T) {
-		if err := (&HTTPCanaryRunner{}).Run(ctx, good, "m", []Canary{{Prompt: "p", Expected: "e"}}); err == nil {
+		if _, err := (&HTTPCanaryRunner{}).Run(ctx, good, "m", exactSet(Canary{Prompt: "p", Expected: "e"})); err == nil {
 			t.Fatal("canaries were sent to an https target with no TLS credentials")
 		}
 	})

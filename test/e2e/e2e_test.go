@@ -442,6 +442,28 @@ spec:
 		deleteAndWait("configmap", "canary-ok")
 	})
 
+	It("promotes when enough canaries pass under close-enough matching", func() {
+		const md, cm = "e2e-canary-threshold", "canary-threshold"
+		// The stub answers "4" to "2+2=" and "unknown" to anything else.
+		apply(fmt.Sprintf(`apiVersion: v1
+kind: ConfigMap
+metadata: {name: %s, namespace: default}
+data:
+  canaries.json: |
+    {"min_passing": 2, "canaries": [
+      {"prompt": "2+2=", "match": "number", "expected": "4.0"},
+      {"prompt": "what is this?", "match": "normalized", "expected": "Unknown."},
+      {"prompt": "3+3=", "expected": "6"}]}
+`, cm))
+		apply(modelDeploymentWithCanary(md, cm))
+		Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+			Should(Equal("Serving"))
+		Expect(field(kindMD, md, "{.status.conditions[?(@.type=='QualityVerified')].message}")).
+			To(Equal("2 of 3 canary prompts passed (2 required)"))
+		deleteAndWait(kindMD, md)
+		deleteAndWait("configmap", cm)
+	})
+
 	It("a wrong answer never reaches Serving: it rolls back and trips the circuit breaker", func() {
 		const md = "e2e-canary-bad"
 		apply(canaryConfigMap("canary-bad", "5")) // the stub answers "4"

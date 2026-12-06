@@ -26,8 +26,8 @@ model is allowed to run, and whether a new version may take traffic. Every check
 - **Audit record (opt-in):** every request the proxy allows or refuses, and every decision the controller
   makes, goes into a hash-chained, signed record kept in an S3 Object Lock bucket. A model goes live only
   once its promotion is written there, and the proxy stops serving if it cannot keep its record current.
-- **Release:** a new pod takes traffic only after passing a health probe and exact-match canary
-  prompts. Failures roll back, and repeated failures pause promotion until an operator approves.
+- **Release:** a new pod takes traffic only after passing a health probe and canary prompts
+  (exact, normalized, contains, regex, numeric or JSON answers, optionally "N of M must pass"). Failures roll back, and repeated failures pause promotion until an operator approves.
 
 > Status: **early development, not production-ready.** The control path works end to end on a
 > real Kubernetes cluster (admission, placement, pod assignment, quality gate, routing), but it
@@ -121,9 +121,25 @@ MinIO server):
   pod, the controller **cold-creates** a pod instead, counted by
   `amphora_controller_cold_create_fallbacks_total`.
 - **Eval gate** before any traffic flip: the pod must be Ready and pass a health probe within
-  `timeoutMillis`, and, if `canaryConfigMapRef` is set, answer every canary prompt exactly as
-  expected (`/v1/completions`, exact match) within `canaryTimeoutMillis` (default 10s; set
+  `timeoutMillis`, and, if `canaryConfigMapRef` is set, answer its canary prompts
+  (`/v1/completions`, temperature 0) within `canaryTimeoutMillis` (default 10s; set
   `servedModelName` if the server registers the model under a name other than the deployment's).
+  The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
+  `{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
+  `match` (answers are whitespace-trimmed first):
+  - `exact` (default): equals `expected`, or one of `any_of`;
+  - `normalized`: equal after lower-casing, collapsing whitespace and dropping surrounding quotes and
+    trailing punctuation (`any_of` allowed);
+  - `contains`: the normalized answer contains the normalized `expected` (or one of `any_of`);
+  - `regex`: the whole answer matches the RE2 pattern in `expected`;
+  - `number`: the answer is a number within `tolerance` of `expected`;
+  - `json`: the answer (optionally in a ```` ``` ```` fence) is JSON containing `expected_json`: every
+    expected field present and matching, arrays equal element by element, numbers within `tolerance`.
+
+  A canary set that cannot be checked as written (unknown match, invalid pattern, `min_passing` out of
+  range) fails the gate. A canary the pod cannot answer (error status, bad reply, deadline) fails the
+  gate whatever `min_passing` allows; only wrong answers count against it.
+  `QualityVerified` reports how many canaries passed.
   It **fails closed**: a failed pod is deleted, and
   after 3 consecutive failures promotion pauses until an operator approves. Without canaries only
   latency is checked and `QualityVerified` stays `False`.
@@ -276,8 +292,8 @@ MinIO server):
   tenancy, region and capacity rules, and one that no longer fits is evicted and re-placed. The
   state itself is not persisted, so this relies on pod labels and node state being readable, and
   there is no handoff of scheduler state between replicas.
-- **Quality checking is exact-match only.** Embedding-similarity and judge-model matchers from the
-  spec are not implemented, and one shared deadline covers the health probe plus all canaries.
+- **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
+  judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
@@ -560,7 +576,8 @@ a properly sized pool, and a regression test pins the reuse.
   - [x] Encrypted, authenticated proxy -> pod and controller -> pod transport (TLS sidecar,
         [#29](https://github.com/amphoralabs/amphora/issues/29))
 - [ ] **Phase 3** — Audit trail (WORM), eval/regression gate, multi-cluster orchestrator
-  - [x] Eval gate: fail-closed health probe (#16) and exact-match canaries (#19)
+  - [x] Eval gate: fail-closed health probe (#16), exact-match canaries (#19), normalized, contains,
+    regex, numeric and JSON matching with an optional pass threshold
   - [x] Tamper-evident audit record of every proxy and controller decision, on S3 Object Lock
         (#55, #56, #57, #58)
   - [ ] Other matchers (embedding similarity, judge model), multi-cluster
