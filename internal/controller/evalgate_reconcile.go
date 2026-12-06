@@ -113,12 +113,12 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	probeTarget := PodTarget{URL: base.URL + probePath, ServerName: base.ServerName}
 
 	gateErr := r.EvalProber.Probe(probeCtx, probeTarget)
-	reason := ""
+	reason, canaryResult := "", ""
 	canary := md.Spec.EvalGate.Enabled && md.Spec.EvalGate.CanaryConfigMapRef != ""
 	if gateErr == nil && canary {
 		reason = reasonCanaryFailed
 		canaryCtx, cancelCanary := context.WithTimeout(ctx, canaryTimeoutFor(md))
-		gateErr = r.runCanaries(canaryCtx, md, base)
+		canaryResult, gateErr = r.runCanaries(canaryCtx, md, base)
 		cancelCanary()
 	}
 	if gateErr != nil {
@@ -137,7 +137,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	if canary {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 			Type: conditionQualityVerified, Status: metav1.ConditionTrue, Reason: reasonCanaryPassed,
-			Message: "canary prompts matched exactly (exact-match only)", ObservedGeneration: md.Generation,
+			Message: canaryResult, ObservedGeneration: md.Generation,
 		})
 	} else {
 		// Without a canary set only the latency probe ran: say so instead
@@ -173,22 +173,27 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
 }
 
-// runCanaries loads and runs md's canary set against the serving pod. A
-// missing, unreadable, or malformed set fails closed: a pod whose quality
-// cannot be verified is not promoted.
-func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment, base PodTarget) error {
+// runCanaries loads and runs md's canary set against the serving pod and
+// summarises a pass. A missing, unreadable, or malformed set fails closed: a
+// pod whose quality cannot be verified is not promoted.
+func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	base PodTarget) (string, error) {
 	if r.CanaryRunner == nil {
-		return errors.New("canary evaluation requires a CanaryRunner; refusing to promote without one")
+		return "", errors.New("canary evaluation requires a CanaryRunner; refusing to promote without one")
 	}
-	canaries, err := r.loadCanaries(ctx, md)
+	set, err := r.loadCanaries(ctx, md)
 	if err != nil {
-		return err
+		return "", err
 	}
 	model := md.Spec.EvalGate.ServedModelName
 	if model == "" {
 		model = md.Name
 	}
-	return r.CanaryRunner.Run(ctx, base, model, canaries)
+	passed, err := r.CanaryRunner.Run(ctx, base, model, set)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d of %d canary prompts passed (%d required)", passed, len(set.Canaries), set.MinPassing), nil
 }
 
 // defaultCanaryTimeout applies when spec.evalGate.canaryTimeoutMillis is unset

@@ -63,10 +63,12 @@ spec:
                   canaryConfigMapRef:
                     description: |-
                       CanaryConfigMapRef names a ConfigMap, in the deployment's own namespace,
-                      whose "canaries.json" key is a JSON array of {prompt, expected, max_tokens?}.
-                      Honored only when Enabled is true. Each prompt is sent to the serving pod's
-                      /v1/completions (temperature 0, model = the ModelDeployment name) and must
-                      return exactly `expected` (whitespace-trimmed). All canaries together must
+                      whose "canaries.json" key is a JSON array of canaries (all must pass) or
+                      {"min_passing": N, "canaries": [...]}. A canary is {prompt, max_tokens?,
+                      match?, expected?, any_of?, expected_json?, tolerance?}; match is exact
+                      (default), normalized, contains, regex, number or json. Honored only when
+                      Enabled is true. Each prompt is sent to the serving pod's /v1/completions
+                      (temperature 0, model = ServedModelName). All canaries together must
                       finish within CanaryTimeoutMillis.
                     type: string
                   canaryTimeoutMillis:
