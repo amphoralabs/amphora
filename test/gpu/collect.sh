@@ -25,7 +25,7 @@ for pod in $(kubectl get pods -n "$NS" -o name 2>/dev/null); do
   run "logs-${pod#pod/}.txt" kubectl logs -n "$NS" "$pod" --all-containers --tail=500
 done
 if gpu_mode; then
-  run nvidia-smi.txt nvidia-smi -q
+  run nvidia-smi.txt host_nvidia_smi -q
   run gpu-operator.txt sh -c 'helm list -n gpu-operator; kubectl get pods -n gpu-operator -o wide'
 fi
 cp -r "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true

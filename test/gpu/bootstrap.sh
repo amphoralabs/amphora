@@ -7,15 +7,16 @@
 # gpu mode installs k3s, the NVIDIA GPU Operator (time-slicing the GPU into
 # AMPHORA_GPU_SHARES shares), cert-manager, a MinIO server with an Object Lock
 # bucket for the audit record, and Amphora's images at AMPHORA_TAG from
-# AMPHORA_REGISTRY. It downloads AMPHORA_HF_MODEL to the node and signs it.
+# AMPHORA_REGISTRY (built from this checkout when AMPHORA_TAG is unset). It
+# downloads AMPHORA_HF_MODEL to the node and signs it.
 source "$(dirname "$0")/lib.sh"
 
-K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.1+k3s1}"
-GPU_OPERATOR_VERSION="${AMPHORA_GPU_OPERATOR_VERSION:-v25.3.0}"
+K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
+GPU_OPERATOR_VERSION="${AMPHORA_GPU_OPERATOR_VERSION:-v26.7.3}"
 GPU_SHARES="${AMPHORA_GPU_SHARES:-4}"
 # Set to true when the image already has the NVIDIA driver (most GPU cloud images).
 DRIVER_PREINSTALLED="${AMPHORA_DRIVER_PREINSTALLED:-true}"
-CERT_MANAGER_VERSION="v1.21.2"
+CERT_MANAGER_VERSION="v1.21.3"
 MINIO_IMAGE="cgr.dev/chainguard/minio@sha256:7cba7a29c46ea160cf4680fec4071732fb46837c2ef403bd322cd8ed8a7c2589"
 MODELS_DIR="/var/lib/amphora-gpu"   # on the node: models/<name> and models/<name>.sig
 VENV="$STATE/venv"
@@ -51,20 +52,36 @@ EOF
   helm repo add nvidia https://helm.ngc.nvidia.com/nvidia >/dev/null 2>&1 || true
   helm repo update nvidia >/dev/null
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
+  # On k3s only the socket is set: the toolkit adds its runtime through the
+  # drop-in directory k3s's containerd config imports.
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
     --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" \
     --set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any \
-    --set toolkit.env[0].name=CONTAINERD_CONFIG \
-    --set toolkit.env[0].value=/var/lib/rancher/k3s/agent/etc/containerd/config.toml.tmpl \
-    --set toolkit.env[1].name=CONTAINERD_SOCKET --set toolkit.env[1].value=/run/k3s/containerd/containerd.sock \
-    --wait --timeout 15m
+    --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
+    --wait --timeout 20m
   local node; node="$(node_name)"
   wait_for 600 sh -c "kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'" ||
     die "the node does not offer $GPU_SHARES nvidia.com/gpu shares"
   local mib
-  mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
+  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
   kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
     "topology.kubernetes.io/region=$REGION"
+  if [ -z "$TAG" ]; then
+    command -v docker >/dev/null || sudo apt-get install -y -qq docker.io docker-buildx >/dev/null
+    build_images "sudo k3s ctr -n k8s.io images import -"
+  fi
+}
+
+# build_images <import command>: builds the Amphora images from this checkout
+# and pipes each one (docker save) into the import command.
+build_images() {
+  log "building images from this checkout"
+  local c f
+  for c in manager:Dockerfile proxy:Dockerfile.proxy podtls:Dockerfile.podtls modelverify:Dockerfile.modelverify; do
+    f="${c#*:}"; c="${c%%:*}"
+    sudo docker build -q -t "$(image "$c")" -f "$REPO_ROOT/$f" "$REPO_ROOT" >/dev/null
+    sudo docker save "$(image "$c")" | $1 >/dev/null
+  done
 }
 
 cluster_kind() {

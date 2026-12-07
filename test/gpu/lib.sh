@@ -15,11 +15,11 @@ KIND_CLUSTER="${AMPHORA_GPU_KIND_CLUSTER:-amphora-gpu-dryrun}"
 NS="${AMPHORA_GPU_NAMESPACE:-team-a}"
 REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
 
-# Images. In gpu mode the Amphora images are pulled from REGISTRY at TAG; in
-# kind mode they are built from this checkout.
+# Images. With AMPHORA_TAG set (gpu mode only) the Amphora images are pulled
+# from REGISTRY at TAG; otherwise they are built from this checkout.
 REGISTRY="${AMPHORA_REGISTRY:-ghcr.io/amphoralabs}"
 TAG="${AMPHORA_TAG:-}"
-VLLM_IMAGE="${AMPHORA_VLLM_IMAGE:-vllm/vllm-openai:v0.11.0}"
+VLLM_IMAGE="${AMPHORA_VLLM_IMAGE:-vllm/vllm-openai:v0.34.0}"
 HF_MODEL="${AMPHORA_HF_MODEL:-Qwen/Qwen2.5-0.5B-Instruct}"
 
 export KUBECONFIG="$STATE/kubeconfig"
@@ -34,15 +34,22 @@ gpu_mode() { [ "$MODE" = gpu ]; }
 image() { # image <component>: the Amphora image reference for this mode
   local suffix="" name="$1"
   [ "$name" = manager ] || suffix="-$name"
-  if gpu_mode; then
-    [ -n "$TAG" ] || die "set AMPHORA_TAG to the image tag to test"
+  if gpu_mode && [ -n "$TAG" ]; then
     echo "$REGISTRY/amphora$suffix:$TAG"
+  elif gpu_mode; then
+    echo "amphora$suffix:gpu-local"
   else
     echo "amphora$suffix:gpu-dryrun"
   fi
 }
 
 model_image() { if gpu_mode; then echo "$VLLM_IMAGE"; else echo "amphora-stubmodel:gpu-dryrun"; fi; }
+
+# The driver's nvidia-smi: on the host, or in the driver root when the GPU
+# Operator installed the driver.
+host_nvidia_smi() {
+  if command -v nvidia-smi >/dev/null; then nvidia-smi "$@"; else sudo chroot /run/nvidia/driver nvidia-smi "$@"; fi
+}
 
 node_name() { kubectl get nodes -o jsonpath='{.items[0].metadata.name}'; }
 
