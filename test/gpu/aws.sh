@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Rents one GPU machine on AWS EC2, runs the validation suite on it, copies the
+# evidence back and removes everything it created.
+#
+#   test/gpu/aws.sh up       checks, then launches the machine
+#   test/gpu/aws.sh run      bootstrap.sh, run.sh and collect.sh on it; evidence copied back
+#   test/gpu/aws.sh ssh      a shell on it
+#   test/gpu/aws.sh down     terminates it, deletes its security group and key pair
+#   test/gpu/aws.sh status   what this script created that still exists
+#
+# Uses the AWS CLI's normal credentials, in AMPHORA_AWS_REGION (default:
+# AWS_REGION). Everything it creates is tagged amphora-gpu-test=true and
+# `down` finds it by that tag, so it works even without the local state.
+# The machine stops itself, and is then deleted with its disk, after
+# AMPHORA_AWS_HOURS (default 4) whatever happens to this script.
+set -euo pipefail
+
+GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$GPU_DIR/../.." && pwd)"
+REGION="${AMPHORA_AWS_REGION:-${AWS_REGION:-${AWS_DEFAULT_REGION:-}}}"
+INSTANCE_TYPE="${AMPHORA_AWS_INSTANCE_TYPE:-g6.2xlarge}"
+VCPUS_NEEDED="${AMPHORA_AWS_VCPUS:-8}"
+HOURS="${AMPHORA_AWS_HOURS:-4}"
+DISK_GB="${AMPHORA_AWS_DISK_GB:-200}"
+AMI_PARAM="/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+STATE="${AMPHORA_AWS_STATE:-$REPO_ROOT/bin/gpu-aws}"
+NAME=amphora-gpu-test
+TAG_FILTER="Name=tag:$NAME,Values=true"
+QUOTA_CODE=L-DB2E81BA # Running On-Demand G and VT instances (vCPUs)
+
+log() { printf '%s  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
+die() { log "ERROR: $*"; exit 1; }
+
+[ -n "$REGION" ] || die "set AMPHORA_AWS_REGION (or AWS_REGION)"
+command -v aws >/dev/null || die "the AWS CLI is needed"
+mkdir -p "$STATE"; chmod 700 "$STATE"
+ec2() { aws ec2 --region "$REGION" --output text "$@"; }
+tags() { echo "ResourceType=$1,Tags=[{Key=$NAME,Value=true},{Key=Name,Value=$NAME}]"; }
+
+# --- finding what exists -------------------------------------------------------
+
+live_instances() { # ids of our instances that are not terminated
+  ec2 describe-instances --filters "$TAG_FILTER" \
+    Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down \
+    --query 'Reservations[].Instances[].InstanceId'
+}
+security_group() {
+  ec2 describe-security-groups --filters "$TAG_FILTER" --query 'SecurityGroups[0].GroupId' | grep -v '^None$' || true
+}
+public_ip() {
+  ec2 describe-instances --filters "$TAG_FILTER" Name=instance-state-name,Values=running \
+    --query 'Reservations[].Instances[0].PublicIpAddress' | grep -v '^None$' | head -1
+}
+
+SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$STATE/known_hosts"
+  -o ServerAliveInterval=30 -o ConnectTimeout=10)
+remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no running machine"; ssh "${SSH_OPTS[@]}" "ubuntu@$ip" "$@"; }
+
+# --- up ------------------------------------------------------------------------
+
+preflight() {
+  local who quota
+  who="$(aws sts get-caller-identity --output text --query Arn)" || die "no working AWS credentials"
+  log "AWS identity: $who, region $REGION"
+  [ -z "$(live_instances)" ] || die "a machine is already running (test/gpu/aws.sh status)"
+  if quota="$(aws service-quotas get-service-quota --region "$REGION" --service-code ec2 \
+    --quota-code "$QUOTA_CODE" --output text --query Quota.Value 2>/dev/null)"; then
+    [ "${quota%.*}" -ge "$VCPUS_NEEDED" ] ||
+      die "the G and VT on-demand quota in $REGION is $quota vCPUs; $INSTANCE_TYPE needs $VCPUS_NEEDED"
+    log "G and VT on-demand quota: $quota vCPUs"
+  else
+    log "could not read the G and VT quota (permission?); continuing"
+  fi
+}
+
+up() {
+  preflight
+  local azs vpc ami myip sg subnets subnet id=""
+  azs="$(ec2 describe-instance-type-offerings --location-type availability-zone \
+    --filters "Name=instance-type,Values=$INSTANCE_TYPE" --query 'InstanceTypeOfferings[].Location')"
+  [ -n "$azs" ] || die "$INSTANCE_TYPE is not offered in $REGION"
+  vpc="$(ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId')"
+  [ "$vpc" != None ] || die "no default VPC in $REGION"
+  subnets="$(ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" Name=default-for-az,Values=true \
+    "Name=availability-zone,Values=$(echo "$azs" | tr '\t' ',')" --query 'Subnets[].SubnetId')"
+  [ -n "$subnets" ] || die "the default VPC has no subnet in a zone offering $INSTANCE_TYPE ($azs)"
+  ami="$(aws ssm get-parameter --region "$REGION" --name "$AMI_PARAM" --output text --query Parameter.Value)"
+  myip="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+  log "image $ami (Ubuntu 24.04), SSH allowed from $myip only"
+
+  [ -f "$STATE/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "$NAME" -f "$STATE/id_ed25519"
+  rm -f "$STATE/known_hosts"
+  [ "$(ec2 describe-key-pairs --filters "$TAG_FILTER" --query 'KeyPairs[0].KeyName')" = "$NAME" ] ||
+    ec2 import-key-pair --key-name "$NAME" --public-key-material "fileb://$STATE/id_ed25519.pub" \
+      --tag-specifications "$(tags key-pair)" >/dev/null
+  sg="$(security_group)"
+  if [ -z "$sg" ]; then
+    sg="$(ec2 create-security-group --group-name "$NAME" --description "amphora GPU test: SSH from one address" \
+      --vpc-id "$vpc" --tag-specifications "$(tags security-group)" --query GroupId)"
+  fi
+  ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port 22 --cidr "$myip/32" >/dev/null 2>&1 || true
+
+  # The machine powers itself off after HOURS, and powering off deletes it
+  # (InstanceInitiatedShutdownBehavior=terminate), disk included.
+  printf '#!/bin/sh\nshutdown -h +%s\n' "$((HOURS * 60))" >"$STATE/user-data"
+  # shellcheck disable=SC2054 # the commas are inside option values
+  local args=(--image-id "$ami" --instance-type "$INSTANCE_TYPE" --key-name "$NAME"
+    --security-group-ids "$sg" --instance-initiated-shutdown-behavior terminate
+    --metadata-options HttpTokens=required,HttpEndpoint=enabled
+    --block-device-mappings "DeviceName=/dev/sda1,Ebs={VolumeSize=$DISK_GB,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}"
+    --user-data "file://$STATE/user-data"
+    --tag-specifications "$(tags instance)" "$(tags volume)" --count 1)
+  for subnet in $subnets; do
+    # A dry run first: it checks permissions and the request without starting anything.
+    local out
+    out="$(ec2 run-instances "${args[@]}" --subnet-id "$subnet" --dry-run 2>&1 || true)"
+    grep -q DryRunOperation <<<"$out" || die "the launch request was refused: $out"
+    if id="$(ec2 run-instances "${args[@]}" --subnet-id "$subnet" --query 'Instances[0].InstanceId' 2>"$STATE/launch.err")"; then
+      break
+    fi
+    grep -q InsufficientInstanceCapacity "$STATE/launch.err" || die "launch failed: $(cat "$STATE/launch.err")"
+    log "no $INSTANCE_TYPE capacity in subnet $subnet; trying the next zone"; id=""
+  done
+  [ -n "$id" ] || die "no zone in $REGION had $INSTANCE_TYPE capacity; try later"
+  log "launched $id ($INSTANCE_TYPE); it deletes itself at $(date -u -d "+$HOURS hours" +%H:%M) UTC at the latest"
+  ec2 wait instance-running --instance-ids "$id"
+  local ip; ip="$(public_ip)"
+  local deadline=$((SECONDS + 300))
+  until ssh "${SSH_OPTS[@]}" "ubuntu@$ip" true 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || die "no SSH to $ip after 5 minutes (the machine is still running: aws.sh down)"
+    sleep 5
+  done
+  log "ready: ubuntu@$ip. Next: test/gpu/aws.sh run; afterwards: test/gpu/aws.sh down"
+}
+
+# --- run -----------------------------------------------------------------------
+
+run() {
+  local ip; ip="$(public_ip)" || true
+  [ -n "$ip" ] || die "no running machine (test/gpu/aws.sh up)"
+  if ! remote test -f suite.log; then
+    local ref; ref="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+    git -C "$REPO_ROOT" diff --quiet HEAD || log "uncommitted changes are NOT shipped; testing $ref"
+    git -C "$REPO_ROOT" bundle create "$STATE/src.bundle" HEAD 2>/dev/null
+    scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/aws-remote.sh" "$REPO_ROOT/go.mod" "ubuntu@$ip:"
+    log "starting the suite on $ip at $ref"
+    # Detached, so a dropped SSH connection does not stop it; `run` again
+    # only reattaches.
+    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=false AMPHORA_GPU_REGION=$REGION \
+      ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash aws-remote.sh >suite.log 2>&1 </dev/null &"
+  else
+    log "the suite was already started; following it"
+  fi
+  remote 'tail -n +1 -f suite.log & while [ ! -f suite.done ]; do sleep 10; done; sleep 1; kill $!'
+  mkdir -p "$STATE/evidence"
+  scp -q "${SSH_OPTS[@]}" "ubuntu@$ip:amphora-gpu/amphora-gpu-evidence-*.tar.gz" "$STATE/evidence/" ||
+    log "no evidence tarball to copy"
+  scp -q "${SSH_OPTS[@]}" "ubuntu@$ip:suite.log" "$STATE/evidence/suite-$(date -u +%Y%m%dT%H%M%SZ).log"
+  log "evidence in $STATE/evidence; the machine is still running: test/gpu/aws.sh down"
+}
+
+# --- down and status ---------------------------------------------------------
+
+down() {
+  local ids sg vols
+  ids="$(live_instances)"
+  if [ -n "$ids" ]; then
+    log "terminating $ids"
+    # shellcheck disable=SC2086 # one id per word
+    ec2 terminate-instances --instance-ids $ids >/dev/null
+    # shellcheck disable=SC2086
+    ec2 wait instance-terminated --instance-ids $ids
+  fi
+  sg="$(security_group)"
+  if [ -n "$sg" ]; then log "deleting security group $sg"; ec2 delete-security-group --group-id "$sg"; fi
+  if [ "$(ec2 describe-key-pairs --filters "$TAG_FILTER" --query 'KeyPairs[0].KeyName')" = "$NAME" ]; then
+    log "deleting key pair $NAME"; ec2 delete-key-pair --key-name "$NAME"
+  fi
+  vols="$(ec2 describe-volumes --filters "$TAG_FILTER" Name=status,Values=available --query 'Volumes[].VolumeId')"
+  for v in $vols; do log "deleting volume $v"; ec2 delete-volume --volume-id "$v"; done
+  status
+}
+
+status() {
+  local found=0 out
+  out="$(ec2 describe-instances --filters "$TAG_FILTER" \
+    --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,LaunchTime,PublicIpAddress]')"
+  out="$(grep -v terminated <<<"$out" || true)"
+  if [ -n "$out" ]; then echo "instances:"; echo "$out"; found=1; fi
+  out="$(security_group)"; if [ -n "$out" ]; then echo "security group: $out"; found=1; fi
+  out="$(ec2 describe-key-pairs --filters "$TAG_FILTER" --query 'KeyPairs[].KeyName')"
+  if [ -n "$out" ]; then echo "key pair: $out"; found=1; fi
+  out="$(ec2 describe-volumes --filters "$TAG_FILTER" --query 'Volumes[].[VolumeId,State]')"
+  if [ -n "$out" ]; then echo "volumes:"; echo "$out"; found=1; fi
+  [ "$found" = 1 ] || log "nothing of ours exists in $REGION"
+}
+
+case "${1:-}" in
+  up) up ;;
+  run) run ;;
+  ssh) remote ;;
+  down) down ;;
+  status) status ;;
+  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

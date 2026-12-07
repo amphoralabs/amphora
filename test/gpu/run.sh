@@ -132,9 +132,10 @@ EOF
     { result c03_hijack FAIL "the pool never had an idle pod"; return; }
   local idle; idle="$(kubectl get pausepool gpu-pool -n "$NS" -o jsonpath='{.status.pausePodNames[0]}')"
   # No args, env or volumes: a running pool pod cannot gain them. In gpu mode
-  # the server runs with its image's defaults, so set AMPHORA_HIJACK_SERVED_NAME
-  # to the model the image serves when started without arguments.
+  # the server runs with its image's defaults and serves the model it loads
+  # when started without arguments (Qwen/Qwen3-0.6B for vLLM v0.34.0).
   local served="${AMPHORA_HIJACK_SERVED_NAME:-}"
+  if gpu_mode; then served="${served:-Qwen/Qwen3-0.6B}"; fi
   GATE_EXTRA="${served:+, servedModelName: \"$served\"}" deploy hijack "$(gpu_resources)"
   if ! serve_within hijack hijack_to_serving; then
     result c03_hijack FAIL "not Serving within ${START_TIMEOUT}s (phase $(md_field hijack .status.phase))"
