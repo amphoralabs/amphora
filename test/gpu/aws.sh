@@ -4,7 +4,7 @@
 #
 #   test/gpu/aws.sh up       checks, then launches the machine
 #   test/gpu/aws.sh run      bootstrap.sh, run.sh and collect.sh on it; evidence copied back
-#   test/gpu/aws.sh ssh      a shell on it
+#   test/gpu/aws.sh ssh [cmd] a shell on it, or runs cmd there
 #   test/gpu/aws.sh down     terminates it, deletes its security group and key pair
 #   test/gpu/aws.sh status   what this script created that still exists
 #
@@ -157,6 +157,8 @@ run() {
     log "no evidence tarball to copy"
   scp -q "${SSH_OPTS[@]}" "ubuntu@$ip:suite.log" "$STATE/evidence/suite-$(date -u +%Y%m%dT%H%M%SZ).log"
   log "evidence in $STATE/evidence; the machine is still running: test/gpu/aws.sh down"
+  local rc; rc="$(remote cat suite.done)"
+  [ "$rc" = 0 ] || die "the suite failed (exit $rc)"
 }
 
 # --- down and status ---------------------------------------------------------
@@ -198,7 +200,7 @@ status() {
 case "${1:-}" in
   up) up ;;
   run) run ;;
-  ssh) remote ;;
+  ssh) remote "${@:2}" ;;
   down) down ;;
   status) status ;;
   *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;

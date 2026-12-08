@@ -323,6 +323,8 @@ ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and
   c08_residency c09_failures c10_audit)
 
 main() {
+  # A run that was stopped part-way can leave deployments holding the GPU.
+  kubectl delete modeldeployment,pausepool --all -n "$NS" --wait=true >/dev/null 2>&1 || true
   forward "$PROXY_PORT" svc/amphora-proxy 8080
   forward "$METRICS_PORT" deployment/amphora-proxy 9090
   canaries
