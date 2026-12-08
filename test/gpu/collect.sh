@@ -27,6 +27,8 @@ done
 if gpu_mode; then
   run nvidia-smi.txt host_nvidia_smi -q
   run gpu-operator.txt sh -c 'helm list -n gpu-operator; kubectl get pods -n gpu-operator -o wide'
+  # k3s crashes and restarts (each one also drops every port-forward).
+  run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
 fi
 cp -r "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
 (cd "$REPO_ROOT" && git rev-parse HEAD) >"$dir/commit.txt"

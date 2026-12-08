@@ -11,12 +11,20 @@ METRICS_PORT=19090
 
 # --- access through the proxy ----------------------------------------------
 
-forward() { # forward <local port> <target> <remote port>
-  kubectl port-forward -n amphora-system "$2" "$1:$3" >/dev/null 2>&1 &
+# forward <local port> <target> <remote port>: kept open for the whole run and
+# re-opened when it drops, as it does when the API server restarts.
+forward() {
+  while :; do kubectl port-forward -n amphora-system "$2" "$1:$3" >/dev/null 2>&1; sleep 1; done &
   FORWARDS="${FORWARDS:-} $!"
   wait_for 30 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" || die "port-forward to $2 failed"
 }
-cleanup() { for p in ${FORWARDS:-}; do kill "$p" 2>/dev/null || true; done; }
+cleanup() {
+  local p kids
+  for p in ${FORWARDS:-}; do
+    kids="$(pgrep -P "$p" || true)"
+    kill "$p" $kids 2>/dev/null || true
+  done
+}
 trap cleanup EXIT
 
 # ask <model> <prompt> [curl args...]: prints the HTTP status, the body goes to $OUT/last-response
