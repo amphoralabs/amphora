@@ -16,7 +16,8 @@ The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
   trailing punctuation (`any_of` allowed);
 - `contains`: the normalized answer contains the normalized `expected` (or one of `any_of`);
 - `regex`: the whole answer matches the RE2 pattern in `expected`;
-- `number`: the answer is a number within `tolerance` of `expected`;
+- `number`: the answer is a number within `tolerance` of `expected` (trailing punctuation such as
+  `42,` is ignored);
 - `json`: the answer (optionally in a ```` ``` ```` fence) is JSON containing `expected_json`: every
   expected field present and matching, arrays equal element by element, numbers within `tolerance`.
 

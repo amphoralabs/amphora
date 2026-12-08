@@ -190,10 +190,10 @@ func normalizeAnswer(s string) string {
 	}
 }
 
-// parseNumberAnswer reads a whole answer as one number; a trailing full
-// stop is allowed ("42.").
+// parseNumberAnswer reads a whole answer as one number; trailing sentence
+// punctuation is allowed ("42.", "42,", "42!").
 func parseNumberAnswer(s string) (float64, bool) {
-	s = strings.TrimSuffix(strings.TrimSpace(s), ".")
+	s = strings.TrimRight(strings.TrimSpace(s), ".!?,;:")
 	n, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, false
