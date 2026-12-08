@@ -34,6 +34,14 @@ kind cluster with the stub model server, to check the scripts themselves.
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100) with the GPU Operator's
 mixed strategy, and every model asks for one slice instead of a time-sliced share.
 
+## Last result
+
+On one NVIDIA L4 (AWS `g6.2xlarge`) with Ubuntu 24.04, k3s v1.34.13+k3s1, GPU Operator v26.7.3
+(driver 595.91.07), vLLM v0.34.0 and `Qwen/Qwen2.5-0.5B-Instruct`: `c01`-`c10` all PASS.
+`c02`, `c04`, `c05` and `c06` passed in a second run on the same machine, after the k3s server
+restarted during the first and closed the port-forwards they use (`run.sh` now re-opens them).
+A model took about 50 s from pod start to serving. `c11`-`c14` (MIG) have run only on kind so far.
+
 ## On a GPU machine
 
 Ubuntu 22.04 or 24.04, one NVIDIA GPU with 24 GB or more, root through sudo, Go (see `go.mod`) and
