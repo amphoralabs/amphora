@@ -334,7 +334,9 @@ func TestServingCertificateIsReloadedOnRotation(t *testing.T) {
 	writeFile(t, f.dir, "tls.crt", c)
 	writeFile(t, f.dir, "tls.key", k)
 
-	deadline := time.Now().Add(10 * time.Second)
+	// certwatcher adds its file watches asynchronously and otherwise re-reads
+	// the files every 10s, so a change it misses shows up only on that poll.
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		if serial() != before {
 			return
