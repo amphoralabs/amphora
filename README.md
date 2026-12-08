@@ -8,8 +8,10 @@ hardware, and it keeps tamper-evident proof of every decision. When it cannot de
 every check fails closed.
 
 > **Status: early development, not production-ready.** Everything below runs end to end on a real
-> Kubernetes cluster in CI, but only with a stub model server: it has not been validated on real
-> GPUs. See [known limitations](docs/limitations.md).
+> Kubernetes cluster in CI with a stub model server, and has passed the
+> [GPU validation suite](test/gpu/README.md) on one NVIDIA L4 with vLLM on a single-node cluster.
+> MIG, multi-node clusters and other GPUs are not validated yet. See
+> [known limitations](docs/limitations.md).
 
 ## What it does
 

@@ -1,7 +1,8 @@
 # Install
 
 > Early development, not production-ready. This is the path `make test-deploy` exercises on a
-> single-node kind cluster with a stub model; it has not been run on real GPUs or a multi-node cluster.
+> single-node kind cluster with a stub model, and that `test/gpu/` installs on a single-node k3s cluster
+> with one NVIDIA L4 and vLLM. It has not been run on a multi-node cluster or with MIG.
 > The newest pre-release, `v0.1.0-alpha.3`, predates most of what these docs describe (signed images
 > and model files, the audit record, the pod gate, checkers, safe replacement and gradual rollout).
 > Until the next pre-release, build the images from `main` with the `Dockerfile*` files in the repository root

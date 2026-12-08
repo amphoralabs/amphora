@@ -3,9 +3,13 @@
 What Amphora does not do, or does only partly, today.
 
 
-- **No real-GPU validation.** The e2e uses a stub model server and maps the `nvidia`
-  RuntimeClass to `runc`. MIG, time-slicing, and vLLM behavior are untested.
-- **GPU allocation is opt-in and unvalidated on real hardware.** `spec.resources` on `ModelDeployment`
+- **Validated on one GPU only.** The [GPU validation suite](../test/gpu/README.md) has passed all ten
+  of its checks on one NVIDIA L4, time-sliced into four shares, on a single-node k3s cluster with vLLM
+  (four of the checks in a second run, after the k3s server restarted during the first). It has not
+  run with MIG (checks `c11`-`c14` exist and pass only on kind), on a multi-node cluster, or with other
+  GPUs, model servers or models. The CI e2e uses a stub model server and maps the `nvidia`
+  RuntimeClass to `runc`.
+- **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
   `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
   Without it the pods request nothing, `gpuFraction` is placement policy only, and the admission
@@ -13,7 +17,8 @@ What Amphora does not do, or does only partly, today.
   when the resources are identical; otherwise it cold-creates. Set requests equal to limits (and
   cpu and memory) for Guaranteed QoS. A pod the kubelet rejects (resource unavailable) is kept 30s
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
-  Tested with a fake extended resource on envtest only; no real GPU or device plugin was involved.
+  `nvidia.com/gpu` has been used with the NVIDIA device plugin on a real GPU (time-slicing); MIG
+  resource names only with a fake extended resource on envtest.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them
@@ -81,4 +86,5 @@ What Amphora does not do, or does only partly, today.
   main e2e mints its own certificates.
 - The shipped install (`config/samples/podtls`: manager, proxy, webhook, PKI, TLS sidecar) is
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
-  with no real GPU. Every tagged release repeats that install against its published images.
+  with no real GPU. Every tagged release repeats that install against its published images. The GPU
+  validation suite installs the same manifests, with test settings, on k3s with a real GPU.
