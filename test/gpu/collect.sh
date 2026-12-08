@@ -21,11 +21,18 @@ run pods.yaml kubectl get pods -n "$NS" -o yaml
 run events.txt kubectl get events -A --sort-by=.lastTimestamp
 run manager.log kubectl logs -n amphora-system deployment/amphora-controller-manager --tail=-1
 run proxy.log kubectl logs -n amphora-system deployment/amphora-proxy --tail=-1
-for pod in $(kubectl get pods -n "$NS" -o name 2>/dev/null); do
-  run "logs-${pod#pod/}.txt" kubectl logs -n "$NS" "$pod" --all-containers --tail=500
+for ns in "$NS" "$NS_B"; do
+  for pod in $(kubectl get pods -n "$ns" -o name 2>/dev/null); do
+    run "logs-$ns-${pod#pod/}.txt" kubectl logs -n "$ns" "$pod" --all-containers --tail=500
+  done
 done
 if gpu_mode; then
   run nvidia-smi.txt host_nvidia_smi -q
+  if mig_mode; then
+    run mig-devices.txt host_nvidia_smi -L
+    run mig-instances.txt sh -c 'if command -v nvidia-smi >/dev/null; then sudo nvidia-smi mig -lgi
+      else sudo chroot /run/nvidia/driver nvidia-smi mig -lgi; fi'
+  fi
   run gpu-operator.txt sh -c 'helm list -n gpu-operator; kubectl get pods -n gpu-operator -o wide'
   # k3s crashes and restarts (each one also drops every port-forward).
   run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"

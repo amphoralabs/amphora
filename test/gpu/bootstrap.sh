@@ -25,6 +25,8 @@ SYSTEM_NS=amphora-system
 
 # --- cluster ---------------------------------------------------------------
 
+mig_slices_ready() { local n; n="$(gpu_allocatable)"; [ "${n:-0}" -ge 2 ]; }
+
 cluster_gpu() {
   if ! command -v k3s >/dev/null; then
     log "installing k3s $K3S_VERSION"
@@ -51,17 +53,30 @@ data:
 EOF
   helm repo add nvidia https://helm.ngc.nvidia.com/nvidia >/dev/null 2>&1 || true
   helm repo update nvidia >/dev/null
+  # Either time-slicing the whole GPU, or MIG slices with each slice its own
+  # resource (mixed strategy). Enabling MIG mode needs a reboot on a cloud VM;
+  # mig-host.sh does that before this runs, the reboot here is a fallback.
+  local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
+  if mig_mode; then
+    sharing=(--set mig.strategy=mixed --set 'migManager.env[0].name=WITH_REBOOT'
+      --set-string 'migManager.env[0].value=true')
+  fi
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
   # On k3s only the socket is set: the toolkit adds its runtime through the
   # drop-in directory k3s's containerd config imports.
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
-    --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" \
-    --set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any \
+    --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" "${sharing[@]}" \
     --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
     --wait --timeout 20m
   local node; node="$(node_name)"
-  wait_for 600 sh -c "kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'" ||
-    die "the node does not offer $GPU_SHARES nvidia.com/gpu shares"
+  if mig_mode; then
+    kubectl label node "$node" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" \
+      amphora.amphora.sh/gpu-mig-capable=true >/dev/null
+    wait_for 900 mig_slices_ready || die "the node does not offer at least two $(gpu_resource) slices"
+  else
+    wait_for 600 sh -c "kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'" ||
+      die "the node does not offer $GPU_SHARES nvidia.com/gpu shares"
+  fi
   local mib
   mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
   kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
@@ -95,6 +110,10 @@ cluster_kind() {
     "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
   fi
   kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
+  # In MIG mode the node stands in for an 80 GB card, so c14's rollout fits beside two regulated models.
+  if mig_mode; then
+    kubectl label node --all --overwrite amphora.amphora.sh/gpu-mig-capable=true amphora.amphora.sh/gpu-vram-mb=81920
+  fi
   printf 'apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: runc\n' |
     kubectl apply -f -
   log "building images from this checkout"
@@ -323,21 +342,22 @@ EOF
   kubectl wait -n "$SYSTEM_NS" --for=condition=Available deployment --all --timeout=300s >/dev/null
 }
 
-tenant() {
-  kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  sed "s/NAMESPACE/$NS/g" "$REPO_ROOT/config/podtls/tenant/serving-certificate.yaml" | kubectl apply -n "$NS" -f - >/dev/null
-  kubectl apply -n "$NS" -f "$REPO_ROOT/config/podtls/tenant/model-pod-ingress-tls.yaml" >/dev/null
+tenant() { # tenant <namespace>: serving certificate, ingress policy and the model store
+  local ns="$1" pv="amphora-gpu-models-$1"
+  kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  sed "s/NAMESPACE/$ns/g" "$REPO_ROOT/config/podtls/tenant/serving-certificate.yaml" | kubectl apply -n "$ns" -f - >/dev/null
+  kubectl apply -n "$ns" -f "$REPO_ROOT/config/podtls/tenant/model-pod-ingress-tls.yaml" >/dev/null
   # The model files, read-only, on the one node.
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: PersistentVolume
-metadata: {name: amphora-gpu-models}
+metadata: {name: $pv}
 spec:
   capacity: {storage: 50Gi}
   accessModes: [ReadOnlyMany]
   persistentVolumeReclaimPolicy: Retain
   storageClassName: ""
-  claimRef: {namespace: $NS, name: model-store}
+  claimRef: {namespace: $ns, name: model-store}
   local: {path: $MODELS_DIR}
   nodeAffinity:
     required:
@@ -346,13 +366,18 @@ spec:
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: {name: model-store, namespace: $NS}
+metadata: {name: model-store, namespace: $ns}
 spec:
   accessModes: [ReadOnlyMany]
   storageClassName: ""
-  volumeName: amphora-gpu-models
+  volumeName: $pv
   resources: {requests: {storage: 50Gi}}
 EOF
+}
+
+tenants() {
+  tenant "$NS"
+  if mig_mode; then tenant "$NS_B"; fi
   # Admission is served by the manager; wait until it answers.
   cat >"$STATE/admission-probe.yaml" <<EOF
 apiVersion: amphora.amphora.sh/v1alpha1
@@ -373,7 +398,7 @@ main() {
   cert_manager
   minio
   amphora
-  tenant
+  tenants
   log "ready: run test/gpu/run.sh with the same AMPHORA_GPU_MODE"
 }
 

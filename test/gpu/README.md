@@ -10,6 +10,8 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
+| `azure.sh` | The same on Azure, for an A100 with MIG (below). |
+| `mig-host.sh` | Run by `azure.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
 | Check | What it shows |
 |---|---|
@@ -23,6 +25,14 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c08_residency` | Relabelling the node out of the allowed region stops the model; restoring it brings it back. |
 | `c09_failures` | A model asking for more GPUs than exist, or given too little GPU memory, never goes live; the serving model is unaffected. |
 | `c10_audit` | `amphora-audit verify` and `report` on the record the run produced. |
+| `c11_mig_slices` | MIG mode is on and the node offers at least two `nvidia.com/mig-1g.10gb` slices. |
+| `c12_mig_tenants` | Two tenants (`team-a`, `team-b`) each serve a `RegulatedMultiTenant` model on a slice; inside each pod `nvidia-smi` sees exactly one MIG device, and not the same one. |
+| `c13_mig_tenancy_rules` | A `TrustedMultiTenant` model is not placed beside the regulated ones; a `RegulatedMultiTenant` model without `gpuFraction` is refused at admission. |
+| `c14_mig_release` | A new version of a regulated model is rolled out gradually onto its own slice and answers through the proxy. |
+
+`c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP). In MIG mode the GPU is split into
+`AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100) with the GPU Operator's
+mixed strategy, and every model asks for one slice instead of a time-sliced share.
 
 ## On a GPU machine
 
@@ -67,6 +77,28 @@ off after `AMPHORA_AWS_HOURS` (default 4), which deletes it and its disk even if
 the security group and key pair cost nothing but are left until `down`. `run` survives a dropped
 connection: run it again to reattach.
 
+## On Azure (MIG)
+
+`azure.sh` creates one `Standard_NC24ads_A100_v4` (one A100 80 GB) with Ubuntu 24.04 in its own resource
+group (`AMPHORA_AZURE_GROUP`, default `amphora-gpu-test`). With `AMPHORA_GPU_MIG=true`, `up` installs
+Ubuntu's NVIDIA server driver and turns MIG mode on before the cluster exists, and fails at once if the
+VM cannot enable MIG. It uses the Azure CLI's login; a login with Contributor on that resource group
+only is enough (the quota check then needs read access to the subscription, or is skipped). Needs a
+"Standard NCADS_A100_v4 Family" quota of at least 24 vCPUs in the region.
+
+```bash
+export AMPHORA_AZURE_REGION=<region> AMPHORA_GPU_MIG=true
+test/gpu/azure.sh up       # checks the size, quota and login, creates the VM, turns MIG on
+test/gpu/azure.sh run      # ships the checked-out commit, runs the suite, copies evidence to bin/gpu-azure/evidence
+test/gpu/azure.sh down     # deletes the resource group and everything in it
+test/gpu/azure.sh status   # anything still left
+```
+
+A shutdown from inside an Azure VM does not stop its billing, so instead Azure's auto-shutdown
+deallocates the VM `AMPHORA_AZURE_HOURS` (default 4) after `up`; only the disk is left until `down`.
+The VM is created with Trusted Launch and Secure Boot off, so the driver loads; set
+`AMPHORA_AZURE_SECURITY_TYPE=Standard` where the size does not support Trusted Launch.
+
 ## Dry run on kind
 
 Needs Docker, Go and Python 3. Uses its own cluster (`amphora-gpu-dryrun`) and kubeconfig, and the
@@ -77,3 +109,6 @@ export AMPHORA_GPU_MODE=kind AMPHORA_GPU_STATE=$PWD/bin/gpu-dryrun
 test/gpu/bootstrap.sh && test/gpu/run.sh
 kind delete cluster --name amphora-gpu-dryrun
 ```
+
+With `AMPHORA_GPU_MIG=true` the node is only labelled MIG-capable, so `c12`-`c14` check placement,
+admission and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.

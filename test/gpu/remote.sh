@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs on the machine aws.sh launched: installs Go (the version in go.mod,
+# Runs on the machine aws.sh or azure.sh launched: installs Go (the version in go.mod,
 # checksum-verified), clones the shipped commit and runs the suite. Writes
 # ~/suite.done when it ends, however it ends.
 set -euo pipefail

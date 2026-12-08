@@ -14,6 +14,12 @@ OUT="${AMPHORA_GPU_OUT:-$STATE/results}"
 KIND_CLUSTER="${AMPHORA_GPU_KIND_CLUSTER:-amphora-gpu-dryrun}"
 NS="${AMPHORA_GPU_NAMESPACE:-team-a}"
 REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
+# true: the GPU is split into MIG slices of MIG_PROFILE (an A100 or H100), and
+# checks c11-c14 run, with a second tenant in NS_B. In kind mode the node is
+# only labelled MIG-capable, so the placement and admission rules still run.
+MIG="${AMPHORA_GPU_MIG:-false}"
+MIG_PROFILE="${AMPHORA_GPU_MIG_PROFILE:-1g.10gb}"
+NS_B="${AMPHORA_GPU_NAMESPACE_B:-team-b}"
 
 # Images. With AMPHORA_TAG set (gpu mode only) the Amphora images are pulled
 # from REGISTRY at TAG; otherwise they are built from this checkout.
@@ -30,6 +36,15 @@ log() { printf '%s  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }
 
 gpu_mode() { [ "$MODE" = gpu ]; }
+mig_mode() { [ "$MIG" = true ]; }
+
+# The extended resource a model pod asks for: a whole (time-sliced) GPU, or one MIG slice.
+gpu_resource() { if mig_mode; then echo "nvidia.com/mig-$MIG_PROFILE"; else echo nvidia.com/gpu; fi; }
+# How many of them the node offers.
+gpu_allocatable() {
+  local r; r="$(gpu_resource)"
+  kubectl get node "$(node_name)" -o jsonpath="{.status.allocatable.${r//./\\.}}"
+}
 
 image() { # image <component>: the Amphora image reference for this mode
   local suffix="" name="$1"

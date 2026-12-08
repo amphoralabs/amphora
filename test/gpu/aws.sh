@@ -142,12 +142,12 @@ run() {
     local ref; ref="$(git -C "$REPO_ROOT" rev-parse HEAD)"
     git -C "$REPO_ROOT" diff --quiet HEAD || log "uncommitted changes are NOT shipped; testing $ref"
     git -C "$REPO_ROOT" bundle create "$STATE/src.bundle" HEAD 2>/dev/null
-    scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/aws-remote.sh" "$REPO_ROOT/go.mod" "ubuntu@$ip:"
+    scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/remote.sh" "$REPO_ROOT/go.mod" "ubuntu@$ip:"
     log "starting the suite on $ip at $ref"
     # Detached, so a dropped SSH connection does not stop it; `run` again
     # only reattaches.
     remote "nohup env AMPHORA_DRIVER_PREINSTALLED=false AMPHORA_GPU_REGION=$REGION \
-      ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash aws-remote.sh >suite.log 2>&1 </dev/null &"
+      ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
     log "the suite was already started; following it"
   fi
