@@ -22,6 +22,7 @@ cleanup() {
   local p kids
   for p in ${FORWARDS:-}; do
     kids="$(pgrep -P "$p" || true)"
+    # shellcheck disable=SC2086 # $kids is a list of process IDs
     kill "$p" $kids 2>/dev/null || true
   done
 }
@@ -219,7 +220,7 @@ c06_identity_and_streaming() {
   local problems=""
   [ "$no_cert" = 401 ] || problems="$problems no certificate got $no_cert;"
   [ "$other" = 403 ] || problems="$problems another tenant's model got $other;"
-  kubectl get pod "$pod" -n "$NS" -o jsonpath='{.spec.containers[*].name}' | grep -qw amphora-tls ||
+  grep -qw amphora-tls <<<"$(kubectl get pod "$pod" -n "$NS" -o jsonpath='{.spec.containers[*].name}')" ||
     problems="$problems no TLS sidecar on $pod;"
   if gpu_mode; then
     curl -sS -N --max-time 60 --cacert "$PKI/ca.crt" --cert "$PKI/team-a.crt" --key "$PKI/team-a.key" \
@@ -251,13 +252,13 @@ ensure_llm() {
 
 c07_model_files() {
   undeploy llm signed tampered
-  local args='["--model", "/models", "--served-model-name", "signed", "--gpu-memory-utilization", "0.35", "--max-model-len", "2048", "--enforce-eager"]'
-  deploy signed "$(model_files_spec qwen)" "args: $args" "env: [{name: HF_HUB_OFFLINE, value: \"1\"}]" "$(gpu_resources)"
+  local signed_args='["--model", "/models", "--served-model-name", "signed", "--gpu-memory-utilization", "0.35", "--max-model-len", "2048", "--enforce-eager"]'
+  deploy signed "$(model_files_spec qwen)" "args: $signed_args" "env: [{name: HF_HUB_OFFLINE, value: \"1\"}]" "$(gpu_resources)"
   if ! serve_within signed model_files_to_serving; then
     result c07_model_files FAIL "signed files: not Serving (phase $(md_field signed .status.phase))"; return
   fi
   undeploy signed
-  deploy tampered "$(model_files_spec tampered)" "args: ${args/signed/tampered}" "$(gpu_resources)"
+  deploy tampered "$(model_files_spec tampered)" "args: ${signed_args/signed/tampered}" "$(gpu_resources)"
   if wait_for 300 phase_is tampered Rejected; then
     result c07_model_files PASS "signed files served; one changed byte rejected ($(md_field tampered '.status.conditions[?(@.type=="ModelFilesVerified")].reason'))"
   else

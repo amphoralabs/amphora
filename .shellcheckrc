@@ -1,0 +1,3 @@
+# Follow `source` relative to the script, so lib.sh is checked from any working directory.
+source-path=SCRIPTDIR
+external-sources=true

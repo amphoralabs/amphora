@@ -45,6 +45,7 @@ SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKno
 group_exists() { [ "$(az group exists -n "$GROUP" -o tsv)" = true ]; }
 vm_exists() { group_exists && az vm show -g "$GROUP" -n "$VM" -o none 2>/dev/null; }
 public_ip() { vm_exists && az vm show -d -g "$GROUP" -n "$VM" --query publicIps -o tsv; }
+# shellcheck disable=SC2029 # the arguments are a command for the remote shell
 remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no VM"; ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" "$@"; }
 
 wait_ssh() {

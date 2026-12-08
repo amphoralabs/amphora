@@ -165,6 +165,10 @@ lint: golangci-lint ## Run golangci-lint linter & yamllint
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 	$(GOLANGCI_LINT) run --fix
 
+.PHONY: shellcheck
+shellcheck: ## Run shellcheck on every tracked shell script (settings in .shellcheckrc).
+	git ls-files -z '*.sh' | xargs -0 shellcheck
+
 ##@ Build
 
 .PHONY: build
