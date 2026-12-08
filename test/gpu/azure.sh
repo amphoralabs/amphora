@@ -64,18 +64,24 @@ preflight() {
   log "Azure identity: $who; region $REGION; resource group $GROUP"
   ! vm_exists || die "a VM already exists (test/gpu/azure.sh status)"
   # Subscription-wide reads: a login limited to the resource group may not have them.
+  # (-o tsv prints each element of a list on its own line, so they are joined for read.)
   if sku="$(az vm list-skus -l "$REGION" --size "$SIZE" --resource-type virtualMachines \
-    --query "[?name=='$SIZE'] | [0].[family, capabilities[?name=='vCPUs'].value | [0], length(restrictions)]" -o tsv 2>/dev/null)"; then
+    --query "[?name=='$SIZE'] | [0].[family, capabilities[?name=='vCPUs'].value | [0], length(restrictions)]" -o tsv |
+    paste -sd ' ')"; then
     [ -n "$sku" ] || die "$SIZE is not offered in $REGION"
     read -r family vcpus restricted <<<"$sku"
     [ "$restricted" = 0 ] || die "$SIZE is restricted in $REGION for this subscription"
-    if usage="$(az vm list-usage -l "$REGION" --query "[?name.value=='$family'] | [0].[currentValue, limit]" -o tsv)" &&
-      [ -n "$usage" ]; then
+    # The size's family and all VMs in the region each have their own vCPU limit.
+    local q
+    for q in "$family" cores; do
+      usage="$(az vm list-usage -l "$REGION" --query "[?name.value=='$q'] | [0].[currentValue, limit]" -o tsv |
+        paste -sd ' ')" || continue
+      [ -n "$usage" ] || continue
       read -r used limit <<<"$usage"
       [ $((limit - used)) -ge "$vcpus" ] ||
-        die "the $family quota in $REGION has $((limit - used)) of $limit vCPUs free; $SIZE needs $vcpus"
-      log "$family quota: $used of $limit vCPUs in use; $SIZE needs $vcpus"
-    fi
+        die "the $q quota in $REGION has $((limit - used)) of $limit vCPUs free; $SIZE needs $vcpus"
+      log "$q quota: $used of $limit vCPUs in use; $SIZE needs $vcpus"
+    done
   else
     log "could not read the VM sizes or quota (permission?); continuing"
   fi
@@ -104,6 +110,12 @@ up() {
   [ -f "$STATE/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "$VM" -f "$STATE/id_ed25519"
   rm -f "$STATE/known_hosts"
 
+  # A new subscription has none of these registered; registering is free and idempotent.
+  local p
+  for p in Microsoft.Compute Microsoft.Network Microsoft.DevTestLab; do
+    [ "$(az provider show -n "$p" --query registrationState -o tsv)" = Registered ] ||
+      az provider register -n "$p" --wait || die "could not register $p (needs rights on the subscription)"
+  done
   az group create -n "$GROUP" -l "$REGION" --tags amphora-gpu-test=true -o none
   az network nsg create -g "$GROUP" -n "$VM-nsg" --tags amphora-gpu-test=true -o none
   az network nsg rule create -g "$GROUP" --nsg-name "$VM-nsg" -n ssh-from-one-address --priority 100 \
