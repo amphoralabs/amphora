@@ -39,7 +39,7 @@ ask() {
 
 # --- deployments -------------------------------------------------------------
 
-gpu_resources() { if gpu_mode; then echo "resources: {limits: {nvidia.com/gpu: \"${1:-1}\"}}"; fi; }
+gpu_resources() { if gpu_mode; then echo "resources: {limits: {$(gpu_resource): \"${1:-1}\"}}"; fi; }
 
 # server_args <name> [gpu memory share] [extra args...]: vLLM's arguments, as a YAML list
 server_args() {
@@ -49,7 +49,8 @@ server_args() {
   printf '[%s]' "$(printf '"%s",' "${args[@]}" | sed 's/,$//')"
 }
 
-# deploy <name> <extra spec YAML lines...>: a deployment of the model server with the gate on
+# deploy <name> <extra spec YAML lines...>: a deployment of the model server with the gate on.
+# TENANCY sets its tenancyClass, SPEC_EXTRA adds one more spec line (both optional).
 deploy() {
   local name="$1"; shift
   {
@@ -59,11 +60,11 @@ kind: ModelDeployment
 metadata: {name: $name, namespace: $NS}
 spec:
   image: $(model_image)
-  tenancyClass: SingleTenant
+  tenancyClass: ${TENANCY:-SingleTenant}
   allowedRegions: [$REGION]
   evalGate: {enabled: true, canaryConfigMapRef: canaries, canaryTimeoutMillis: 60000${GATE_EXTRA:-}}
 EOF
-    for line in "$@"; do echo "  $line"; done
+    for line in "$@" ${SPEC_EXTRA:+"$SPEC_EXTRA"}; do echo "  $line"; done
   } | kubectl apply -f - >/dev/null
 }
 
@@ -98,12 +99,11 @@ canaries() {
 
 c01_gpu() {
   gpu_mode || { result c01_gpu SKIP "no GPU in kind mode"; return; }
-  local shares
-  shares="$(kubectl get node "$(node_name)" -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')"
+  local shares; shares="$(gpu_allocatable)"
   if kubectl get runtimeclass nvidia >/dev/null 2>&1 && [ "${shares:-0}" -ge 2 ]; then
-    result c01_gpu PASS "RuntimeClass nvidia, $shares nvidia.com/gpu shares"
+    result c01_gpu PASS "RuntimeClass nvidia, $shares $(gpu_resource)"
   else
-    result c01_gpu FAIL "RuntimeClass or GPU shares missing (shares=${shares:-none})"
+    result c01_gpu FAIL "RuntimeClass or $(gpu_resource) missing (${shares:-none})"
   fi
 }
 
@@ -327,12 +327,110 @@ c10_audit() {
   fi
 }
 
+# --- MIG (AMPHORA_GPU_MIG=true) ----------------------------------------------
+
+# mig_uuids <namespace> <pod>: the MIG devices the model container can see, one per line
+mig_uuids() { kubectl exec -n "$1" "$2" -c model -- nvidia-smi -L 2>/dev/null | grep -o 'MIG-[0-9a-f-]*' || true; }
+
+regulated() { # regulated <namespace> <name>: a RegulatedMultiTenant deployment on one MIG slice
+  NS="$1" TENANCY=RegulatedMultiTenant SPEC_EXTRA="gpuFraction: $MIG_PROFILE" deploy_server "$2"
+}
+
+c11_mig_slices() {
+  mig_mode || { result c11_mig_slices SKIP "not a MIG run (AMPHORA_GPU_MIG)"; return; }
+  gpu_mode || { result c11_mig_slices SKIP "no GPU in kind mode"; return; }
+  local mode slices
+  mode="$(host_nvidia_smi --query-gpu=mig.mode.current --format=csv,noheader | head -1 | tr -d ' ')"
+  host_nvidia_smi -L >"$OUT/c11-nvidia-smi.txt" 2>&1 || true
+  slices="$(gpu_allocatable)"
+  if [ "$mode" = Enabled ] && [ "${slices:-0}" -ge 2 ]; then
+    result c11_mig_slices PASS "MIG mode $mode; the node offers $slices $(gpu_resource)"
+  else
+    result c11_mig_slices FAIL "MIG mode ${mode:-unknown}; $(gpu_resource): ${slices:-none}"
+  fi
+}
+
+# Two tenants, each with a RegulatedMultiTenant model on its own slice.
+c12_mig_tenants() {
+  mig_mode || { result c12_mig_tenants SKIP "not a MIG run (AMPHORA_GPU_MIG)"; return; }
+  # A SingleTenant model owns the whole node; the regulated ones need it free.
+  kubectl delete modeldeployment,pausepool --all -n "$NS" --wait=true >/dev/null 2>&1 || true
+  NS="$NS_B" canaries
+  regulated "$NS" reg-a
+  regulated "$NS_B" reg-b
+  if ! serve_within reg-a regulated_to_serving || ! NS="$NS_B" serve_within reg-b regulated_to_serving; then
+    result c12_mig_tenants FAIL "not both Serving within ${START_TIMEOUT}s ($NS: $(md_field reg-a .status.phase), \
+$NS_B: $(NS="$NS_B" md_field reg-b .status.phase))"; return
+  fi
+  if ! gpu_mode; then result c12_mig_tenants PASS "both Serving (slices not checked in kind mode)"; return; fi
+  local a b
+  a="$(mig_uuids "$NS" "$(md_field reg-a .status.activePod)")"
+  b="$(mig_uuids "$NS_B" "$(NS="$NS_B" md_field reg-b .status.activePod)")"
+  printf '%s:\n%s\n%s:\n%s\n' "$NS" "$a" "$NS_B" "$b" >"$OUT/c12-mig-devices.txt"
+  if [ "$(wc -l <<<"$a")" = 1 ] && [ "$(wc -l <<<"$b")" = 1 ] && [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]; then
+    result c12_mig_tenants PASS "$NS and $NS_B each see only their own slice ($a, $b)"
+  else
+    result c12_mig_tenants FAIL "each pod must see exactly one MIG device, not the same one (see c12-mig-devices.txt)"
+  fi
+}
+
+c13_mig_tenancy_rules() {
+  mig_mode || { result c13_mig_tenancy_rules SKIP "not a MIG run (AMPHORA_GPU_MIG)"; return; }
+  phase_is reg-a Serving || { result c13_mig_tenancy_rules FAIL "reg-a is not Serving (c12)"; return; }
+  local problems=""
+  # A TrustedMultiTenant model never shares a node with RegulatedMultiTenant ones.
+  TENANCY=TrustedMultiTenant SPEC_EXTRA="gpuFraction: $MIG_PROFILE" deploy_server trusted
+  sleep 90
+  phase_is trusted Serving && problems="$problems a TrustedMultiTenant model is Serving beside regulated ones;"
+  local trusted_state; trusted_state="$(md_field trusted .status.phase)"
+  undeploy trusted
+  # A RegulatedMultiTenant model without a MIG slice is refused at admission.
+  local out
+  if out="$(TENANCY=RegulatedMultiTenant deploy_server noslice 2>&1)"; then
+    problems="$problems a RegulatedMultiTenant model without gpuFraction was admitted;"
+    undeploy noslice
+  fi
+  echo "$out" >"$OUT/c13-admission.txt"
+  phase_is reg-a Serving || problems="$problems reg-a stopped serving;"
+  if [ -z "$problems" ]; then
+    result c13_mig_tenancy_rules PASS "trusted beside regulated: $trusted_state; regulated without a slice: refused"
+  else
+    result c13_mig_tenancy_rules FAIL "$problems"
+  fi
+}
+
+# A new version of a regulated model, released through a gradual rollout.
+c14_mig_release() {
+  mig_mode || { result c14_mig_release SKIP "not a MIG run (AMPHORA_GPU_MIG)"; return; }
+  phase_is reg-a Serving || { result c14_mig_release FAIL "reg-a is not Serving (c12)"; return; }
+  local old start=$SECONDS
+  old="$(md_field reg-a .status.activePod)"
+  kubectl patch modeldeployment reg-a -n "$NS" --type merge -p \
+    "{\"spec\": {\"rollout\": {\"steps\": [50], \"stepSeconds\": 30}, \"args\": $(server_args reg-a 0.35 --max-num-seqs 32)}}" >/dev/null
+  if ! wait_for $((START_TIMEOUT + 180)) serving_pod_is_not reg-a "$old"; then
+    result c14_mig_release FAIL "the new version did not take over (phase $(md_field reg-a .status.phase))"; return
+  fi
+  timing regulated_release_to_switch $((SECONDS - start))
+  local pod code; pod="$(md_field reg-a .status.activePod)"
+  code="$(ask reg-a '2+2=')"
+  if [ "$code" != 200 ]; then result c14_mig_release FAIL "request through the proxy: HTTP $code"; return; fi
+  if gpu_mode && [ "$(mig_uuids "$NS" "$pod" | wc -l)" != 1 ]; then
+    result c14_mig_release FAIL "the new version does not see exactly one MIG device"; return
+  fi
+  local where=""; if gpu_mode; then where=" on its own slice"; fi
+  result c14_mig_release PASS "rolled out to $pod$where; old version $old removed"
+  undeploy reg-a
+  NS="$NS_B" undeploy reg-b
+}
+
 ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
-  c08_residency c09_failures c10_audit)
+  c08_residency c09_failures c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
 
 main() {
   # A run that was stopped part-way can leave deployments holding the GPU.
-  kubectl delete modeldeployment,pausepool --all -n "$NS" --wait=true >/dev/null 2>&1 || true
+  for ns in "$NS" "$NS_B"; do
+    kubectl delete modeldeployment,pausepool --all -n "$ns" --wait=true >/dev/null 2>&1 || true
+  done
   forward "$PROXY_PORT" svc/amphora-proxy 8080
   forward "$METRICS_PORT" deployment/amphora-proxy 9090
   canaries
