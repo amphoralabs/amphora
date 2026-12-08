@@ -67,7 +67,7 @@ EOF
   kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
     "topology.kubernetes.io/region=$REGION"
   if [ -z "$TAG" ]; then
-    command -v docker >/dev/null || sudo apt-get install -y -qq docker.io docker-buildx >/dev/null
+    command -v docker >/dev/null || apt_install docker.io docker-buildx
     build_images "sudo k3s ctr -n k8s.io images import -"
   fi
 }
@@ -110,9 +110,12 @@ cluster_kind() {
 
 # --- tools, model files and keys --------------------------------------------
 
+# A fresh cloud image may not have the package lists for every component yet.
+apt_install() { sudo apt-get update -qq && sudo apt-get install -y -qq "$@" >/dev/null; }
+
 tools() {
   if [ ! -x "$VENV/bin/model_signing" ]; then
-    if gpu_mode; then sudo apt-get install -y -qq python3-venv python3-pip >/dev/null; fi
+    if gpu_mode; then apt_install python3-venv python3-pip; fi
     if ! python3 -m venv "$VENV" 2>/dev/null; then
       # No ensurepip here: an empty venv, given its own pip by the system one.
       rm -rf "$VENV"; python3 -m venv --without-pip "$VENV"
@@ -133,8 +136,9 @@ model_files() {
   mkdir -p "$stage"
   if [ ! -d "$stage/qwen" ]; then
     if gpu_mode; then
-      "$VENV/bin/hf" download "$HF_MODEL" --local-dir "$stage/qwen" --exclude '*.md' '.gitattributes'
+      "$VENV/bin/hf" download "$HF_MODEL" --local-dir "$stage/qwen" --exclude '*.md' --exclude '.gitattributes'
       rm -rf "$stage/qwen/.cache"
+      [ -f "$stage/qwen/config.json" ] || { rm -rf "$stage/qwen"; die "$HF_MODEL downloaded without a config.json"; }
     else
       mkdir -p "$stage/qwen"
       echo '{"model_type": "stub"}' >"$stage/qwen/config.json"
