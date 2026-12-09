@@ -161,8 +161,8 @@ data:
  {"op":"add","path":"/spec/template/spec/volumes/-",
   "value":{"name":"model-signing","configMap":{"name":"amphora-model-signing"}}}
 ]`)
-		kubectl("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
-		waitForAdmission()
+		// Only a manager with the key admits modelFiles.
+		waitForManagerRestart(modelDeploymentWithFiles("admission-warmup-files", "models/good", "models/good.sig"))
 	})
 
 	AfterAll(func() {
@@ -170,9 +170,8 @@ data:
 		_, _ = kubectlTry(verbDelete, kindMD, "e2e-files-good", "e2e-files-bad", "-n", nsDefault,
 			"--ignore-not-found", "--timeout=120s")
 		_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
-		_, _ = kubectlTry("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
 		// Specs in other containers may run next and create through the webhook.
-		waitForAdmission()
+		waitForManagerRestart(modelDeployment("admission-warmup"))
 		_, _ = kubectlTry(verbDelete, "configmap", modelSigningCM, "-n", systemNS, "--ignore-not-found")
 		_, _ = kubectlTry(verbDelete, "pvc", modelClaim, "-n", nsDefault, "--ignore-not-found")
 		_, _ = kubectlTry(verbDelete, "pv", modelPV, "--ignore-not-found")

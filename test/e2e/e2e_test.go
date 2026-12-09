@@ -313,15 +313,43 @@ func hijackedPods(md string) int {
 // up, and with failurePolicy Fail that fails every create.
 func waitForAdmission() {
 	GinkgoHelper()
+	waitForAdmissionOf(modelDeployment("admission-warmup"))
+}
+
+// waitForAdmissionOf waits until the webhook admits manifest (a server-side dry run).
+func waitForAdmissionOf(manifest string) {
+	GinkgoHelper()
 	Eventually(func() error {
 		cmd := exec.Command(kubectlBin, verbApply, "--dry-run=server", "-f", "-")
-		cmd.Stdin = strings.NewReader(modelDeployment("admission-warmup"))
+		cmd.Stdin = strings.NewReader(manifest)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%w: %s", err, out)
 		}
 		return nil
 	}, 90*time.Second, 2*time.Second).Should(Succeed(), "the admission webhook never became reachable")
+}
+
+// waitForManagerRestart waits for a manager rollout to finish and for the new
+// manager to be the one answering. `rollout status` returns while the old pod
+// is still terminating, and that pod can keep answering webhook calls with the
+// old flags; so wait until only one manager pod is left, then until the webhook
+// admits probe (pass a manifest that only the new flags admit, when there is one).
+func waitForManagerRestart(probe string) {
+	GinkgoHelper()
+	kubectl("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
+	Eventually(func() error {
+		out, err := kubectlTry(verbGet, kindPod, "-n", systemNS, "-l", "app=manager",
+			"-o", "jsonpath={.items[*].metadata.name}")
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		if n := len(strings.Fields(out)); n != 1 {
+			return fmt.Errorf("%d manager pods (%s), want only the new one", n, out)
+		}
+		return nil
+	}, 2*time.Minute, 2*time.Second).Should(Succeed(), "the old manager pod never went away")
+	waitForAdmissionOf(probe)
 }
 
 func apply(manifest string) {
@@ -692,7 +720,7 @@ subjects:
 
 		By("restarting the manager: its in-memory scheduler starts empty")
 		kubectl("rollout", "restart", "deploy/manager", "-n", systemNS)
-		kubectl("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
+		waitForManagerRestart(modelDeployment("admission-warmup"))
 
 		By("the running deployment is re-adopted in place: still Serving, same pod, nothing evicted")
 		Consistently(func() string { return field(kindPod, first+"-serve", "{.metadata.uid}") },
@@ -945,8 +973,7 @@ spec:
  {"op":"add","path":"/spec/template/spec/volumes/-",
   "value":{"name":"pod-tls","secret":{"secretName":"e2e-controller-client"}}}
 ]`)
-			kubectl("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
-			waitForAdmission()
+			waitForManagerRestart(modelDeployment("admission-warmup"))
 
 			By("a proxy that reaches pods over mutual TLS")
 			apply(`apiVersion: apps/v1
@@ -989,7 +1016,8 @@ spec:
 			_, _ = kubectlTry(verbDelete, "ns", "podtls-nosecret", "--ignore-not-found", "--wait=false")
 			_, _ = kubectlTry(verbDelete, "deploy,svc", "proxy-podtls", "-n", systemNS, "--ignore-not-found")
 			_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
-			_, _ = kubectlTry("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
+			// Specs in other containers may run next and create through the webhook.
+			waitForManagerRestart(modelDeployment("admission-warmup"))
 			_, _ = kubectlTry(verbDelete, "secret", "e2e-controller-client", "e2e-proxy-client",
 				"-n", systemNS, "--ignore-not-found")
 			_, _ = kubectlTry(verbDelete, "secret", "amphora-model-tls", "podtls-caller-proxy", "podtls-caller-stranger",

@@ -69,17 +69,16 @@ spec:
 		arg := fmt.Sprintf("--checker=%[1]s=http://%[1]s.%[2]s.svc:8000", e2eChecker, systemNS)
 		kubectl("patch", "deploy/manager", "-n", systemNS, "--type=json", "-p",
 			`[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"`+arg+`"}]`)
-		kubectl("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
-		waitForAdmission()
+		// Only a manager with the checker registered admits a deployment that names it.
+		waitForManagerRestart(modelDeploymentWithChecker("admission-warmup-checker", e2eChecker))
 	})
 
 	AfterAll(func() {
 		_, _ = kubectlTry(verbDelete, kindMD, "e2e-checker-pass", "e2e-checker-refuse", "-n", nsDefault,
 			"--ignore-not-found", "--timeout=120s")
 		_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
-		_, _ = kubectlTry("rollout", "status", "deploy/manager", "-n", systemNS, "--timeout=180s")
 		// Specs in other containers may run next and create through the webhook.
-		waitForAdmission()
+		waitForManagerRestart(modelDeployment("admission-warmup"))
 		_, _ = kubectlTry(verbDelete, "deploy,svc", e2eChecker, "-n", systemNS, "--ignore-not-found")
 	})
 
