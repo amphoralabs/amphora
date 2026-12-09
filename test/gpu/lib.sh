@@ -1,5 +1,7 @@
 # Shared settings and helpers for bootstrap.sh, run.sh and collect.sh.
 # shellcheck shell=bash
+# Settings here are used by the scripts that source this file, which shellcheck cannot see from it.
+# shellcheck disable=SC2034
 
 set -euo pipefail
 

@@ -32,6 +32,7 @@ cluster_gpu() {
     log "installing k3s $K3S_VERSION"
     curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - --write-kubeconfig-mode 600
   fi
+  # shellcheck disable=SC2024 # root reads k3s's file; the user writes its own copy
   sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"
   chmod 600 "$KUBECONFIG"
   wait_for 120 kubectl get nodes || die "k3s did not come up"
@@ -104,9 +105,9 @@ cluster_kind() {
   kind="$(command -v kind || true)"
   if [ -z "$kind" ]; then
     (cd "$REPO_ROOT" && make kind >/dev/null)
-    kind="$(ls "$REPO_ROOT"/bin/kind-* | tail -1)"
+    kind="$(find "$REPO_ROOT/bin" -maxdepth 1 -name 'kind-*' | sort | tail -1)"
   fi
-  if ! "$kind" get clusters 2>/dev/null | grep -qx "$KIND_CLUSTER"; then
+  if ! grep -qx "$KIND_CLUSTER" <<<"$("$kind" get clusters 2>/dev/null)"; then
     "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
   fi
   kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
@@ -171,7 +172,7 @@ model_files() {
   [ -f "$stage/qwen.sig" ] ||
     "$VENV/bin/model_signing" sign key "$stage/qwen" --private_key "$key" --signature "$stage/qwen.sig"
   # The tampered copy carries the original signature and one changed file.
-  rm -rf "$stage/tampered"; cp -r "$stage/qwen" "$stage/tampered"; cp "$stage/qwen.sig" "$stage/tampered.sig"
+  rm -rf "$stage/tampered"; cp -R "$stage/qwen" "$stage/tampered"; cp "$stage/qwen.sig" "$stage/tampered.sig"
   echo ' ' >>"$stage/tampered/config.json"
 
   if gpu_mode; then

@@ -37,7 +37,7 @@ if gpu_mode; then
   # k3s crashes and restarts (each one also drops every port-forward).
   run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
 fi
-cp -r "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
+cp -R "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
 (cd "$REPO_ROOT" && git rev-parse HEAD) >"$dir/commit.txt"
 
 tarball="$STATE/amphora-gpu-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"

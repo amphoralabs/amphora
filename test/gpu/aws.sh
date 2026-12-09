@@ -54,6 +54,7 @@ public_ip() {
 
 SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$STATE/known_hosts"
   -o ServerAliveInterval=30 -o ConnectTimeout=10)
+# shellcheck disable=SC2029 # the arguments are a command for the remote shell
 remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no running machine"; ssh "${SSH_OPTS[@]}" "ubuntu@$ip" "$@"; }
 
 # --- up ------------------------------------------------------------------------
