@@ -373,6 +373,36 @@ func TestRemoveNodeNotFound(t *testing.T) {
 	}
 }
 
+// TestRemoveNodeForgetsItsPlacements: after a node leaves, its models have no
+// placement, its ID is no longer listed, and the same model can be placed
+// on another node from scratch (no leftover tenancy class or group).
+func TestRemoveNodeForgetsItsPlacements(t *testing.T) {
+	s := newTestScheduler(t)
+	mustRegisterNode(t, s, NodeSpec{ID: "gone", TotalVRAMMB: 80_000})
+	req := PlacementRequest{Model: "ns/m", Group: "ns/m", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 8192}
+	if _, err := s.Place(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveNode("gone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Placement("ns/m"); ok {
+		t.Error("the model still has a placement on the removed node")
+	}
+	if ids := s.NodeIDs(); len(ids) != 0 {
+		t.Errorf("NodeIDs() = %v, want none", ids)
+	}
+	if _, ok := s.group["ns/m"]; ok {
+		t.Error("the removed node's model is still in the group map")
+	}
+
+	mustRegisterNode(t, s, NodeSpec{ID: "other", TotalVRAMMB: 80_000})
+	p, err := s.Place(req)
+	if err != nil || p.NodeID != "other" {
+		t.Errorf("Place() = %+v, %v; want a placement on the remaining node", p, err)
+	}
+}
+
 // testCounterValue reads the current value of a CounterVec's child metric
 // without needing a full Prometheus registry/gatherer round-trip.
 func testCounterValue(t *testing.T, cv *prometheus.CounterVec, label string) float64 {
