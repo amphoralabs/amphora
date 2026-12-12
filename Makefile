@@ -134,11 +134,11 @@ E2E_KUBECONFIG ?= $(LOCALBIN)/e2e-kubeconfig
 .PHONY: test-e2e  # Run the e2e tests against a Kind k8s instance that is spun up.
 test-e2e: kind kustomize
 	$(KIND) delete cluster --name $(E2E_CLUSTER) || true
-	$(KIND) create cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG) --wait 120s
+	$(KIND) create cluster --name $(E2E_CLUSTER) --kubeconfig $(E2E_KUBECONFIG) --config test/e2e/kind-config.yaml --wait 180s
 	# SHELLFLAGS is -e, so a failing `go test` must not abort the line before the cluster is deleted.
 	rc=0; \
 	KUBECONFIG=$(E2E_KUBECONFIG) E2E_KIND_CLUSTER=$(E2E_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		go test ./test/e2e/ -v -ginkgo.v -timeout 20m || rc=$$?; \
+		go test ./test/e2e/ -v -ginkgo.v -timeout 28m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(E2E_CLUSTER); fi; exit $$rc
 
 # Installs the manifests that ship in config/ (config/samples/podtls) onto a throwaway kind
