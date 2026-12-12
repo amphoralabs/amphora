@@ -112,14 +112,17 @@ var _ = Describe("model file signatures on a real cluster", Ordered, func() {
 		write("models/good.sig", string(sig))
 		write("models/bad.sig", string(sig))
 
-		By("copying the files onto the kind node and exposing them as a read-only volume")
-		node := os.Getenv("E2E_KIND_CLUSTER") + "-control-plane"
-		for _, args := range [][]string{
-			{"exec", node, "mkdir", "-p", modelHostDir},
-			{"cp", root + "/.", node + ":" + modelHostDir},
-		} {
-			out, err := exec.Command("docker", args...).CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), "docker %v:\n%s", args, out)
+		By("copying the files onto every kind node and exposing them as a read-only volume")
+		// Each kind node is a Docker container named after the node; the
+		// hostPath volume reads the copy on whichever node the pod runs.
+		for _, node := range []string{gpuNode(), secondNode()} {
+			for _, args := range [][]string{
+				{"exec", node, "mkdir", "-p", modelHostDir},
+				{"cp", root + "/.", node + ":" + modelHostDir},
+			} {
+				out, err := exec.Command("docker", args...).CombinedOutput()
+				Expect(err).NotTo(HaveOccurred(), "docker %v:\n%s", args, out)
+			}
 		}
 		apply(fmt.Sprintf(`apiVersion: v1
 kind: PersistentVolume
