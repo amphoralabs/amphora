@@ -41,6 +41,7 @@ On one NVIDIA L4 (AWS `g6.2xlarge`) with Ubuntu 24.04, k3s v1.34.13+k3s1, GPU Op
 `c02`, `c04`, `c05` and `c06` passed in a second run on the same machine, after the k3s server
 restarted during the first and closed the port-forwards they use (`run.sh` now re-opens them).
 A model took about 50 s from pod start to serving. `c11`-`c14` (MIG) have run only on kind so far.
+Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
 

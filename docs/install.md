@@ -12,7 +12,7 @@
 - Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and
   the kind e2e and deploy tests against the newest version kind ships.
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
-  certificates from it; tested with v1.21.2).
+  certificates from it; tested with v1.21.2 and v1.21.3).
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
   where MIG is available). Add the standard `topology.kubernetes.io/region` label if you use
   `allowedRegions`: nodes without it never match a region-constrained deployment.
