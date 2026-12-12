@@ -14,15 +14,15 @@ MIN_DRIVER=580                      # vLLM v0.34.0 is built on CUDA 13.0
 
 if ! command -v nvidia-smi >/dev/null; then
   echo "installing the NVIDIA server driver" >&2
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq ubuntu-drivers-common >/dev/null
+  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ubuntu-drivers-common >/dev/null
   # shellcheck disable=SC2086 # empty means "let ubuntu-drivers choose"
-  sudo ubuntu-drivers install --gpgpu $DRIVER
+  sudo DEBIAN_FRONTEND=noninteractive ubuntu-drivers install --gpgpu $DRIVER
   if ! command -v nvidia-smi >/dev/null; then
     # --gpgpu installs the headless driver; nvidia-smi comes with the matching utils.
     v="$(dpkg-query -W -f='${Package}\n' 'nvidia-headless-no-dkms-*-server' 2>/dev/null | grep -o '[0-9]\+' | head -1)"
     [ -n "$v" ] || { echo "no NVIDIA driver was installed" >&2; exit 1; }
-    sudo apt-get install -y -qq "nvidia-utils-$v-server" >/dev/null
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "nvidia-utils-$v-server" >/dev/null
   fi
   echo reboot
   exit 0
