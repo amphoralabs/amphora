@@ -436,9 +436,9 @@ func placementRequestFor(md *amphorav1alpha1.ModelDeployment) (scheduler.Placeme
 	if err != nil {
 		return scheduler.PlacementRequest{}, err
 	}
-	var requestedMode scheduler.PackingMode
-	if md.Spec.GPUFraction != "" {
-		requestedMode = scheduler.PackingModeMIG
+	requestedMode, err := GPUFractionToPackingMode(md.Spec.GPUFraction)
+	if err != nil {
+		return scheduler.PlacementRequest{}, err
 	}
 	return scheduler.PlacementRequest{
 		Model:              md.Namespace + "/" + md.Name,

@@ -143,12 +143,16 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		}
 	}
 
-	if spec.GPUFraction != "" {
-		if _, err := controller.ParseGPUFractionVRAMMB(spec.GPUFraction); err != nil {
-			errs = append(errs, fmt.Errorf("spec.gpuFraction: %w", err))
-		}
+	// The packing mode gpuFraction asks for (a MIG profile, "timeslice", or no
+	// preference) must be permitted for the tenancy class by the §4 matrix:
+	// the scheduler's own rule, so e.g. RegulatedMultiTenant + "timeslice" is
+	// refused here and again at placement.
+	requestedMode, modeErr := controller.GPUFractionToPackingMode(spec.GPUFraction)
+	if modeErr != nil {
+		errs = append(errs, fmt.Errorf("spec.gpuFraction: %w", modeErr))
 	}
 
+	knownClass := true
 	switch spec.TenancyClass {
 	case amphorav1alpha1.TenancySingleTenant, amphorav1alpha1.TenancyTrustedMultiTenant:
 	case amphorav1alpha1.TenancyRegulatedMultiTenant:
@@ -156,8 +160,6 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		// gpuFraction as required here.
 		if spec.GPUFraction == "" {
 			errs = append(errs, fmt.Errorf("spec.gpuFraction is required for %s: it is MIG-only (§4)", spec.TenancyClass))
-		} else if _, err := scheduler.ResolvePackingMode(spec.TenancyClass, scheduler.PackingModeMIG); err != nil {
-			errs = append(errs, fmt.Errorf("spec.gpuFraction: %w", err))
 		}
 		// §4.3: regulated workloads must declare where they may run.
 		if len(spec.AllowedRegions) == 0 {
@@ -165,6 +167,12 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 		}
 	default:
 		errs = append(errs, fmt.Errorf("spec.tenancyClass %q is not a known tenancy class", spec.TenancyClass))
+		knownClass = false // the matrix check below would only repeat this
+	}
+	if knownClass && modeErr == nil && requestedMode != "" {
+		if _, err := scheduler.ResolvePackingMode(spec.TenancyClass, requestedMode); err != nil {
+			errs = append(errs, fmt.Errorf("spec.gpuFraction %q for tenancyClass %s: %w", spec.GPUFraction, spec.TenancyClass, err))
+		}
 	}
 
 	errs = append(errs, validateRegions(spec.AllowedRegions)...)

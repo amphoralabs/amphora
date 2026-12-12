@@ -118,9 +118,9 @@ type PlacementRequest struct {
 	TenancyClass amphorav1alpha1.TenancyClass
 	// VRAMMB is the requested VRAM footprint in MiB.
 	VRAMMB int64
-	// RequestedMode optionally pins the packing mode (e.g. derived from a
-	// non-empty GPUFraction implying MIG). Empty lets the scheduler pick the
-	// cheapest mode permitted for TenancyClass.
+	// RequestedMode optionally pins the packing mode (derived from GPUFraction:
+	// a MIG profile means MIG, "timeslice" means TimeSlice). Empty lets the
+	// scheduler pick the mode TenancyClass prefers.
 	RequestedMode PackingMode
 	// MaxColocatedModels caps how many distinct models may share a node with
 	// this one. Zero means no additional constraint beyond node capacity

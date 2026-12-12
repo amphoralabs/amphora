@@ -5,7 +5,8 @@ How Amphora controls who reaches a model, which tenants share hardware, where mo
 ## The ModelDeployment resource
 
 `ModelDeployment` (`amphora.amphora.sh/v1alpha1`) declares an immutable `tenancyClass`
-(`SingleTenant` / `TrustedMultiTenant` / `RegulatedMultiTenant`), `gpuFraction` (MIG profile),
+(`SingleTenant` / `TrustedMultiTenant` / `RegulatedMultiTenant`), `gpuFraction` (a MIG profile, or
+`timeslice` for a time-sliced share),
 `allowedRegions`, and `evalGate`.
 
 ## Model server settings
@@ -72,7 +73,8 @@ fails closed: its pods stay in `ContainerCreating` instead of serving plaintext.
 
 Admission webhooks on `ModelDeployment` and `PausePool` reject at create/update: a
 regulated spec without a MIG `gpuFraction` or `allowedRegions`, malformed MIG profiles, and
-slice/tenancy combinations that violate the tenancy matrix. They reuse the scheduler's own rules.
+slice/tenancy combinations that violate the tenancy matrix (such as `RegulatedMultiTenant` with
+`gpuFraction: timeslice`). They reuse the scheduler's own rules.
 Failure policy is `Fail`.
 
 Which tenancy classes may share a node:
@@ -80,8 +82,13 @@ Which tenancy classes may share a node:
 | Tenancy class | Shares a node with | GPU packing |
 |---|---|---|
 | `SingleTenant` | nobody | the whole node |
-| `TrustedMultiTenant` | other `TrustedMultiTenant` models | MIG (default) or time-slicing |
+| `TrustedMultiTenant` | other `TrustedMultiTenant` models | MIG (the default, or a MIG profile in `gpuFraction`) or time-slicing (`gpuFraction: timeslice`) |
 | `RegulatedMultiTenant` | other `RegulatedMultiTenant` models | MIG only; `gpuFraction` and `allowedRegions` required |
+
+Time-slicing gives no guaranteed GPU memory or fault isolation between the models sharing a GPU, so
+only use it between tenants that trust each other. With `gpuFraction: timeslice` (or no
+`gpuFraction`) the scheduler counts 8 GiB of GPU memory per model. Ask for the GPU itself in
+`spec.resources` (for example `nvidia.com/gpu: 1` with the GPU Operator's time-slicing).
 
 The scheduler places each model by best-fit GPU memory and enforces the same tenancy rules again at
 placement time, so a model never lands beside a tenant it may not share hardware with.

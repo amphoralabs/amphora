@@ -53,6 +53,12 @@ const (
 	nodeMIGCapableTrue = labelValueTrue
 )
 
+// GPUFractionTimeSlice is the gpuFraction (and PausePool gpuSlice) value that
+// asks for a time-sliced share of a GPU instead of a MIG slice: logical
+// separation only, no guaranteed VRAM or fault isolation (§4), so only
+// TrustedMultiTenant may use it.
+const GPUFractionTimeSlice = "timeslice"
+
 // defaultVRAMMB is used when spec.GPUFraction doesn't declare a MIG profile
 // name. It's a PoC placeholder standing in for a real per-model footprint
 // estimate (e.g. from the model's weight size), pending that mechanism.
@@ -99,11 +105,11 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 var migProfileVRAMPattern = regexp.MustCompile(`(?i)(\d+)gb$`)
 
 // ParseGPUFractionVRAMMB extracts the VRAM footprint (MiB) implied by a MIG
-// profile name. Empty input returns defaultVRAMMB. A non-empty value that
+// profile name. Empty input and GPUFractionTimeSlice return defaultVRAMMB. A non-empty value that
 // doesn't match the "<slices>g.<N>gb" convention is rejected rather than
 // guessed at.
 func ParseGPUFractionVRAMMB(gpuFraction string) (int64, error) {
-	if gpuFraction == "" {
+	if gpuFraction == "" || gpuFraction == GPUFractionTimeSlice {
 		return defaultVRAMMB, nil
 	}
 	m := migProfileVRAMPattern.FindStringSubmatch(gpuFraction)
@@ -115,4 +121,23 @@ func ParseGPUFractionVRAMMB(gpuFraction string) (int64, error) {
 		return 0, fmt.Errorf("gpuFraction %q has an invalid VRAM component", gpuFraction)
 	}
 	return gb * 1024, nil
+}
+
+// GPUFractionToPackingMode derives the packing mode a ModelDeployment's
+// gpuFraction asks for: empty states no preference (the scheduler picks the
+// mode the tenancy class prefers), GPUFractionTimeSlice a time-sliced share,
+// and a MIG profile a MIG slice. Anything else is an error. Whether the mode
+// is permitted for the tenancy class is scheduler.ResolvePackingMode's call.
+func GPUFractionToPackingMode(gpuFraction string) (scheduler.PackingMode, error) {
+	switch {
+	case gpuFraction == "":
+		return "", nil
+	case gpuFraction == GPUFractionTimeSlice:
+		return scheduler.PackingModeTimeSlice, nil
+	case migProfileVRAMPattern.MatchString(gpuFraction):
+		return scheduler.PackingModeMIG, nil
+	default:
+		return "", fmt.Errorf("gpuFraction %q must be %q or a MIG profile matching \"<slices>g.<N>gb\"",
+			gpuFraction, GPUFractionTimeSlice)
+	}
 }
