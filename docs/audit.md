@@ -23,7 +23,9 @@ year); a component refuses to start against a bucket without Object Lock.
   release decisions (a new version that failed, each change of its share of traffic during a rollout)
   and promotion approvals. A **promotion to `Serving` is written and confirmed before traffic may reach
   the pod**: while the store cannot be written, a pod that passed the eval gate stays `Warming`
-  (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. Models
+  (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. A store
+  that stops answering counts as unavailable: confirming a promotion gives up after 10s, even while a
+  background write is still waiting, and background writes give up after 30s. Models
   already serving keep serving, and decisions that stop traffic (rollback, eviction, rejection)
   never wait for the store.
 - **Pod gate:** every pod admission decision in an enforced namespace, and each run of a gated pod's

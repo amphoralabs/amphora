@@ -38,6 +38,9 @@ var ErrClosed = errors.New("audit recorder closed")
 // defaultMaxPending is Config.MaxPending when unset.
 const defaultMaxPending = 100000
 
+// DefaultFlushTimeout is Config.FlushTimeout when unset.
+const DefaultFlushTimeout = 30 * time.Second
+
 var chainIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
 
 // Config configures a Recorder.
@@ -54,6 +57,10 @@ type Config struct {
 	// MaxSegmentEntries bounds the entries sealed into one segment
 	// (default 10000).
 	MaxSegmentEntries int
+	// FlushTimeout bounds each background flush in Run (default
+	// DefaultFlushTimeout), so a store that stops answering cannot hold the
+	// flush slot for longer.
+	FlushTimeout time.Duration
 	// Now returns the current time (default time.Now).
 	Now func() time.Time
 }
@@ -71,8 +78,10 @@ type Recorder struct {
 	closed   bool
 	segIndex uint64
 
-	// flushMu serialises flushes, so segments are written in order.
-	flushMu sync.Mutex
+	// flushSlot serialises flushes, so segments are written in order. It is
+	// a channel rather than a mutex so that a caller waiting for it gives up
+	// when its context ends.
+	flushSlot chan struct{}
 	// retry holds a sealed segment whose write failed. It is written again,
 	// byte for byte, before anything newer: the failed write may have reached
 	// the store, which accepts an identical retry but nothing different.
@@ -102,6 +111,9 @@ func NewRecorder(cfg Config) (*Recorder, error) {
 	if cfg.MaxSegmentEntries <= 0 {
 		cfg.MaxSegmentEntries = 10000
 	}
+	if cfg.FlushTimeout <= 0 {
+		cfg.FlushTimeout = DefaultFlushTimeout
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -109,7 +121,7 @@ func NewRecorder(cfg Config) (*Recorder, error) {
 	if !ok {
 		return nil, errors.New("unexpected public key type")
 	}
-	r := &Recorder{cfg: cfg, keyID: KeyID(pub)}
+	r := &Recorder{cfg: cfg, keyID: KeyID(pub), flushSlot: make(chan struct{}, 1)}
 	if err := r.Record(Event{Kind: KindChainStart}); err != nil {
 		return nil, err
 	}
@@ -179,9 +191,14 @@ func (r *Recorder) Unwritten() (int, time.Time) {
 
 // Flush seals pending entries into segments and writes them, oldest first.
 // On error the unwritten entries stay pending and the next Flush retries.
+// It returns when ctx ends, also while another flush holds the slot.
 func (r *Recorder) Flush(ctx context.Context) error {
-	r.flushMu.Lock()
-	defer r.flushMu.Unlock()
+	select {
+	case r.flushSlot <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for another audit write: %w", ctx.Err())
+	}
+	defer func() { <-r.flushSlot }()
 	for {
 		if r.retry == nil {
 			s, err := r.seal()
@@ -229,8 +246,9 @@ func (r *Recorder) seal() (*sealed, error) {
 	return &sealed{name: SegmentName(r.cfg.Chain, index), data: data, entries: n}, nil
 }
 
-// Run flushes every interval until ctx is done. Flush errors are passed to
-// onError (which may be nil); the entries stay pending and are retried.
+// Run flushes every interval until ctx is done, each flush bounded by
+// FlushTimeout. Flush errors are passed to onError (which may be nil); the
+// entries stay pending and are retried.
 func (r *Recorder) Run(ctx context.Context, interval time.Duration, onError func(error)) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -239,11 +257,17 @@ func (r *Recorder) Run(ctx context.Context, interval time.Duration, onError func
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := r.Flush(ctx); err != nil && onError != nil {
+			if err := r.flushWithin(ctx, r.cfg.FlushTimeout); err != nil && onError != nil {
 				onError(err)
 			}
 		}
 	}
+}
+
+func (r *Recorder) flushWithin(ctx context.Context, timeout time.Duration) error {
+	fctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.Flush(fctx)
 }
 
 // Close records KindChainStop, refuses further entries, and flushes. A chain
