@@ -325,7 +325,7 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 		}, time.Minute, 3*time.Second).Should(HaveKeyWithValue("unknown_model", BeNumerically(">=", 1)))
 	})
 
-	It("withholds promotions and refuses requests while the bucket cannot be written", func() {
+	It("refuses requests and withholds promotions while the bucket cannot be written", func() {
 		const name = "e2e-audit-outage"
 		served := modelKeyPrefix + "e2e-audit"
 
@@ -337,6 +337,13 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 				"-p", `{"spec":{"selector":{"app":"minio"}}}`)
 		})
 
+		// The first request is queued; once entries have waited longer than
+		// -audit-max-unwritten the proxy refuses rather than serve unrecorded.
+		Eventually(func() string { return statusViaProxy("audit-outage", served) }, 2*time.Minute, 3*time.Second).
+			Should(Equal("503"))
+
+		// The GPU node takes one SingleTenant model: free it for the next one.
+		deleteAndWait(kindMD, "e2e-audit")
 		apply(modelDeployment(name))
 		Eventually(func() string { return field(kindMD, name, condPromotionRec+".reason}") },
 			3*time.Minute, 2*time.Second).Should(Equal(reasonAuditDown))
@@ -344,18 +351,13 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 			ShouldNot(Equal("Serving"))
 		Expect(field(kindMD, name, "{.status.endpoint}")).To(BeEmpty())
 
-		// The first request is queued; once entries have waited longer than
-		// -audit-max-unwritten the proxy refuses rather than serve unrecorded.
-		Eventually(func() string { return statusViaProxy("audit-outage", served) }, 2*time.Minute, 3*time.Second).
-			Should(Equal("503"))
-
 		By("reconnecting the bucket")
 		kubectl("patch", "svc/minio", "-n", auditNS, "--type=merge", "-p", `{"spec":{"selector":{"app":"minio"}}}`)
 		Eventually(func() string { return field(kindMD, name, "{.status.phase}") }, 3*time.Minute, 2*time.Second).
 			Should(Equal("Serving"))
 		Expect(field(kindMD, name, condPromotionRec+".status}")).To(Equal("True"))
-		Eventually(func() string { return statusViaProxy("audit-back", served) }, 2*time.Minute, 3*time.Second).
-			Should(Equal("200"))
+		Eventually(func() (string, error) { return viaProxy("audit-back", modelKeyPrefix+name, 20) },
+			2*time.Minute, 3*time.Second).Should(ContainSubstring("model=" + name))
 
 		By("checking the record still verifies and shows the outage")
 		expectVerified()
