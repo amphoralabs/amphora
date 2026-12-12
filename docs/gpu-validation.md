@@ -1,0 +1,112 @@
+# Validation on a real GPU
+
+What has been checked on real GPU hardware, with what, and what has not. The checks are the
+[GPU validation suite](../test/gpu/README.md) in this repository; anyone can rerun it on their own GPU
+machine.
+
+## Scope
+
+| | Validated | Not validated |
+|---|---|---|
+| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares | MIG, other GPU models, several GPUs per node |
+| Cluster | single-node k3s | multi-node clusters, managed Kubernetes, OpenShift |
+| Model server | vLLM v0.34.0 | other servers (TGI, SGLang, Triton, KServe) |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`) | larger models |
+
+The MIG checks (`c11`-`c14`) have so far run only on a kind cluster with the stub model server, which
+checks placement, admission and release but not real MIG devices.
+
+## Environment
+
+| Component | Version |
+|---|---|
+| Machine | AWS `g6.2xlarge` (1x NVIDIA L4 24 GB, 8 vCPUs), `eu-central-1` |
+| OS | Ubuntu 24.04.5 LTS, kernel 7.0.0-1021-aws |
+| Kubernetes | k3s v1.34.13+k3s1 (SQLite datastore) |
+| NVIDIA GPU Operator | v26.7.3 (driver 595.91.07, CUDA 13.2), time-slicing with 4 replicas |
+| cert-manager | v1.21.3 |
+| Audit record store | MinIO with an Object Lock bucket |
+| Amphora | `main` at `66f2c35`, images built from that commit |
+
+Amphora was installed from `config/samples/podtls` with the TLS sidecar, client certificates at the
+proxy, signed model files and the audit record turned on.
+
+## Results (2026-12-08)
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c01_gpu` | PASS | The node offers 4 `nvidia.com/gpu` shares and the `nvidia` RuntimeClass. |
+| `c02_cold_create` | PASS | A stock vLLM image, configured only through `args`, `env` and `volumes`, passed the eval gate (canaries) and answered through the proxy. |
+| `c03_hijack` | PASS | A pause-pool pod took the model by image swap and passed the eval gate on the GPU. |
+| `c04_release` | PASS | A version that answered wrongly was refused while the old one kept serving; a good version then replaced it. |
+| `c05_rollout` | PASS | Under steady load the new version got 10%, then 50%, then all traffic. |
+| `c06_identity_and_streaming` | PASS | No client certificate: 401. Another tenant's model: 403. The pod had the TLS sidecar; streamed answers arrived in chunks. |
+| `c07_model_files` | PASS | Signed model files were verified and served; a copy with one changed byte was refused (`ModelFilesRefused`). |
+| `c08_residency` | PASS | Relabelling the node out of the allowed region stopped the model (`Pending`); restoring the label brought it back to `Serving`. |
+| `c09_failures` | PASS | A model asking for 64 GPUs stayed `Pending`; one given too little GPU memory never went live; the serving model was unaffected. |
+| `c10_audit` | PASS | `amphora-audit verify` found every chain intact; `amphora-audit report` produced the report below. |
+
+`c02`, `c04`, `c05` and `c06` passed in a second run on the same machine and commit. In the first run
+the k3s server itself restarted (its SQLite datastore failed a commit) and closed the port-forwards these
+four checks use to reach the proxy; Amphora's pods kept running. The suite now re-opens dropped
+port-forwards and saves k3s restarts with the evidence.
+
+## Measurements
+
+Single runs on the machine above, in seconds. They describe this setup, not a benchmark.
+
+| What | Time |
+|---|---|
+| New serving pod to `Serving` (vLLM start, model load, eval gate), image already on the node | 49-56 s |
+| The same, first pod on a fresh node (includes pulling the 10 GB vLLM image) | about 8 min |
+| Pause-pool pod to `Serving` after the image swap (vLLM downloads its default model at start) | 100 s |
+| Signed model files: verification plus start to `Serving` | 53 s |
+| Release: new version created, checked and switched to | 51 s |
+| Node back in its allowed region to `Serving` | 50 s |
+
+The latency the proxy adds is measured separately: see [proxy overhead](benchmarks.md).
+
+## Sample audit report
+
+An excerpt of the report `amphora-audit report` produced from the record of this run:
+
+```markdown
+## Record verification
+
+**Verified.** Every chain is intact: each entry links to the one before it, every segment is signed
+by a trusted key, and no segment is missing.
+
+## Model deployments
+
+| Deployment | Versions promoted | Versions stopped | Approvals |
+|---|---|---|---|
+| team-a/hijack | 1 | 0 | 0 |
+| team-a/llm | 4 | 4 | 0 |
+| team-a/nofit | 0 | 0 | 0 |
+| team-a/signed | 1 | 0 | 0 |
+| team-a/tampered | 0 | 2 | 0 |
+| team-a/toobig | 0 | 0 | 0 |
+
+### team-a/hijack
+
+| Time | Decision | Version | Details |
+|---|---|---|---|
+| 2026-12-08T16:20:39Z | phase | generation 1 `vllm/vllm-openai:v0.34.0` | -> Warming |
+| 2026-12-08T16:22:18Z | promoted | generation 1 `vllm/vllm-openai:v0.34.0` | pod gpu-pool-pause-2gw9d took traffic; quality: CanaryPassed |
+```
+
+## Problems found on the GPU
+
+The first run found one product bug and some script bugs, all fixed before the run above:
+
+- The `number` canary matcher refused `4,` as an answer to a number question (it only ignored a
+  trailing `.`), so the eval gate failed closed and paused the deployment. It now ignores trailing
+  punctuation ([#75](https://github.com/amphoralabs/amphora/pull/75)).
+- The setup scripts missed an `apt-get update`, passed several `--exclude` patterns wrongly to the
+  Hugging Face downloader, and reported a failed suite as success ([#74](https://github.com/amphoralabs/amphora/pull/74)).
+
+## Rerunning it
+
+See [test/gpu/README.md](../test/gpu/README.md): `bootstrap.sh`, `run.sh` and `collect.sh` on any
+Ubuntu machine with one NVIDIA GPU, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
+same evidence this page is based on (results, timings, versions, logs, `nvidia-smi`, the audit report).

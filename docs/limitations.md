@@ -4,11 +4,11 @@ What Amphora does not do, or does only partly, today.
 
 
 - **Validated on one GPU only.** The [GPU validation suite](../test/gpu/README.md) has passed all ten
-  of its checks on one NVIDIA L4, time-sliced into four shares, on a single-node k3s cluster with vLLM
-  (four of the checks in a second run, after the k3s server restarted during the first). It has not
-  run with MIG (checks `c11`-`c14` exist and pass only on kind), on a multi-node cluster, or with other
-  GPUs, model servers or models. The CI e2e uses a stub model server and maps the `nvidia`
-  RuntimeClass to `runc`.
+  of its checks ([results](gpu-validation.md)) on one NVIDIA L4, time-sliced into four shares, on a
+  single-node k3s cluster with vLLM (four of the checks in a second run, after the k3s server
+  restarted during the first). It has not run with MIG (checks `c11`-`c14` exist and pass only on
+  kind), on a multi-node cluster, or with other GPUs, model servers or models. The CI e2e uses a stub
+  model server and maps the `nvidia` RuntimeClass to `runc`.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
   `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
@@ -82,8 +82,8 @@ What Amphora does not do, or does only partly, today.
 - **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
   the model's namespace. A single client certificate cannot span several tenants.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
-  only by `make test-deploy` against cert-manager v1.21.2 (pinned, fetched over the network); the
-  main e2e mints its own certificates.
+  by `make test-deploy` against cert-manager v1.21.2 (pinned, fetched over the network) and by the
+  GPU validation suite against v1.21.3; the main e2e mints its own certificates.
 - The shipped install (`config/samples/podtls`: manager, proxy, webhook, PKI, TLS sidecar) is
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
   with no real GPU. Every tagged release repeats that install against its published images. The GPU

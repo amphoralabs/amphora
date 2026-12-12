@@ -141,6 +141,8 @@ release in progress.
   encrypted transport, data residency, signatures, the pod gate.
 - [Audit record](docs/audit.md): what is recorded, setting it up, verifying it and reporting on it.
 - [Known limitations](docs/limitations.md): what Amphora does not do, or does only partly.
+- [Validation on a real GPU](docs/gpu-validation.md): what has run on GPU hardware, the results and
+  the versions used.
 - [Proxy overhead](docs/benchmarks.md): the latency the proxy adds (well under a millisecond at p99 in
   local measurements).
 
