@@ -352,7 +352,9 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 		// MinIO stops; its data stays on the volume. Stopping closes open
 		// connections, and new ones are refused (the Service has no endpoints).
 		setMinIOReplicas(0)
-		DeferCleanup(func() { setMinIOReplicas(1) })
+		// Only for a failure before the bucket is back; by then AfterAll may
+		// have removed the namespace, so this must not fail.
+		DeferCleanup(func() { _, _ = kubectlTry("scale", "deploy/minio", "-n", auditNS, "--replicas=1") })
 
 		// The first request is queued; once entries have waited longer than
 		// -audit-max-unwritten the proxy refuses rather than serve unrecorded.
