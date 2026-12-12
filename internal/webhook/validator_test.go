@@ -34,6 +34,9 @@ const (
 	euWest1           = "eu-west-1"
 	errAllowedRegions = "allowedRegions is required"
 	errMatrix         = "violates tenancy isolation matrix"
+	gpuTimeSlice      = "timeslice"
+	errGPUFraction    = "spec.gpuFraction"
+	unknownClass      = "Bogus"
 )
 
 func md(spec amphorav1alpha1.ModelDeploymentSpec) *amphorav1alpha1.ModelDeployment {
@@ -58,13 +61,18 @@ func TestModelDeploymentValidation(t *testing.T) {
 	}{
 		{"single tenant minimal is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant}), ""},
 		{"trusted with MIG profile is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "3g.40gb"}), ""},
+		{"trusted with timeslice is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: gpuTimeSlice}), ""},
+		{"single tenant with timeslice is admitted (always a whole GPU)", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
+		{"regulated with timeslice violates the matrix", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = gpuTimeSlice }), errMatrix},
+		{"timeslice is case-sensitive", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "TimeSlice"}), errGPUFraction},
+		{"unknown tenancy class is reported once", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice}), "not a known tenancy class"},
 		{"fully specified regulated is admitted", regulated(nil), ""},
 		{"empty image", md(amphorav1alpha1.ModelDeploymentSpec{Image: "  ", TenancyClass: amphorav1alpha1.TenancySingleTenant}), "spec.image"},
-		{"unknown tenancy class", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: "Bogus"}), "not a known tenancy class"},
-		{"malformed gpuFraction", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: "half"}), "spec.gpuFraction"},
+		{"unknown tenancy class", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass}), "not a known tenancy class"},
+		{"malformed gpuFraction", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: "half"}), errGPUFraction},
 		{"regulated without gpuFraction", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "" }), "gpuFraction is required"},
 		{"regulated without allowedRegions", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = nil }), errAllowedRegions},
-		{"regulated with malformed gpuFraction", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "nope" }), "spec.gpuFraction"},
+		{"regulated with malformed gpuFraction", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "nope" }), errGPUFraction},
 		{"empty region entry", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{euWest1, " "} }), "allowedRegions[1] must not be empty"},
 		{"region that can never match a label value", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{"eu west/1"} }), "cannot be a node region label value"},
 		{"duplicate region", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{"a", "a"} }), "duplicate region"},
@@ -90,6 +98,21 @@ func TestModelDeploymentValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An unknown tenancy class is one problem: the gpuFraction matrix check must
+// not report it again as a matrix violation.
+func TestUnknownTenancyClassIsNotAlsoAMatrixViolation(t *testing.T) {
+	v := &ModelDeploymentValidator{}
+	_, err := v.ValidateCreate(context.Background(), md(amphorav1alpha1.ModelDeploymentSpec{
+		Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice,
+	}))
+	if err == nil || !strings.Contains(err.Error(), "not a known tenancy class") {
+		t.Fatalf("err = %v, want the unknown tenancy class reported", err)
+	}
+	if strings.Contains(err.Error(), errGPUFraction) {
+		t.Errorf("err = %v, want no second error about spec.gpuFraction", err)
 	}
 }
 
@@ -163,9 +186,9 @@ func TestPausePoolValidation(t *testing.T) {
 		wantErr string
 	}{
 		{"single tenant full", pool(amphorav1alpha1.TenancySingleTenant, "full", node), ""},
-		{"trusted timeslice", pool(amphorav1alpha1.TenancyTrustedMultiTenant, "timeslice", node), ""},
+		{"trusted timeslice", pool(amphorav1alpha1.TenancyTrustedMultiTenant, gpuTimeSlice, node), ""},
 		{"regulated MIG", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "1g.10gb", node), ""},
-		{"regulated timeslice violates the matrix", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "timeslice", node), errMatrix},
+		{"regulated timeslice violates the matrix", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, gpuTimeSlice, node), errMatrix},
 		{"regulated full violates the matrix", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "full", node), errMatrix},
 		{"trusted full violates the matrix", pool(amphorav1alpha1.TenancyTrustedMultiTenant, "full", node), errMatrix},
 		{"unknown slice form", pool(amphorav1alpha1.TenancySingleTenant, "weird", node), "spec.gpuSlice"},

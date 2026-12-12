@@ -138,6 +138,70 @@ var _ = Describe("ModelDeployment Controller", func() {
 		})
 	})
 
+	Context("When the only GPU node cannot do MIG", func() {
+		const nodeName = "gpu-node-no-mig"
+
+		ctx := context.Background()
+		var reconciler *ModelDeploymentReconciler
+
+		BeforeEach(func() {
+			reconciler = &ModelDeploymentReconciler{
+				Client:    k8sClient,
+				Scheme:    k8sClient.Scheme(),
+				Scheduler: scheduler.NewScheduler(nil),
+			}
+			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+				Name:   nodeName,
+				Labels: map[string]string{NodeVRAMLabel: "24000"}, // e.g. an L4: no MIG
+			}}
+			Expect(k8sClient.Create(ctx, node)).To(Succeed())
+		})
+
+		AfterEach(func() {
+			_ = k8sClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}})
+		})
+
+		create := func(name, gpuFraction string) types.NamespacedName {
+			key := types.NamespacedName{Name: name, Namespace: testNamespace}
+			Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
+				Spec: amphorav1alpha1.ModelDeploymentSpec{
+					Image:        testImage,
+					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					GPUFraction:  gpuFraction,
+				},
+			})).To(Succeed())
+			DeferCleanup(func() { deleteAndFinalize(ctx, reconciler, key) })
+			for range 2 { // finalizer, then placement
+				_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			return key
+		}
+
+		It("places a TrustedMultiTenant model that asks for a time-sliced share", func() {
+			key := create("trusted-timeslice", GPUFractionTimeSlice)
+
+			var md amphorav1alpha1.ModelDeployment
+			Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
+			Expect(md.Status.Phase).To(Equal(PhaseWarming))
+			Expect(md.Status.EffectivePackingMode).To(Equal(string(scheduler.PackingModeTimeSlice)))
+			placement, ok := reconciler.Scheduler.Placement(key.String())
+			Expect(ok).To(BeTrue())
+			Expect(placement.NodeID).To(Equal(nodeName))
+		})
+
+		It("keeps a TrustedMultiTenant model with no gpuFraction Pending, since it defaults to MIG", func() {
+			key := create("trusted-default", "")
+
+			var md amphorav1alpha1.ModelDeployment
+			Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
+			Expect(md.Status.Phase).To(Equal(PhasePending))
+			_, ok := reconciler.Scheduler.Placement(key.String())
+			Expect(ok).To(BeFalse())
+		})
+	})
+
 	Context("When no GPU node has capacity", func() {
 		const resourceName = "test-resource-pending"
 

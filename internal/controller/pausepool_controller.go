@@ -205,7 +205,7 @@ func GPUSliceToPackingMode(gpuSlice string) (scheduler.PackingMode, error) {
 	switch {
 	case gpuSlice == "full":
 		return scheduler.PackingModeDedicated, nil
-	case gpuSlice == "timeslice":
+	case gpuSlice == GPUFractionTimeSlice:
 		return scheduler.PackingModeTimeSlice, nil
 	case migProfileVRAMPattern.MatchString(gpuSlice):
 		return scheduler.PackingModeMIG, nil

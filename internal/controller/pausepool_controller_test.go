@@ -65,7 +65,7 @@ var _ = Describe("PausePool Controller", func() {
 				Spec: amphorav1alpha1.PausePoolSpec{
 					NodeName:     nodeName,
 					TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
-					GPUSlice:     "1g.10gb",
+					GPUSlice:     testMIGProfile,
 					TargetSize:   2,
 					PauseImage:   testPauseImage,
 				},
@@ -142,7 +142,7 @@ var _ = Describe("PausePool Controller", func() {
 				Spec: amphorav1alpha1.PausePoolSpec{
 					NodeName:     nodeName,
 					TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
-					GPUSlice:     "1g.10gb",
+					GPUSlice:     testMIGProfile,
 					TargetSize:   1,
 				},
 			}

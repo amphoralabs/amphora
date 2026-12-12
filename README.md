@@ -120,6 +120,9 @@ spec:
       persistentVolumeClaim: model-weights
       readOnly: true
   tenancyClass: TrustedMultiTenant
+  gpuFraction: timeslice                # a time-sliced share; or a MIG profile such as 1g.10gb
+  resources:
+    limits: {nvidia.com/gpu: 1}
   allowedRegions: [eu-west-1]
   evalGate:
     enabled: true

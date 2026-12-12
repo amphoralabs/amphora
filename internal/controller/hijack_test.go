@@ -155,6 +155,77 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 		})
 	})
 
+	Context("When a time-sliced TrustedMultiTenant pool runs on a node without MIG", func() {
+		const mdName = "test-md-hijack-timeslice"
+		const poolName = "test-pool-timeslice"
+		const nodeName = "gpu-node-timeslice"
+
+		ctx := context.Background()
+		mdKey := types.NamespacedName{Name: mdName, Namespace: testNamespace}
+		poolKey := types.NamespacedName{Name: poolName, Namespace: testNamespace}
+		var mdReconciler *ModelDeploymentReconciler
+
+		BeforeEach(func() {
+			mdReconciler = &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Scheduler: scheduler.NewScheduler(nil)}
+			poolReconciler := &PausePoolReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+
+			Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
+				Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "24000"},
+			}})).To(Succeed())
+			Expect(k8sClient.Create(ctx, &amphorav1alpha1.PausePool{
+				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
+				Spec: amphorav1alpha1.PausePoolSpec{
+					NodeName:     nodeName,
+					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					GPUSlice:     GPUFractionTimeSlice,
+					TargetSize:   1,
+					PauseImage:   testPauseImage,
+				},
+			})).To(Succeed())
+			_, err := poolReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: poolKey})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(listPausePods(ctx, poolName)).To(HaveLen(1))
+
+			Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+				ObjectMeta: metav1.ObjectMeta{Name: mdName, Namespace: testNamespace},
+				Spec: amphorav1alpha1.ModelDeploymentSpec{
+					Image:        testImage,
+					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					GPUFraction:  GPUFractionTimeSlice,
+				},
+			})).To(Succeed())
+		})
+
+		AfterEach(func() {
+			deleteAndFinalize(ctx, mdReconciler, mdKey)
+			for _, p := range listPausePods(ctx, poolName) {
+				_ = k8sClient.Delete(ctx, &p)
+			}
+			var hijacked corev1.PodList
+			_ = k8sClient.List(ctx, &hijacked, client.InNamespace(testNamespace), client.MatchingLabels{hijackedByLabel: mdName})
+			for i := range hijacked.Items {
+				_ = k8sClient.Delete(ctx, &hijacked.Items[i])
+			}
+			_ = k8sClient.Delete(ctx, &amphorav1alpha1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace}})
+			_ = k8sClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}})
+		})
+
+		It("takes the pool's idle pod for a model that asks for a time-sliced share", func() {
+			poolPod := listPausePods(ctx, poolName)[0].Name
+			for range 2 { // finalizer, then placement and hijack
+				_, err := mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			var warmed amphorav1alpha1.ModelDeployment
+			Expect(k8sClient.Get(ctx, mdKey, &warmed)).To(Succeed())
+			Expect(warmed.Status.Phase).To(Equal(PhaseWarming))
+			Expect(warmed.Status.EffectivePackingMode).To(Equal(string(scheduler.PackingModeTimeSlice)))
+			Expect(warmed.Status.ActivePod).To(Equal(poolPod))
+			Expect(listPausePods(ctx, poolName)).To(BeEmpty())
+		})
+	})
+
 	Context("When no PausePool has an idle pod for the placement", func() {
 		const mdName = "test-md-no-pool"
 		const nodeName = "gpu-node-no-pool"
