@@ -131,7 +131,10 @@ cluster_kind() {
 # --- tools, model files and keys --------------------------------------------
 
 # A fresh cloud image may not have the package lists for every component yet.
-apt_install() { sudo apt-get update -qq && sudo apt-get install -y -qq "$@" >/dev/null; }
+apt_install() {
+  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+}
 
 tools() {
   if [ ! -x "$VENV/bin/model_signing" ]; then

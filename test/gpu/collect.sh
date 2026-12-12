@@ -34,6 +34,21 @@ if gpu_mode; then
       else sudo chroot /run/nvidia/driver nvidia-smi mig -lgi; fi'
   fi
   run gpu-operator.txt sh -c 'helm list -n gpu-operator; kubectl get pods -n gpu-operator -o wide'
+  # Why the node offers no GPU shares or MIG slices: the operator's own view, its
+  # config maps (time-slicing, MIG layouts) and every operand's logs, including
+  # the previous run of a container that restarted. Node labels such as
+  # nvidia.com/mig.config.state are in nodes.yaml.
+  run gpu-operator-clusterpolicy.yaml kubectl get clusterpolicies.nvidia.com -o yaml
+  run gpu-operator-configmaps.yaml kubectl get configmaps -n gpu-operator -o yaml
+  for pod in $(kubectl get pods -n gpu-operator -o name 2>/dev/null); do
+    run "logs-gpu-operator-${pod#pod/}.txt" kubectl logs -n gpu-operator "$pod" --all-containers --prefix --tail=2000
+    restarts="$(kubectl get -n gpu-operator "$pod" \
+      -o jsonpath='{range .status.containerStatuses[*]}{.restartCount}{"\n"}{end}' 2>/dev/null || true)"
+    if [ -n "$restarts" ] && grep -qv '^0$' <<<"$restarts"; then
+      run "logs-gpu-operator-${pod#pod/}.previous.txt" \
+        kubectl logs -n gpu-operator "$pod" --all-containers --prefix --previous --tail=2000
+    fi
+  done
   # k3s crashes and restarts (each one also drops every port-forward).
   run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
 fi
