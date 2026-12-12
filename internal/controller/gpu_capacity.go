@@ -24,6 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
@@ -68,19 +69,34 @@ const defaultVRAMMB int64 = 8192
 // registers/refreshes them in the Packing Scheduler's inventory (§3.3).
 // Malformed labels on an individual node are skipped rather than failing
 // the whole sync, so one bad node doesn't block reconciling every
-// ModelDeployment in the cluster.
+// ModelDeployment in the cluster (a node already known keeps its last good
+// state, so a typo cannot evict what runs there).
+//
+// A node that was deleted, or no longer carries NodeVRAMLabel, is removed
+// from the inventory, so nothing new is placed on it. Its placements go
+// with it: each deployment that had one then fails to restore at the node
+// its pod occupies and is evicted and re-placed (evictAndReplace). The node
+// watch queues those deployments on the same event.
 func (r *ModelDeploymentReconciler) syncSchedulerNodes(ctx context.Context) error {
 	var nodes corev1.NodeList
 	if err := r.List(ctx, &nodes, client.HasLabels{NodeVRAMLabel}); err != nil {
 		return fmt.Errorf("listing GPU nodes: %w", err)
 	}
+	labelled := make(map[string]struct{}, len(nodes.Items))
 	for _, n := range nodes.Items {
+		labelled[n.Name] = struct{}{}
 		spec, err := nodeSpecFromLabels(n)
 		if err != nil {
 			continue
 		}
 		if err := r.Scheduler.SyncNode(spec); err != nil {
 			continue
+		}
+	}
+	for _, id := range r.Scheduler.NodeIDs() {
+		if _, ok := labelled[id]; !ok {
+			log.FromContext(ctx).Info("GPU node gone or no longer labelled; removing it from the scheduler", "node", id)
+			_ = r.Scheduler.RemoveNode(id) // only fails if it is already gone
 		}
 	}
 	return nil

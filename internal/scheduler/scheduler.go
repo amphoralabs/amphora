@@ -274,11 +274,23 @@ func (s *Scheduler) RemoveNode(id string) error {
 	}
 	for model := range n.placements {
 		delete(s.tenancyClass, model)
+		delete(s.group, model)
 	}
 	delete(s.nodes, id)
 	s.vramUsedRatio.DeleteLabelValues(id)
 	s.colocatedModels.DeleteLabelValues(id)
 	return nil
+}
+
+// NodeIDs returns the IDs of the nodes in the inventory, in no particular order.
+func (s *Scheduler) NodeIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.nodes))
+	for id := range s.nodes {
+		ids = append(ids, id)
+	}
+	return ids
 }
 
 // Placement returns the current placement for model, if any.
