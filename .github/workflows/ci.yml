@@ -106,7 +106,7 @@ jobs:
     # throwaway kind cluster, and exercises placement -> cold-create/hijack ->
     # eval gate -> proxy routing. Uses its own kubeconfig; see `make test-e2e`.
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

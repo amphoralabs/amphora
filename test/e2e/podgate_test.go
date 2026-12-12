@@ -127,7 +127,7 @@ var _ = Describe("pod gate for model servers Amphora does not run", Ordered, fun
 	})
 
 	It("refuses a pod bound straight to a node outside the allowed regions", func() {
-		node := kubectl(verbGet, "nodes", "-o", "jsonpath={.items[0].metadata.name}")
+		node := gpuNode()
 		cmd := exec.Command(kubectlBin, verbApply, "-f", "-")
 		cmd.Stdin = strings.NewReader(fmt.Sprintf(`apiVersion: v1
 kind: Pod

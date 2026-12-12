@@ -206,9 +206,12 @@ var _ = BeforeSuite(func() {
 	kubectl(verbApply, "-f", "testdata/deploy.yaml")
 	// kind nodes advertise no GPU; declare capacity via the placeholder labels.
 	// The region label is the standard topology label the scheduler enforces
-	// allowedRegions against.
-	kubectl("label", "node", "--all", "--overwrite", "amphora.amphora.sh/gpu-vram-mb=80000",
-		"topology.kubernetes.io/region=eu-west-1")
+	// allowedRegions against. Only the worker is a GPU node by default
+	// (specs that pin a pool or pod use it); the multi-node specs label the
+	// control-plane node for their own duration.
+	Expect(strings.Fields(kubectl(verbGet, "nodes", "-o", "jsonpath={.items[*].metadata.name}"))).
+		To(HaveLen(2), "the e2e cluster must have two nodes (test/e2e/kind-config.yaml)")
+	kubectl("label", "node", gpuNode(), "--overwrite", nodeVRAMLabel+"=80000", regionLabel+"="+regionPrimary)
 
 	// The manager pod waits in ContainerCreating until its webhook serving
 	// certificate Secret exists. The test mints its own CA (no cert-manager).
@@ -244,6 +247,32 @@ data:
 var _ = AfterSuite(func() {
 	_, _ = kubectlTry(verbDelete, "modeldeployments,pausepools", "--all", "-n", nsDefault, "--wait=false")
 })
+
+const (
+	nodeVRAMLabel = "amphora.amphora.sh/gpu-vram-mb"
+	regionLabel   = "topology.kubernetes.io/region"
+	regionPrimary = "eu-west-1"
+)
+
+// controlPlaneRole marks kind's control-plane node, which kind taints when
+// the cluster has workers.
+const controlPlaneRole = "node-role.kubernetes.io/control-plane"
+
+// gpuNode is the GPU node for the whole suite: the worker, so ordinary pods
+// (manager, proxy, curl probes, pods the pod gate keeps to its region) can
+// run there too.
+func gpuNode() string {
+	GinkgoHelper()
+	return kubectl(verbGet, "nodes", "-l", "!"+controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+}
+
+// secondNode is the control-plane node, a GPU node only while the multi-node
+// specs run. Model pods are bound to it by the controller (nodeName), so its
+// NoSchedule taint does not keep them off.
+func secondNode() string {
+	GinkgoHelper()
+	return kubectl(verbGet, "nodes", "-l", controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+}
 
 func modelDeployment(name string) string {
 	return fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
@@ -427,7 +456,7 @@ var _ = Describe("controller + proxy on a real cluster", Ordered, func() {
 
 	It("hijacks an idle PausePool pod and the hijacked container learns its model identity", func() {
 		const md = "e2e-hijack"
-		node := kubectl(verbGet, "nodes", "-o", "jsonpath={.items[0].metadata.name}")
+		node := gpuNode()
 
 		apply(fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
 kind: PausePool
@@ -518,7 +547,7 @@ data:
 
 	It("refills the pool after a hijack, and keeps serving from the hijacked pod", func() {
 		const md = "e2e-refill"
-		node := kubectl(verbGet, "nodes", "-o", "jsonpath={.items[0].metadata.name}")
+		node := gpuNode()
 		apply(singleTenantPool(node))
 		poolSize := func() string { return field("pausepool", "e2e-pool", "{.status.currentSize}") }
 		Eventually(poolSize, time.Minute, 2*time.Second).Should(Equal("1"))
@@ -545,7 +574,7 @@ data:
 
 	It("rolls back failing hijacked pods repeatedly without orphaning pods, refilling the pool each time", func() {
 		const md = "e2e-hijack-bad"
-		node := kubectl(verbGet, "nodes", "-o", "jsonpath={.items[0].metadata.name}")
+		node := gpuNode()
 		apply(singleTenantPool(node))
 		poolSize := func() string { return field("pausepool", "e2e-pool", "{.status.currentSize}") }
 		Eventually(poolSize, time.Minute, 2*time.Second).Should(Equal("1"))
