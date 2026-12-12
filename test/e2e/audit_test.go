@@ -65,11 +65,19 @@ kind: Secret
 metadata: {name: minio, namespace: %[1]s}
 stringData: {MINIO_ROOT_USER: %[2]s, MINIO_ROOT_PASSWORD: %[3]s}
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: minio, namespace: %[1]s}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: minio, namespace: %[1]s}
 spec:
   replicas: 1
+  strategy: {type: Recreate}
   selector: {matchLabels: {app: minio}}
   template:
     metadata: {labels: {app: minio}}
@@ -82,7 +90,7 @@ spec:
         ports: [{containerPort: 9000}]
         readinessProbe: {httpGet: {path: /minio/health/ready, port: 9000}, periodSeconds: 2}
         volumeMounts: [{name: data, mountPath: /data}]
-      volumes: [{name: data, emptyDir: {}}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: minio}}]
 ---
 apiVersion: v1
 kind: Service
@@ -155,6 +163,17 @@ func portForward(ns, target string, port int) (string, func()) {
 		Fail("kubectl port-forward to " + target + " never started")
 		return "", nil
 	}
+}
+
+// setMinIOReplicas scales MinIO and waits until the change is complete.
+func setMinIOReplicas(n int) {
+	GinkgoHelper()
+	kubectl("scale", "deploy/minio", "-n", auditNS, fmt.Sprintf("--replicas=%d", n))
+	kubectl("rollout", "status", "deploy/minio", "-n", auditNS, "--timeout=180s")
+	Eventually(func() int {
+		out, _ := kubectlTry(verbGet, kindPod, "-n", auditNS, "-l", "app=minio", "-o", keyName)
+		return len(strings.Fields(out))
+	}, 2*time.Minute, 2*time.Second).Should(Equal(n))
 }
 
 // waitForSinglePod waits until the deployment's rollout is done and its old
@@ -330,12 +349,10 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 		served := modelKeyPrefix + "e2e-audit"
 
 		By("cutting the manager and the proxy off from the bucket")
-		// The Service stops selecting MinIO; the pod and its data stay.
-		kubectl("patch", "svc/minio", "-n", auditNS, "--type=merge", "-p", `{"spec":{"selector":{"app":"none"}}}`)
-		DeferCleanup(func() {
-			_, _ = kubectlTry("patch", "svc/minio", "-n", auditNS, "--type=merge",
-				"-p", `{"spec":{"selector":{"app":"minio"}}}`)
-		})
+		// MinIO stops; its data stays on the volume. Stopping closes open
+		// connections, and new ones are refused (the Service has no endpoints).
+		setMinIOReplicas(0)
+		DeferCleanup(func() { setMinIOReplicas(1) })
 
 		// The first request is queued; once entries have waited longer than
 		// -audit-max-unwritten the proxy refuses rather than serve unrecorded.
@@ -352,7 +369,7 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 		Expect(field(kindMD, name, "{.status.endpoint}")).To(BeEmpty())
 
 		By("reconnecting the bucket")
-		kubectl("patch", "svc/minio", "-n", auditNS, "--type=merge", "-p", `{"spec":{"selector":{"app":"minio"}}}`)
+		setMinIOReplicas(1)
 		Eventually(func() string { return field(kindMD, name, "{.status.phase}") }, 3*time.Minute, 2*time.Second).
 			Should(Equal("Serving"))
 		Expect(field(kindMD, name, condPromotionRec+".status}")).To(Equal("True"))
