@@ -339,6 +339,7 @@ func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *ampho
 	}
 	md.Status.EffectivePackingMode = packingMode
 	md.Status.ObservedGeneration = md.Generation
+	setReadyCondition(md, phase, placeErr)
 	if err := r.Status().Update(ctx, md); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -409,7 +410,7 @@ func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amp
 	md.Status.ActivePod = ""
 	md.Status.CandidatePod = ""
 	md.Status.Rollout = nil
-	if res, err := r.recordOutcome(ctx, md, PhasePending, "", cause); err != nil {
+	if res, err := r.recordOutcome(ctx, md, PhasePending, "", fmt.Errorf("%w: %w", errEvicted, cause)); err != nil {
 		return res, err
 	}
 	return ctrl.Result{RequeueAfter: time.Second}, nil

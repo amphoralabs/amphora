@@ -67,7 +67,8 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 		// circuit breaker. Keep it as evidence for the backoff window, then
 		// remove it so the next reconcile creates a fresh one.
 		if rem := failedPodBackoffRemaining(&pod); rem > 0 {
-			res, err := r.recordOutcome(ctx, md, PhasePending, string(placement.Mode), errors.New(podFailureMessage(&pod)))
+			res, err := r.recordOutcome(ctx, md, PhasePending, string(placement.Mode),
+				&podBackoffError{message: podFailureMessage(&pod)})
 			if err != nil {
 				return res, err
 			}
@@ -77,7 +78,8 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 			return ctrl.Result{}, delErr
 		}
 		md.Status.ActivePod = ""
-		res, err := r.recordOutcome(ctx, md, PhasePending, string(placement.Mode), errors.New(podFailureMessage(&pod)))
+		res, err := r.recordOutcome(ctx, md, PhasePending, string(placement.Mode),
+			&podBackoffError{message: podFailureMessage(&pod)})
 		if err != nil {
 			return res, err
 		}

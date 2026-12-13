@@ -153,8 +153,20 @@ sleep 30; kubectl get modeldeployment -n team-a    # llm Pending (out of region,
 ```
 
 `llm` was stopped the moment its node left its allowed region, and `us-only` took its place. A node
-without a region label never matches: unlabelled means "not allowed". Why a model is waiting shows in
-the controller's log:
+without a region label never matches: unlabelled means "not allowed".
+
+Why a model is waiting is on its status: the `Reason` column of `kubectl get modeldeployment`
+(`NoNodeFits`, `Evicted`, `PodFailed`, `ImageNotVerified`, `Warming`) and the full message on the
+`Ready` condition:
+
+```bash
+kubectl get modeldeployment llm -n team-a \
+  -o jsonpath='{.status.conditions[?(@.type=="Ready")].message}{"\n"}'
+# ... no GPU node fits (1 known): 1 outside the allowed regions [eu-west-1] (node regions: us-east-1)
+```
+
+Releases up to v0.1.0-alpha.5 do not have the `Ready` condition yet; there the reason is in the
+controller's log:
 
 ```bash
 kubectl logs -n amphora-system deploy/amphora-controller-manager --tail=50 | grep -E 'evicting|not scheduled'

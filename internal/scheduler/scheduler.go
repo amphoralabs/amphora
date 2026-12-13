@@ -33,6 +33,8 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -514,10 +516,59 @@ func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*n
 		}
 	}
 	if best == nil {
-		return nil, fmt.Errorf("%w: model=%s tenancyClass=%s mode=%s vramMB=%d allowedRegions=%v",
-			ErrNoCapacity, req.Model, req.TenancyClass, mode, req.VRAMMB, req.AllowedRegions)
+		return nil, fmt.Errorf("%w: %s", ErrNoCapacity, s.explainNoFitLocked(req, mode))
 	}
 	return best, nil
+}
+
+// explainNoFitLocked says, in plain words, why no node can take req: for each
+// known GPU node, the first rule it fails, in the order selectNodeLocked
+// applies them. It is surfaced on the deployment's status, so it names regions
+// and amounts but never another tenant's models. Caller must hold s.mu.
+func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) string {
+	if len(s.nodes) == 0 {
+		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
+	}
+	var outside, noMIG, shared, full int
+	seen := map[string]struct{}{}
+	for _, n := range s.nodes {
+		switch {
+		case !regionAllowed(n.spec.Region, req.AllowedRegions):
+			outside++
+			region := n.spec.Region
+			if region == "" {
+				region = "unlabelled"
+			}
+			seen[region] = struct{}{}
+		case mode == PackingModeMIG && !n.spec.MIGCapable:
+			noMIG++
+		case !s.compatibleLocked(n, req, mode):
+			shared++
+		case n.freeVRAMMB() < req.VRAMMB:
+			full++
+		}
+	}
+	var reasons []string
+	if outside > 0 {
+		regions := make([]string, 0, len(seen))
+		for r := range seen {
+			regions = append(regions, r)
+		}
+		sort.Strings(regions)
+		reasons = append(reasons, fmt.Sprintf("%d outside the allowed regions %v (node regions: %s)",
+			outside, req.AllowedRegions, strings.Join(regions, ", ")))
+	}
+	if noMIG > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d without MIG, which %s requires", noMIG, req.TenancyClass))
+	}
+	if shared > 0 {
+		reasons = append(reasons, fmt.Sprintf(
+			"%d where the sharing rules for %s (isolation, co-location limit) rule it out", shared, req.TenancyClass))
+	}
+	if full > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d without %d MB of free GPU memory", full, req.VRAMMB))
+	}
+	return fmt.Sprintf("no GPU node fits (%d known): %s", len(s.nodes), strings.Join(reasons, "; "))
 }
 
 // compatibleLocked reports whether node can host req under mode without
