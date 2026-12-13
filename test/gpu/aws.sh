@@ -13,6 +13,8 @@
 # `down` finds it by that tag, so it works even without the local state.
 # The machine stops itself, and is then deleted with its disk, after
 # AMPHORA_AWS_HOURS (default 4) whatever happens to this script.
+# With AMPHORA_GPU_MIG=true (a MIG-capable type, e.g. g7e.2xlarge), `up` also
+# installs the NVIDIA driver and turns MIG mode on, restarting the machine.
 set -euo pipefail
 
 GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +24,7 @@ INSTANCE_TYPE="${AMPHORA_AWS_INSTANCE_TYPE:-g6.2xlarge}"
 VCPUS_NEEDED="${AMPHORA_AWS_VCPUS:-8}"
 HOURS="${AMPHORA_AWS_HOURS:-4}"
 DISK_GB="${AMPHORA_AWS_DISK_GB:-200}"
+MIG="${AMPHORA_GPU_MIG:-false}"
 AMI_PARAM="/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
 STATE="${AMPHORA_AWS_STATE:-$REPO_ROOT/bin/gpu-aws}"
 NAME=amphora-gpu-test
@@ -56,6 +59,14 @@ SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKno
   -o ServerAliveInterval=30 -o ConnectTimeout=10)
 # shellcheck disable=SC2029 # the arguments are a command for the remote shell
 remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no running machine"; ssh "${SSH_OPTS[@]}" "ubuntu@$ip" "$@"; }
+
+wait_ssh() {
+  local deadline=$((SECONDS + 300))
+  until ssh "${SSH_OPTS[@]}" "ubuntu@$(public_ip)" true 2>/dev/null; do
+    [ "$SECONDS" -lt "$deadline" ] || die "no SSH after 5 minutes (the machine is still running: aws.sh down)"
+    sleep 5
+  done
+}
 
 # --- up ------------------------------------------------------------------------
 
@@ -101,9 +112,24 @@ up() {
   fi
   ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port 22 --cidr "$myip/32" >/dev/null 2>&1 || true
 
-  # The machine powers itself off after HOURS, and powering off deletes it
-  # (InstanceInitiatedShutdownBehavior=terminate), disk included.
-  printf '#!/bin/sh\nshutdown -h +%s\n' "$((HOURS * 60))" >"$STATE/user-data"
+  # The machine powers itself off HOURS after its first boot, and powering off
+  # deletes it (InstanceInitiatedShutdownBehavior=terminate), disk included. A
+  # restart (MIG mode) cancels a pending shutdown, so every boot sets the same
+  # deadline again.
+  {
+    printf '#!/bin/sh\nhours=%s\n' "$HOURS"
+    cat <<'EOF'
+deadline=$(($(date +%s) + hours * 3600))
+mkdir -p /var/lib/cloud/scripts/per-boot
+cat >/var/lib/cloud/scripts/per-boot/amphora-deadline <<SCRIPT
+#!/bin/sh
+left=\$((($deadline - \$(date +%s)) / 60))
+shutdown -h +\$((left > 0 ? left : 0))
+SCRIPT
+chmod 755 /var/lib/cloud/scripts/per-boot/amphora-deadline
+/var/lib/cloud/scripts/per-boot/amphora-deadline
+EOF
+  } >"$STATE/user-data"
   # shellcheck disable=SC2054 # the commas are inside option values
   local args=(--image-id "$ami" --instance-type "$INSTANCE_TYPE" --key-name "$NAME"
     --security-group-ids "$sg" --instance-initiated-shutdown-behavior terminate
@@ -125,13 +151,37 @@ up() {
   [ -n "$id" ] || die "no zone in $REGION had $INSTANCE_TYPE capacity; try later"
   log "launched $id ($INSTANCE_TYPE); it deletes itself at $(date -u -d "+$HOURS hours" +%H:%M) UTC at the latest"
   ec2 wait instance-running --instance-ids "$id"
-  local ip; ip="$(public_ip)"
-  local deadline=$((SECONDS + 300))
-  until ssh "${SSH_OPTS[@]}" "ubuntu@$ip" true 2>/dev/null; do
-    [ "$SECONDS" -lt "$deadline" ] || die "no SSH to $ip after 5 minutes (the machine is still running: aws.sh down)"
-    sleep 5
+  wait_ssh
+  if [ "$MIG" = true ]; then mig_host; fi
+  log "ready: ubuntu@$(public_ip). Next: test/gpu/aws.sh run; afterwards: test/gpu/aws.sh down"
+}
+
+# Restarts the machine from inside (no extra AWS permission) and waits until it
+# is back, which a new boot id shows.
+restart() {
+  local before now deadline=$((SECONDS + 600))
+  before="$(remote cat /proc/sys/kernel/random/boot_id)"
+  remote sudo systemctl reboot || true
+  until now="$(remote cat /proc/sys/kernel/random/boot_id 2>/dev/null)" && [ -n "$now" ] && [ "$now" != "$before" ]; do
+    [ "$SECONDS" -lt "$deadline" ] || die "the machine did not come back within 10 minutes (aws.sh down)"
+    sleep 10
   done
-  log "ready: ubuntu@$ip. Next: test/gpu/aws.sh run; afterwards: test/gpu/aws.sh down"
+}
+
+# Installs the driver and turns MIG mode on, restarting the machine when needed.
+mig_host() {
+  scp -q "${SSH_OPTS[@]}" "$GPU_DIR/mig-host.sh" "ubuntu@$(public_ip):"
+  local i step
+  for i in 1 2 3; do
+    step="$(remote "AMPHORA_NVIDIA_DRIVER=${AMPHORA_NVIDIA_DRIVER:-} bash mig-host.sh" | tail -1)" ||
+      die "MIG cannot be enabled on this machine (see above); remove it: test/gpu/aws.sh down"
+    case "$step" in
+      ready) log "MIG mode is on"; remote nvidia-smi mig -lgip >&2 || true; return ;;
+      reboot) log "restarting the machine ($i)"; restart ;;
+      *) die "unexpected answer from mig-host.sh: $step" ;;
+    esac
+  done
+  die "MIG mode is still not on after 3 restarts (test/gpu/aws.sh down)"
 }
 
 # --- run -----------------------------------------------------------------------
@@ -146,8 +196,9 @@ run() {
     scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/remote.sh" "$REPO_ROOT/go.mod" "ubuntu@$ip:"
     log "starting the suite on $ip at $ref"
     # Detached, so a dropped SSH connection does not stop it; `run` again
-    # only reattaches.
-    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=false AMPHORA_GPU_REGION=$REGION \
+    # only reattaches. With MIG, mig-host.sh installed the driver on the host.
+    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION \
+      ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
       ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
     log "the suite was already started; following it"
@@ -204,5 +255,5 @@ case "${1:-}" in
   ssh) remote "${@:2}" ;;
   down) down ;;
   status) status ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

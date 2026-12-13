@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs on a fresh Ubuntu VM with one MIG-capable GPU (A100, H100) before
+# Runs on a fresh Ubuntu VM with one MIG-capable GPU (A100, H100, RTX PRO 6000) before
 # bootstrap.sh: installs the NVIDIA server driver from Ubuntu's archive if there
 # is none, then turns MIG mode on. Its last line is "reboot" when the VM must
 # restart before running this again, or "ready" when MIG mode is on. Exits

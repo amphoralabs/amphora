@@ -16,7 +16,7 @@ OUT="${AMPHORA_GPU_OUT:-$STATE/results}"
 KIND_CLUSTER="${AMPHORA_GPU_KIND_CLUSTER:-amphora-gpu-dryrun}"
 NS="${AMPHORA_GPU_NAMESPACE:-team-a}"
 REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
-# true: the GPU is split into MIG slices of MIG_PROFILE (an A100 or H100), and
+# true: the GPU is split into MIG slices of MIG_PROFILE (an A100, H100 or RTX PRO 6000), and
 # checks c11-c14 run, with a second tenant in NS_B. In kind mode the node is
 # only labelled MIG-capable, so the placement and admission rules still run.
 MIG="${AMPHORA_GPU_MIG:-false}"
