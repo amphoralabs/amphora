@@ -37,6 +37,12 @@ func TestGPUFractionToPackingMode(t *testing.T) {
 		{GPUFractionTimeSlice, scheduler.PackingModeTimeSlice, false},
 		{testMIGProfile, scheduler.PackingModeMIG, false},
 		{"3g.40gb", scheduler.PackingModeMIG, false},
+		{"1g.24gb-me", scheduler.PackingModeMIG, false},
+		{"1g.24gb+gfx", scheduler.PackingModeMIG, false},
+		{"1g.24gb+me.all", scheduler.PackingModeMIG, false},
+		{"1g.24gb-", "", true},
+		{"1g.24gb-me2", "", true},
+		{"1g.24gb me", "", true},
 		{"TimeSlice", "", true},
 		{"whole", "", true},
 		{"half", "", true},
@@ -98,5 +104,41 @@ func TestPlacementRequestForCarriesTheRequestedMode(t *testing.T) {
 	}
 	if _, err := s.Place(req); err == nil {
 		t.Error("the scheduler placed RegulatedMultiTenant + timeslice")
+	}
+}
+
+// NVIDIA names some slices with a media-engine or graphics suffix (only those
+// exist on an RTX PRO 6000); they count as MIG slices of the stated size, for
+// deployments and pools alike.
+func TestMIGProfileSuffixes(t *testing.T) {
+	tests := []struct {
+		profile string
+		vramMB  int64
+	}{
+		{testMIGProfile, 10 * 1024},
+		{"1g.5gb", 5 * 1024},
+		{"1g.24gb-me", 24 * 1024},
+		{"1g.24gb+me", 24 * 1024},
+		{"1g.24gb+gfx", 24 * 1024},
+		{"1g.24gb+me.all", 24 * 1024},
+		{"2g.48gb", 48 * 1024},
+	}
+	for _, tc := range tests {
+		got, err := ParseGPUFractionVRAMMB(tc.profile)
+		if err != nil || got != tc.vramMB {
+			t.Errorf("ParseGPUFractionVRAMMB(%q) = %d, %v; want %d", tc.profile, got, err, tc.vramMB)
+		}
+		mode, err := GPUSliceToPackingMode(tc.profile)
+		if err != nil || mode != scheduler.PackingModeMIG {
+			t.Errorf("GPUSliceToPackingMode(%q) = %q, %v; want MIG", tc.profile, mode, err)
+		}
+	}
+	for _, bad := range []string{"1g.24gb-", "1g.24gb+", "1g.24gb-me2", "1g.24gb--me", "24gb me"} {
+		if _, err := ParseGPUFractionVRAMMB(bad); err == nil {
+			t.Errorf("ParseGPUFractionVRAMMB(%q) accepted a malformed profile", bad)
+		}
+		if _, err := GPUSliceToPackingMode(bad); err == nil {
+			t.Errorf("GPUSliceToPackingMode(%q) accepted a malformed profile", bad)
+		}
 	}
 }

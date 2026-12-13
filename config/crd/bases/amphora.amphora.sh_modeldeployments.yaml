@@ -223,9 +223,10 @@ spec:
                 type: object
               gpuFraction:
                 description: |-
-                  GPUFraction is the share of a GPU requested: a MIG profile (e.g. "1g.10gb") for a
-                  hardware-isolated slice, or "timeslice" for a time-sliced share with no guaranteed
-                  VRAM or fault isolation (TrustedMultiTenant only). Empty states no preference:
+                  GPUFraction is the share of a GPU requested: a MIG profile (e.g. "1g.10gb", or
+                  "1g.24gb-me" on GPUs that only offer suffixed profiles) for a hardware-isolated
+                  slice, or "timeslice" for a time-sliced share with no guaranteed VRAM or fault
+                  isolation (TrustedMultiTenant only). Empty states no preference:
                   TrustedMultiTenant then gets a MIG slice. Required, and a MIG profile, when
                   TenancyClass is RegulatedMultiTenant (enforced by the admission webhook).
                 type: string

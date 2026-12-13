@@ -116,9 +116,11 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 	}, nil
 }
 
-// migProfileVRAMPattern matches the trailing VRAM component of NVIDIA's MIG
-// profile naming convention, e.g. "1g.10gb" -> "10".
-var migProfileVRAMPattern = regexp.MustCompile(`(?i)(\d+)gb$`)
+// migProfileVRAMPattern matches the VRAM component of NVIDIA's MIG profile
+// naming convention, e.g. "1g.10gb" -> "10", including the media-engine and
+// graphics variants some GPUs only offer, e.g. "1g.24gb-me" or "1g.24gb+gfx"
+// (RTX PRO 6000) -> "24".
+var migProfileVRAMPattern = regexp.MustCompile(`(?i)(\d+)gb(?:[-+][a-z]+(?:\.[a-z]+)*)?$`)
 
 // ParseGPUFractionVRAMMB extracts the VRAM footprint (MiB) implied by a MIG
 // profile name. Empty input and GPUFractionTimeSlice return defaultVRAMMB. A non-empty value that
