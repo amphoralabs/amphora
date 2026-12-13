@@ -19,8 +19,10 @@ if ! command -v nvidia-smi >/dev/null; then
   # shellcheck disable=SC2086 # empty means "let ubuntu-drivers choose"
   sudo DEBIAN_FRONTEND=noninteractive ubuntu-drivers install --gpgpu $DRIVER
   if ! command -v nvidia-smi >/dev/null; then
-    # --gpgpu installs the headless driver; nvidia-smi comes with the matching utils.
-    v="$(dpkg-query -W -f='${Package}\n' 'nvidia-headless-no-dkms-*-server' 2>/dev/null | grep -o '[0-9]\+' | head -1)"
+    # --gpgpu installs the headless driver (an -open one for GPUs that need it, e.g.
+    # Blackwell); nvidia-smi comes with the matching utils.
+    v="$(dpkg-query -W -f='${Package}\n' 'nvidia-headless-no-dkms-*-server*' 2>/dev/null |
+      grep -o '[0-9]\+' | head -1 || true)"
     [ -n "$v" ] || { echo "no NVIDIA driver was installed" >&2; exit 1; }
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "nvidia-utils-$v-server" >/dev/null
   fi
