@@ -36,7 +36,7 @@ up() {
     command -v "$t" >/dev/null || die "$t is needed (make demo fetches kind and kustomize into bin/)"
   done
   mkdir -p "$(dirname "$KUBECONFIG")"
-  if "$KIND" get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
+  if grep -qx "$CLUSTER" < <("$KIND" get clusters 2>/dev/null); then
     log "cluster $CLUSTER exists; reusing it"
   else
     log "creating the kind cluster $CLUSTER"
