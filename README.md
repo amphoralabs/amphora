@@ -104,8 +104,9 @@ independently of the components that wrote it.
 
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
-RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md), then
-deploy a model:
+RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md) (the
+newest pre-release is [`v0.1.0-alpha.5`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.5);
+its images are signed and come with SBOMs), then deploy a model:
 
 ```yaml
 apiVersion: amphora.amphora.sh/v1alpha1
@@ -122,7 +123,7 @@ spec:
       persistentVolumeClaim: model-weights
       readOnly: true
   tenancyClass: TrustedMultiTenant
-  gpuFraction: timeslice                # a time-sliced share; or a MIG profile such as 1g.10gb
+  gpuFraction: timeslice                # a time-sliced share; or a MIG slice such as 1g.10gb or 1g.24gb-me
   resources:
     limits: {nvidia.com/gpu: 1}
   allowedRegions: [eu-west-1]
@@ -158,13 +159,15 @@ Requires Go (see `go.mod`) and Docker for the end-to-end tests.
 ```bash
 make test             # unit and envtest suites
 make test-e2e         # builds the images and runs the full path on a throwaway kind cluster
-make lint             # golangci-lint
+make lint             # golangci-lint (the version CI uses)
+make shellcheck       # every shell script
 make test-deploy      # installs the shipped manifests with a real cert-manager
 make test-objectlock  # audit store tests against a throwaway MinIO server
 make build-audit      # the amphora-audit CLI
 ```
 
 The end-to-end and deploy tests create their own clusters and refuse to run against any other.
+[test/gpu](test/gpu/README.md) is the validation suite for a real GPU machine; it can also rent one on AWS or Azure.
 
 ## Contributing
 
