@@ -26,16 +26,16 @@ mutual TLS to model pods, or `config/default` for plaintext:
 ```yaml
 # kustomization.yaml
 resources:
-- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.5
+- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.6
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.5}
-- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.5}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.6}
+- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.6}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.5
+      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.6
 ```
 
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
@@ -102,7 +102,7 @@ spec:
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.5 \
+cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.6 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
