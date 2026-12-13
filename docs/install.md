@@ -3,10 +3,6 @@
 > Early development, not production-ready. This is the path `make test-deploy` exercises on a
 > single-node kind cluster with a stub model, and that `test/gpu/` installs on a single-node k3s cluster
 > with one NVIDIA L4 and vLLM. It has not been run on a multi-node cluster or with MIG.
-> The newest pre-release, `v0.1.0-alpha.3`, predates most of what these docs describe (signed images
-> and model files, the audit record, the pod gate, checkers, safe replacement and gradual rollout).
-> Until the next pre-release, build the images from `main` with the `Dockerfile*` files in the repository root
-> to use them.
 
 **Prerequisites**
 - Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and
@@ -27,16 +23,16 @@ mutual TLS to model pods, or `config/default` for plaintext:
 ```yaml
 # kustomization.yaml
 resources:
-- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.3
+- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.4
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.3}
-- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.3}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.4}
+- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.4}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.3
+      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.4
 ```
 
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
@@ -103,7 +99,7 @@ spec:
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.3 \
+cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.4 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
