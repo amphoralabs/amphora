@@ -13,6 +13,9 @@
 - [ ] Breaking change (CRD field removal/rename, RBAC scope change, etc.)
 - [ ] Docs/process only
 
+<!-- Release notes are grouped by label: add one of enhancement, bug, documentation, testing, ci,
+dependencies (plus security-relevant where it applies), or release for release preparation. -->
+
 ## Checklist
 
 - [ ] `make lint` and `make test` pass locally
