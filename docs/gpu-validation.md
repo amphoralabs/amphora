@@ -8,13 +8,13 @@ machine.
 
 | | Validated | Not validated |
 |---|---|---|
-| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares | MIG, other GPU models, several GPUs per node |
+| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
 | Cluster | single-node k3s | multi-node clusters, managed Kubernetes, OpenShift |
 | Model server | vLLM v0.34.0 | other servers (TGI, SGLang, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`) | larger models |
 
-The MIG checks (`c11`-`c14`) have so far run only on a kind cluster with the stub model server, which
-checks placement, admission and release but not real MIG devices.
+The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 only ([MIG run](#mig-run-2026-12-13)). MIG
+partitions an A100 or H100 the same way but with other slice sizes; those GPUs have not been tested.
 
 ## Environment
 
@@ -104,6 +104,36 @@ The first run found one product bug and some script bugs, all fixed before the r
   punctuation ([#75](https://github.com/amphoralabs/amphora/pull/75)).
 - The setup scripts missed an `apt-get update`, passed several `--exclude` patterns wrongly to the
   Hugging Face downloader, and reported a failed suite as success ([#74](https://github.com/amphoralabs/amphora/pull/74)).
+
+## MIG run (2026-12-13)
+
+| Component | Version |
+|---|---|
+| Machine | AWS `g7e.2xlarge` (1x NVIDIA RTX PRO 6000 Blackwell Server Edition 96 GB, 8 vCPUs), `eu-central-1` |
+| OS | Ubuntu 24.04.5 LTS, kernel 7.0.0-1021-aws |
+| NVIDIA driver | 595.112.07 on the host (Ubuntu's open server driver), MIG mode on |
+| GPU partitioning | GPU Operator v26.7.3 MIG Manager, mixed strategy, layout `all-1g.24gb-me` (4 slices) |
+| Kubernetes, vLLM, model, cert-manager, audit store | as above |
+| Amphora | `main` at `7907db0`, images built from that commit |
+
+Every model asked for one slice (`gpuFraction: 1g.24gb-me`, resource `nvidia.com/mig-1g.24gb-me: 1`)
+instead of a time-sliced share. All fourteen checks passed in one run; `c01`-`c10` showed the same as
+on the L4. The MIG checks:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c11_mig_slices` | PASS | MIG mode on; the node offers 4 `nvidia.com/mig-1g.24gb-me` slices. |
+| `c12_mig_tenants` | PASS | Two tenants each serve a `RegulatedMultiTenant` model; inside each pod `nvidia-smi` lists exactly one MIG device, and not the same one. |
+| `c13_mig_tenancy_rules` | PASS | A `TrustedMultiTenant` model stayed `Pending` rather than sharing the node with the regulated ones; a `RegulatedMultiTenant` model without a MIG `gpuFraction` was refused at admission. |
+| `c14_mig_release` | PASS | A new version of a regulated model was rolled out gradually onto its own slice, answered through the proxy, and the old version was removed. |
+
+Timings on this machine (single runs, image already on the node): new serving pod to `Serving` about
+98-102 s, signed model files to `Serving` 101 s, release switch 100 s, regulated release switch 126 s.
+
+The run found one script bug: the driver step did not recognise Ubuntu's open driver package, which this
+GPU needs ([#95](https://github.com/amphoralabs/amphora/pull/95)); that step was finished by hand. It also
+needed `gpuFraction` to accept suffixed MIG profile names such as `1g.24gb-me`, the only 24 GB slices
+this GPU offers ([#93](https://github.com/amphoralabs/amphora/pull/93)).
 
 ## Rerunning it
 
