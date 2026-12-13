@@ -1,39 +1,47 @@
 # Amphora
 
-**A security and release gate for AI models you run on Kubernetes.**
+**A security and release gate for the AI models you run on your own Kubernetes GPU clusters.**
 
-Amphora sits between your users and the models you serve on your own GPU clusters. It decides which
-model versions may go live, who may reach them, where they may run and which tenants may share
-hardware, and it keeps tamper-evident proof of every decision. When it cannot decide, it says no:
-every check fails closed.
+Running an open model on your own GPUs is easy now; trusting what runs there is not. Amphora sits
+between your users and your model servers (for example vLLM) and checks five things before a model
+may serve: that it is the model you signed, that it cannot call out, who may reach it, where it runs,
+and that a new version passed its tests. Every decision goes into a tamper-evident record you can
+verify and show to an auditor. When Amphora cannot decide, it says no: every check fails closed.
 
-> **Status: early development, not production-ready.** Everything below runs end to end on a real
-> Kubernetes cluster in CI with a stub model server, and has passed the
-> [GPU validation suite](test/gpu/README.md) with vLLM on a single-node cluster: on one NVIDIA L4
-> (time-sliced) and on one NVIDIA RTX PRO 6000 split into MIG slices. Multi-node clusters, A100/H100 MIG
-> and other GPUs are not validated yet. See
-> [known limitations](docs/limitations.md).
+**Who it is for:** platform and security teams that serve their own models on Kubernetes, especially
+when several teams or customers share the GPUs, or when a regulator, customer or internal policy asks
+where models ran, who used them and what was released.
 
-## What it does
+> **Status: early development, not production-ready** (latest pre-release
+> [`v0.1.0-alpha.5`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.5)).
+> Everything below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
+> passed the [GPU validation suite](docs/gpu-validation.md) with vLLM on a single-node cluster: on one
+> NVIDIA L4 (time-sliced) and on one NVIDIA RTX PRO 6000 split into MIG slices. Multi-node clusters,
+> A100/H100 MIG and other GPUs are not validated yet. See [known limitations](docs/limitations.md).
 
-- **Nothing goes live untested.** A new model version takes traffic only after it passes a health
-  probe, canary prompts with expected answers, and optionally your own test service. With keys
-  configured, only signed images run, and model files in a volume run only if signed (weights loaded
-  from elsewhere are not checked: see [limitations](docs/limitations.md)).
-- **Bad releases roll back on their own.** A changed model starts beside the serving one, which keeps
-  serving until the new version passes. It can then receive a growing share of traffic, and it is
-  pulled back automatically if too many of its requests fail.
-- **Data stays where it is allowed.** Models run only on nodes in their allowed regions, and one that
-  drifts out of region is stopped and moved.
-- **Tenants are kept apart.** With client certificates turned on, a caller reaches only its own
-  team's models. Tenancy classes decide which models may share a node or GPU, and network policies
-  keep model pods reachable only through Amphora, optionally over mutual TLS.
-- **Every decision leaves proof.** Every request allowed or refused, every release decision and every
-  approval goes into a signed, hash-chained record in S3 Object Lock storage. Anyone with the public
-  key can verify it and turn it into a report.
+## The five checks
 
-The same image, region and model file checks can also cover model servers Amphora does not run
-(a vLLM Deployment, KServe or OpenShift AI), through a pod gate turned on per namespace.
+| Check | What it stops | How |
+|---|---|---|
+| **Load** | A tampered or unknown model going live | Container images must carry a valid signature and are pinned to their digest; model files on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts. |
+| **Connect** | A model server sending data out, or loading unverified weights at run time | Shipped network policies block all outbound traffic from model pods and allow inbound traffic only from Amphora (needs a CNI that enforces them). |
+| **Access** | One team or customer reaching another's model | Callers identify with a client certificate at the proxy and reach only their own namespace's models. Tenancy classes decide which models may share a node or a GPU, down to hardware-isolated MIG slices. |
+| **Location** | A model running outside the regions it is allowed in | Models are placed only on nodes in their allowed regions; one that drifts out of region is stopped and moved. |
+| **Release** | A bad version reaching users | A new version starts beside the serving one and must pass a health probe, canary prompts with expected answers and, optionally, your own test service. It can take traffic step by step and is rolled back automatically if its requests start failing. |
+
+**Proof:** every request allowed or refused and every decision above is written to a signed,
+hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report,
+independently of the components that wrote it.
+
+Some checks are switched on by configuration: signatures need your public keys, caller certificates
+need a client CA, the network policies are applied per tenant namespace, and the record needs a signing
+key and a bucket. Placement, tenancy and the release checks work out of the box.
+
+The load, location and connect checks can also cover model servers Amphora does not run (a vLLM
+Deployment, KServe or OpenShift AI) through a pod gate that is turned on per namespace.
+
+**What it is not:** a model server (it runs yours), a prompt or response filter (it never reads request
+content), or an autoscaler (a deployed model keeps its GPU until it is removed).
 
 ## How it works
 
@@ -173,6 +181,12 @@ make build-audit      # the amphora-audit CLI
 
 The end-to-end and deploy tests create their own clusters and refuse to run against any other.
 [test/gpu](test/gpu/README.md) is the validation suite for a real GPU machine; it can also rent one on AWS or Azure.
+
+## Feedback
+
+Evaluating or trying Amphora? Questions, problems and missing features are welcome as
+[GitHub issues](https://github.com/amphoralabs/amphora/issues). Report security issues privately, as
+described in [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
