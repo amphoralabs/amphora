@@ -150,9 +150,10 @@ type ModelDeploymentSpec struct {
 	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="tenancyClass is immutable; delete and recreate to change isolation guarantees"
 	TenancyClass TenancyClass `json:"tenancyClass"`
 
-	// GPUFraction is the share of a GPU requested: a MIG profile (e.g. "1g.10gb") for a
-	// hardware-isolated slice, or "timeslice" for a time-sliced share with no guaranteed
-	// VRAM or fault isolation (TrustedMultiTenant only). Empty states no preference:
+	// GPUFraction is the share of a GPU requested: a MIG profile (e.g. "1g.10gb", or
+	// "1g.24gb-me" on GPUs that only offer suffixed profiles) for a hardware-isolated
+	// slice, or "timeslice" for a time-sliced share with no guaranteed VRAM or fault
+	// isolation (TrustedMultiTenant only). Empty states no preference:
 	// TrustedMultiTenant then gets a MIG slice. Required, and a MIG profile, when
 	// TenancyClass is RegulatedMultiTenant (enforced by the admission webhook).
 	GPUFraction string `json:"gpuFraction,omitempty"`
