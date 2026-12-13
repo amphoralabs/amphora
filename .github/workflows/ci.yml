@@ -10,7 +10,30 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    # A pull request that changes only Markdown files and docs/ skips the Go, store and cluster
+    # jobs below (they show as skipped, which counts as passed). Pushes to main run everything.
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # The checkout is the PR merged into main: its first parent is main.
+          files="$(git diff --name-only HEAD^1 HEAD)"
+          echo "$files"
+          if grep -qvE '(\.md$|^docs/)' <<<"$files"; then code=true; else code=false; fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   lint-and-test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -90,6 +113,8 @@ jobs:
   objectlock:
     # The audit record's Object Lock store against a real MinIO server in Docker: create-only
     # writes, compliance retention, and that overwrites and deletes are reported by verify.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -105,6 +130,8 @@ jobs:
     # Real-cluster test: builds the manager/proxy/stub-model images, creates a
     # throwaway kind cluster, and exercises placement -> cold-create/hijack ->
     # eval gate -> proxy routing. Uses its own kubeconfig; see `make test-e2e`.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -120,6 +147,8 @@ jobs:
     # Installs the manifests that ship in config/ onto a throwaway kind cluster with a real
     # cert-manager (fetched from the network) and checks they work. The e2e job hand-writes its
     # own manifests and mints its own certificates, so it cannot catch a broken install path.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
