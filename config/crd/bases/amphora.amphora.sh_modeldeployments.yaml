@@ -24,6 +24,9 @@ spec:
     - jsonPath: .status.effectivePackingMode
       name: Packing
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
     name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -522,7 +525,10 @@ spec:
               conditions:
                 description: |-
                   Conditions surfaces gate outcomes, e.g. QualityVerified=False with
-                  reason LatencyOnly while only the default latency probe runs.
+                  reason LatencyOnly while only the default latency probe runs. Ready says
+                  whether the deployment receives traffic and, if not, why (reasons such as
+                  NoNodeFits, Evicted, PodFailed, ImageNotVerified, Warming; the message
+                  gives the details).
                 items:
                   description: Condition contains details for one aspect of the current
                     state of this API Resource.

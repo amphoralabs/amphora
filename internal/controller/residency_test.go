@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/event"
@@ -104,6 +105,12 @@ var _ = Describe("ModelDeployment residency (allowedRegions, spec §4.3)", func(
 		md := get()
 		Expect(md.Status.Phase).To(Equal(PhasePending))
 		Expect(md.Status.ActivePod).To(BeEmpty())
+		ready := meta.FindStatusCondition(md.Status.Conditions, conditionReady)
+		Expect(ready).NotTo(BeNil(), "a Pending deployment must say why on its status")
+		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
+		Expect(ready.Reason).To(Equal(reasonNoNodeFits))
+		Expect(ready.Message).To(ContainSubstring("outside the allowed regions [us-east-1]"))
+		Expect(ready.Message).To(ContainSubstring("eu-west-1"))
 		err := k8sClient.Get(ctx, types.NamespacedName{Name: "res-pending-serve", Namespace: testNamespace}, &corev1.Pod{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "no pod may be created outside the allowed regions")
 	})
@@ -136,6 +143,10 @@ var _ = Describe("ModelDeployment residency (allowedRegions, spec §4.3)", func(
 		evicted := get()
 		Expect(evicted.Status.Phase).To(Equal(PhasePending))
 		Expect(evicted.Status.ActivePod).To(BeEmpty())
+		ready := meta.FindStatusCondition(evicted.Status.Conditions, conditionReady)
+		Expect(ready).NotTo(BeNil())
+		Expect(ready.Reason).To(Equal(reasonEvicted))
+		Expect(ready.Message).To(ContainSubstring("region"))
 		Expect(evicted.Status.Endpoint).To(BeEmpty())
 		err = k8sClient.Get(ctx, types.NamespacedName{Name: "res-evict-serve", Namespace: testNamespace}, &corev1.Pod{})
 		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "the out-of-region pod must be gone")
@@ -144,6 +155,7 @@ var _ = Describe("ModelDeployment residency (allowedRegions, spec §4.3)", func(
 		reconcileOnce()
 		Expect(podNode()).To(Equal(usNode))
 		Expect(get().Status.Phase).To(Equal(PhaseWarming))
+		Expect(meta.FindStatusCondition(get().Status.Conditions, conditionReady).Reason).To(Equal(reasonWarming))
 	})
 
 	It("re-checks a running deployment when its node is relabeled out of region, without any other event", func() {

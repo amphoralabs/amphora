@@ -26,6 +26,7 @@ import (
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -341,6 +342,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 		var md amphorav1alpha1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhasePending), "a capacity problem, not a model that is warming or serving")
+		Expect(meta.FindStatusCondition(md.Status.Conditions, conditionReady).Reason).To(Equal(reasonPodFailed))
 		Expect(md.Status.EvalFailures).To(BeZero(), "a rejected pod is not a quality failure and must not trip the circuit breaker")
 		Expect(md.Status.Endpoint).To(BeEmpty())
 		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: coldPodE, Namespace: testNamespace}, &corev1.Pod{})).To(Succeed(),

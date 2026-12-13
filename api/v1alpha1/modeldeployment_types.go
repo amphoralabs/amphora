@@ -411,7 +411,10 @@ type ModelDeploymentStatus struct {
 	ModelFilesDigest string `json:"modelFilesDigest,omitempty"`
 
 	// Conditions surfaces gate outcomes, e.g. QualityVerified=False with
-	// reason LatencyOnly while only the default latency probe runs.
+	// reason LatencyOnly while only the default latency probe runs. Ready says
+	// whether the deployment receives traffic and, if not, why (reasons such as
+	// NoNodeFits, Evicted, PodFailed, ImageNotVerified, Warming; the message
+	// gives the details).
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
@@ -420,6 +423,7 @@ type ModelDeploymentStatus struct {
 //+kubebuilder:printcolumn:name="Tenancy",type=string,JSONPath=`.spec.tenancyClass`
 //+kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 //+kubebuilder:printcolumn:name="Packing",type=string,JSONPath=`.status.effectivePackingMode`
+//+kubebuilder:printcolumn:name="Reason",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].reason`
 
 // ModelDeployment is the Schema for the modeldeployments API
 type ModelDeployment struct {
