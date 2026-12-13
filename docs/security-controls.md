@@ -134,6 +134,8 @@ retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a
 refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
 condition, `status.modelFilesDigest` (the signature's root digest) and
 `amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
+Only the files in that directory are checked: weights the server loads from anywhere else (object
+storage, a model hub) are not ([limitations](limitations.md)).
 
 ## Pod gate for model servers Amphora does not run (opt-in)
 

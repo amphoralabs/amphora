@@ -17,7 +17,8 @@ every check fails closed.
 
 - **Nothing goes live untested.** A new model version takes traffic only after it passes a health
   probe, canary prompts with expected answers, and optionally your own test service. With keys
-  configured, only signed images and signed model files run at all.
+  configured, only signed images run, and model files in a volume run only if signed (weights loaded
+  from elsewhere are not checked: see [limitations](docs/limitations.md)).
 - **Bad releases roll back on their own.** A changed model starts beside the serving one, which keeps
   serving until the new version passes. It can then receive a growing share of traffic, and it is
   pulled back automatically if too many of its requests fail.

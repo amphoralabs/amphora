@@ -74,6 +74,13 @@ What Amphora does not do, or does only partly, today.
   so the claim must already be bound and reachable from that node (for example a ReadOnlyMany or
   ReadWriteMany network volume); a `WaitForFirstConsumer` claim that is not yet bound never binds.
   The init container runs as UID 65532, so the files must be readable by it.
+- **Weights loaded from outside a volume are not checked.** Model file verification covers files in a
+  volume. A model server told to load weights from somewhere else, such as object storage (`s3://`,
+  `gs://`, Azure Blob) through a streaming loader like vLLM's `--load-format runai_streamer`, or a model
+  hub at start-up, loads them with no signature check, and Amphora does not refuse such settings in
+  `spec.args`, `spec.env` or a gated pod. The egress policies (`model-pod-egress.yaml`,
+  `gated-namespace-egress.yaml`) block those connections when a CNI enforces them; opening egress for
+  model pods opens this path too. Point the server at the verified mount path (`spec.modelFiles.mountPath`).
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
   holding it can sign new segments, though not change ones already locked in the bucket. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
