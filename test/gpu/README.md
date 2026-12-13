@@ -10,7 +10,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
-| `azure.sh` | The same on Azure, for an A100 with MIG (below). |
+| `azure.sh` | The same on Azure, for an A100 with MIG (below). Not run on a GPU yet. |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
 | Check | What it shows |
@@ -41,7 +41,11 @@ On one NVIDIA L4 (AWS `g6.2xlarge`) with Ubuntu 24.04, k3s v1.34.13+k3s1, GPU Op
 (driver 595.91.07), vLLM v0.34.0 and `Qwen/Qwen2.5-0.5B-Instruct`: `c01`-`c10` all PASS.
 `c02`, `c04`, `c05` and `c06` passed in a second run on the same machine, after the k3s server
 restarted during the first and closed the port-forwards they use (`run.sh` now re-opens them).
-A model took about 50 s from pod start to serving. `c11`-`c14` (MIG) have run only on kind so far.
+A model took about 50 s from pod start to serving.
+
+On one NVIDIA RTX PRO 6000 Blackwell Server Edition (AWS `g7e.2xlarge`), MIG mode with four
+`1g.24gb-me` slices, host driver 595.112.07 and otherwise the same versions: `c01`-`c14` all PASS in
+one run.
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine

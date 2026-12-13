@@ -2,7 +2,8 @@
 
 > Early development, not production-ready. This is the path `make test-deploy` exercises on a
 > single-node kind cluster with a stub model, and that `test/gpu/` installs on a single-node k3s cluster
-> with one NVIDIA L4 and vLLM. It has not been run on a multi-node cluster or with MIG.
+> with vLLM and one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG). It has not been run on a
+> multi-node cluster.
 
 **Prerequisites**
 - Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and

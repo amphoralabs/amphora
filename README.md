@@ -9,8 +9,9 @@ every check fails closed.
 
 > **Status: early development, not production-ready.** Everything below runs end to end on a real
 > Kubernetes cluster in CI with a stub model server, and has passed the
-> [GPU validation suite](test/gpu/README.md) on one NVIDIA L4 with vLLM on a single-node cluster.
-> MIG, multi-node clusters and other GPUs are not validated yet. See
+> [GPU validation suite](test/gpu/README.md) with vLLM on a single-node cluster: on one NVIDIA L4
+> (time-sliced) and on one NVIDIA RTX PRO 6000 split into MIG slices. Multi-node clusters, A100/H100 MIG
+> and other GPUs are not validated yet. See
 > [known limitations](docs/limitations.md).
 
 ## What it does
