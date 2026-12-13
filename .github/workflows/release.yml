@@ -114,7 +114,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: sbom-${{ matrix.component }}.cyclonedx.json
-          generate_release_notes: true
+          # Every leg updates the same release; generating notes in each one
+          # appended one copy of them per image.
+          generate_release_notes: ${{ matrix.component == 'manager' }}
           # A semver pre-release tag (v0.1.0-alpha.1) is a pre-release.
           prerelease: ${{ contains(github.ref_name, '-') }}
 
