@@ -1,7 +1,7 @@
 // Command stubmodel is a stand-in "model server" for e2e tests: GPU-less, it
 // serves 200 on /health (what the eval gate probes), answers
-// POST /v1/completions deterministically ("2+2=" -> "4", anything else ->
-// "unknown") so canary matching can be tested, and echoes the AMPHORA_MODEL
+// POST /v1/completions deterministically ("2+2=" -> "4", or "5" with
+// STUB_WRONG_ANSWERS set; anything else -> "unknown") so canary matching can be tested, and echoes the AMPHORA_MODEL
 // env var on every other path, so tests can prove which model identity
 // reached the container and that traffic was routed to it. GET
 // /dial?addr=<ip:port> opens a TCP connection to addr and reports "open" or
@@ -24,6 +24,7 @@ import (
 
 func main() {
 	model := os.Getenv("AMPHORA_MODEL")
+	wrongAnswers := os.Getenv("STUB_WRONG_ANSWERS") != ""
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/v1/completions", func(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,9 @@ func main() {
 		answer := "unknown"
 		if req.Prompt == "2+2=" {
 			answer = "4"
+			if wrongAnswers {
+				answer = "5"
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]string{{"text": " " + answer}}})
 	})

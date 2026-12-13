@@ -102,6 +102,9 @@ independently of the components that wrote it.
 
 ## Quick start
 
+To see it work first, on a laptop with no GPU: `make demo`, then follow
+[try it locally](docs/try-it-locally.md) (about 20 minutes).
+
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
 RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md) (the
@@ -140,6 +143,8 @@ release in progress.
 
 ## Documentation
 
+- [Try it locally](docs/try-it-locally.md): a local cluster with no GPU, a bad release held back,
+  models kept in their region.
 - [Install](docs/install.md): prerequisites, installing, signing images and model files.
 - [Release gate](docs/release-gate.md): the eval gate, canaries, checkers, replacing a serving model,
   gradual rollout.
