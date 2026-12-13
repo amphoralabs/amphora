@@ -5,6 +5,8 @@
 > with vLLM and one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG). It has not been run on a
 > multi-node cluster.
 
+To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md).
+
 **Prerequisites**
 - Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and
   the kind e2e and deploy tests against the newest version kind ships.

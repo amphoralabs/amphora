@@ -157,6 +157,16 @@ test-deploy: kind kustomize
 		go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
 
+# A local Amphora to try out, no GPU needed: its own kind cluster, a published release, a
+# stand-in model server. Walk-through: docs/try-it-locally.md. DEMO_TAG picks the release.
+.PHONY: demo
+demo: kind kustomize ## Create a local demo cluster with Amphora installed (see docs/try-it-locally.md).
+	KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) hack/demo.sh up
+
+.PHONY: demo-down
+demo-down: kind ## Delete the local demo cluster.
+	KIND=$(KIND) hack/demo.sh down
+
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter & yamllint
 	$(GOLANGCI_LINT) run
