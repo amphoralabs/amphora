@@ -1,8 +1,29 @@
+# Groups the generated release notes by PR label. A PR appears under the
+# first category whose label it carries; release-prep PRs are left out.
 changelog:
+  exclude:
+    labels:
+      - release
   categories:
     - title: Security-relevant changes
       labels:
         - security-relevant
+    - title: New features
+      labels:
+        - enhancement
+    - title: Fixes
+      labels:
+        - bug
+    - title: Documentation
+      labels:
+        - documentation
+    - title: Tests and CI
+      labels:
+        - testing
+        - ci
+    - title: Dependencies
+      labels:
+        - dependencies
     - title: Other changes
       labels:
         - "*"
