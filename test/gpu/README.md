@@ -11,7 +11,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
 | `azure.sh` | The same on Azure, for an A100 with MIG (below). |
-| `mig-host.sh` | Run by `azure.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
+| `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
 | Check | What it shows |
 |---|---|
@@ -31,7 +31,8 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c14_mig_release` | A new version of a regulated model is rolled out gradually onto its own slice and answers through the proxy. |
 
 `c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP). In MIG mode the GPU is split into
-`AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100) with the GPU Operator's
+`AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
+RTX PRO 6000) with the GPU Operator's
 mixed strategy, and every model asks for one slice instead of a time-sliced share.
 
 ## Last result
@@ -82,9 +83,20 @@ test/gpu/aws.sh status   # anything still left
 ```
 
 Only committed changes are shipped. SSH is open to the caller's address only. The machine powers itself
-off after `AMPHORA_AWS_HOURS` (default 4), which deletes it and its disk even if `down` is never run;
-the security group and key pair cost nothing but are left until `down`. `run` survives a dropped
-connection: run it again to reattach.
+off `AMPHORA_AWS_HOURS` (default 4) after its first boot, also across restarts, which deletes it and its
+disk even if `down` is never run; the security group and key pair cost nothing but are left until
+`down`. `run` survives a dropped connection: run it again to reattach.
+
+For a MIG run use a MIG-capable type, for example `g7e.2xlarge` (one RTX PRO 6000, 96 GB; 8 vCPUs, so
+the same quota). `up` then installs Ubuntu's NVIDIA server driver and turns MIG mode on before the
+cluster exists, restarting the machine from inside, and fails at once if MIG cannot be enabled. It
+prints the GPU's MIG profiles (`nvidia-smi mig -lgip`) when MIG is on.
+
+```bash
+export AMPHORA_AWS_REGION=eu-central-1 AMPHORA_AWS_INSTANCE_TYPE=g7e.2xlarge
+export AMPHORA_GPU_MIG=true AMPHORA_GPU_MIG_PROFILE=1g.24gb-me
+test/gpu/aws.sh up && test/gpu/aws.sh run; test/gpu/aws.sh down
+```
 
 ## On Azure (MIG)
 

@@ -153,6 +153,7 @@ run() {
     # Detached, so a dropped SSH connection does not stop it; `run` again only
     # reattaches. With MIG, mig-host.sh installed the driver on the host.
     remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION \
+      ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
       ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
     log "the suite was already started; following it"
