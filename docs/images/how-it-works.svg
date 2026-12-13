@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1230 640" role="img" aria-label="How Amphora works: platform teams deploy through admission webhooks and the controller, callers go through the proxy, models run on network-locked GPU nodes, and every decision goes to a signed audit record that amphora-audit verifies." font-family="-apple-system,BlinkMacSystemFont,&quot;Segoe UI&quot;,&quot;Noto Sans&quot;,Helvetica,Arial,sans-serif">
+<style>
+.t{fill:#1f2328}.s{fill:#59636e}.lbl{fill:#59636e}.cap{fill:#59636e;letter-spacing:.08em}
+.edge{stroke:#6e7781;stroke-width:1.6;fill:none}.ah{fill:#6e7781}
+.pill{fill:#ffffff;stroke:#8c959f;stroke-width:1.4}
+.card{fill:#ffffff;stroke:#d0d7de;stroke-width:1.2}
+.band-a{fill:#f0f5ff;stroke:#0a5cff;stroke-width:1.4}
+.band-g{fill:#f0faf4;stroke:#00a05a;stroke-width:1.6;stroke-dasharray:7 5}
+.band-p{fill:#f6f2ff;stroke:#7c3aed;stroke-width:1.4}
+.c-test{fill:#fffaeb;stroke:#d99a00;stroke-width:1.4}.c-live{fill:#ecfdf3;stroke:#00a05a;stroke-width:1.4}
+.refuse{fill:#cf222e}
+@media (prefers-color-scheme: dark){
+.t{fill:#e6edf3}.s,.lbl,.cap{fill:#9198a1}
+.edge{stroke:#8b949e}.ah{fill:#8b949e}
+.pill{fill:#0d1117;stroke:#6e7681}.card{fill:#0d1117;stroke:#3d444d}
+.band-a{fill:#0c1a33;stroke:#4c8dff}.band-g{fill:#0b2216;stroke:#2fbf71}.band-p{fill:#1c1433;stroke:#a78bfa}
+.c-test{fill:#2a2108;stroke:#d99a00}.c-live{fill:#0b2a18;stroke:#2fbf71}
+.refuse{fill:#ff7b72}
+.chip-Release{fill:#e6edf3}.chiptext-Release{fill:#0d1117}}
+</style>
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ah"/></marker></defs>
+<rect x="57.5" y="24" width="230" height="52" rx="26" class="pill"/>
+<text x="172.5" y="46" class="t" font-size="14" font-weight="700" text-anchor="middle">Platform team</text>
+<text x="172.5" y="64" class="s" font-size="12" font-weight="400" text-anchor="middle">deploys models</text>
+<rect x="600.0" y="24" width="200" height="52" rx="26" class="pill"/>
+<text x="700" y="46" class="t" font-size="14" font-weight="700" text-anchor="middle">Apps and users</text>
+<text x="700" y="64" class="s" font-size="12" font-weight="400" text-anchor="middle">send requests</text>
+<rect x="1000.0" y="579" width="200" height="52" rx="26" class="pill"/>
+<text x="1100" y="601" class="t" font-size="14" font-weight="700" text-anchor="middle">Auditor or customer</text>
+<text x="1100" y="619" class="s" font-size="12" font-weight="400" text-anchor="middle">checks the proof</text>
+<rect x="40" y="120" width="850" height="210" rx="16" class="band-a"/>
+<text x="60" y="147" class="cap" font-size="12" font-weight="700" text-anchor="start">AMPHORA</text>
+<text x="875" y="147" class="refuse" font-size="12" font-weight="700" text-anchor="end">Refuses when unsure</text>
+<rect x="60" y="160" width="225" height="150" rx="10" class="card"/>
+<text x="76" y="188" class="t" font-size="15" font-weight="700" text-anchor="start">Admission webhooks</text>
+<text x="76" y="210" class="s" font-size="13" font-weight="400" text-anchor="start">Refuse unsafe specs, and</text>
+<text x="76" y="229" class="s" font-size="13" font-weight="400" text-anchor="start">unsigned or unpinned images</text>
+<rect x="76" y="276" width="44" height="22" rx="11" fill="#e6261f" class="chip-Load"/>
+<text x="98" y="291" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Load">Load</text>
+<rect x="125.6" y="276" width="73" height="22" rx="11" fill="#00a05a" class="chip-Location"/>
+<text x="162" y="291" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Location">Location</text>
+<rect x="355" y="160" width="225" height="150" rx="10" class="card"/>
+<text x="371" y="188" class="t" font-size="15" font-weight="700" text-anchor="start">Controller</text>
+<text x="371" y="210" class="s" font-size="13" font-weight="400" text-anchor="start">Places in an allowed region,</text>
+<text x="371" y="229" class="s" font-size="13" font-weight="400" text-anchor="start">verifies, tests, rolls out</text>
+<rect x="371" y="276" width="44" height="22" rx="11" fill="#e6261f" class="chip-Load"/>
+<text x="393" y="291" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Load">Load</text>
+<rect x="420.6" y="276" width="73" height="22" rx="11" fill="#00a05a" class="chip-Location"/>
+<text x="457" y="291" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Location">Location</text>
+<rect x="499.8" y="276" width="66" height="22" rx="11" fill="#0e1116" class="chip-Release"/>
+<text x="533" y="291" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Release">Release</text>
+<rect x="650" y="160" width="225" height="150" rx="10" class="card"/>
+<text x="666" y="188" class="t" font-size="15" font-weight="700" text-anchor="start">Proxy</text>
+<text x="666" y="210" class="s" font-size="13" font-weight="400" text-anchor="start">Verifies each caller; only</text>
+<text x="666" y="229" class="s" font-size="13" font-weight="400" text-anchor="start">their team's models</text>
+<rect x="666" y="276" width="58" height="22" rx="11" fill="#ffb400" class="chip-Access"/>
+<text x="695" y="291" font-size="12" font-weight="700" fill="#0e1116" text-anchor="middle" class="chiptext-Access">Access</text>
+<rect x="40" y="410" width="850" height="170" rx="16" class="band-g"/>
+<rect x="60" y="435" width="225" height="95" rx="10" class="card"/>
+<text x="76" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">Servers you already run</text>
+<text x="76" y="485" class="s" font-size="13" font-weight="400" text-anchor="start">vLLM, KServe, … in a</text>
+<text x="76" y="504" class="s" font-size="13" font-weight="400" text-anchor="start">gated namespace</text>
+<rect x="355" y="435" width="225" height="95" rx="10" class="c-test"/>
+<text x="371" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">New version</text>
+<text x="371" y="485" class="s" font-size="13" font-weight="400" text-anchor="start">under test, beside</text>
+<text x="371" y="504" class="s" font-size="13" font-weight="400" text-anchor="start">the serving one</text>
+<rect x="650" y="435" width="225" height="95" rx="10" class="c-live"/>
+<text x="666" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">Current version</text>
+<text x="666" y="485" class="s" font-size="13" font-weight="400" text-anchor="start">serving traffic</text>
+<text x="60" y="560" class="cap" font-size="12" font-weight="700" text-anchor="start">GPU NODES IN ALLOWED REGIONS</text>
+<rect x="650" y="546" width="66" height="22" rx="11" fill="#0a5cff" class="chip-Connect"/>
+<text x="683" y="561" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" class="chiptext-Connect">Connect</text>
+<text x="735" y="562" class="s" font-size="12" font-weight="400" text-anchor="start">no outbound connections</text>
+<rect x="995" y="120" width="210" height="430" rx="16" class="band-p"/>
+<text x="1015" y="147" class="cap" font-size="12" font-weight="700" text-anchor="start">PROOF</text>
+<rect x="1010" y="160" width="180" height="150" rx="10" class="card"/>
+<text x="1026" y="188" class="t" font-size="15" font-weight="700" text-anchor="start">Audit record</text>
+<text x="1026" y="210" class="s" font-size="13" font-weight="400" text-anchor="start">signed, hash-chained,</text>
+<text x="1026" y="229" class="s" font-size="13" font-weight="400" text-anchor="start">locked against edits</text>
+<text x="1026" y="248" class="s" font-size="13" font-weight="400" text-anchor="start">(S3 Object Lock)</text>
+<rect x="1010" y="435" width="180" height="95" rx="10" class="card"/>
+<text x="1026" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">amphora-audit</text>
+<text x="1026" y="485" class="s" font-size="13" font-weight="400" text-anchor="start">verifies the chain,</text>
+<text x="1026" y="504" class="s" font-size="13" font-weight="400" text-anchor="start">writes a report</text>
+<line x1="172.5" y1="76" x2="172.5" y2="160" class="edge" marker-end="url(#ah)"/>
+<text x="182.5" y="102" class="lbl" font-size="12" font-weight="400" text-anchor="start">ModelDeployment, or Pods</text>
+<text x="182.5" y="118" class="lbl" font-size="12" font-weight="400" text-anchor="start">in a gated namespace</text>
+<line x1="700" y1="76" x2="700" y2="160" class="edge" marker-end="url(#ah)"/>
+<text x="690" y="102" class="lbl" font-size="12" font-weight="400" text-anchor="end">request with a</text>
+<text x="690" y="118" class="lbl" font-size="12" font-weight="400" text-anchor="end">client certificate</text>
+<line x1="285" y1="235" x2="355" y2="235" class="edge" marker-end="url(#ah)"/>
+<text x="320" y="226" class="lbl" font-size="12" font-weight="400" text-anchor="middle">admitted</text>
+<line x1="580" y1="235" x2="650" y2="235" class="edge" marker-end="url(#ah)"/>
+<text x="615" y="207" class="lbl" font-size="12" font-weight="400" text-anchor="middle">only what</text>
+<text x="615" y="223" class="lbl" font-size="12" font-weight="400" text-anchor="middle">passed</text>
+<line x1="172.5" y1="310" x2="172.5" y2="435" class="edge" marker-end="url(#ah)"/>
+<text x="182.5" y="355" class="lbl" font-size="12" font-weight="400" text-anchor="start">admitted; model files</text>
+<text x="182.5" y="371" class="lbl" font-size="12" font-weight="400" text-anchor="start">checked before start</text>
+<line x1="467.5" y1="310" x2="467.5" y2="435" class="edge" marker-end="url(#ah)"/>
+<text x="457.5" y="355" class="lbl" font-size="12" font-weight="400" text-anchor="end">starts and tests;</text>
+<text x="457.5" y="371" class="lbl" font-size="12" font-weight="400" text-anchor="end">promotes or rolls back</text>
+<line x1="762.5" y1="310" x2="762.5" y2="435" class="edge" marker-end="url(#ah)"/>
+<text x="772.5" y="365" class="lbl" font-size="12" font-weight="400" text-anchor="start">routes</text>
+<line x1="690" y1="310" x2="590" y2="435" class="edge" stroke-dasharray="6 5" marker-end="url(#ah)"/>
+<text x="648" y="372" class="lbl" font-size="12" font-weight="400" text-anchor="start">share during</text>
+<text x="648" y="388" class="lbl" font-size="12" font-weight="400" text-anchor="start">a rollout</text>
+<line x1="890" y1="235" x2="1010" y2="235" class="edge" stroke-dasharray="6 5" marker-end="url(#ah)"/>
+<text x="942" y="207" class="lbl" font-size="12" font-weight="400" text-anchor="middle">every decision</text>
+<text x="942" y="223" class="lbl" font-size="12" font-weight="400" text-anchor="middle">and request</text>
+<line x1="1100" y1="310" x2="1100" y2="435" class="edge" marker-end="url(#ah)"/>
+<line x1="1100" y1="530" x2="1100" y2="579" class="edge" marker-end="url(#ah)"/>
+</svg>

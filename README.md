@@ -45,69 +45,34 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
 
 ## How it works
 
-```mermaid
-flowchart LR
-    operator(["<b>Operator</b><br/>applies a ModelDeployment"])
-    caller(["<b>Caller</b><br/>app or user with a<br/>client certificate"])
+<p align="center">
+  <img src="docs/images/how-it-works.svg" width="100%"
+       alt="Platform teams deploy through the admission webhooks and the controller; apps and users go through the proxy; models run on network-locked GPU nodes in allowed regions; every decision and request goes to a signed audit record that amphora-audit verifies.">
+</p>
 
-    subgraph amphora["Amphora"]
-        direction TB
-        webhook["<b>Admission webhooks</b><br/>refuse unsafe or invalid specs"]
-        controller["<b>Controller</b><br/>placement · signature checks<br/>eval gate · rollback"]
-        proxy["<b>Proxy</b><br/>caller identity · tenant check<br/>routing · traffic split"]
-    end
+**Two ways in, one set of checks.**
 
-    subgraph nodes["Tenant namespace, on GPU nodes in allowed regions"]
-        direction TB
-        candidate["<b>New version</b><br/>candidate, under test"]
-        serving["<b>Current version</b><br/>serving"]
-    end
+1. **Models Amphora runs.** You describe each model in a `ModelDeployment`: image, server settings,
+   tenancy class, allowed regions and release checks. The admission webhooks refuse invalid or unsafe
+   specs up front. The controller places the model on a node in an allowed region, verifies the
+   signatures of its image and model files, and starts it beside the version already serving.
+2. **The release gate.** The new version must pass the eval gate: a health probe, canary prompts, and
+   optionally your own checker. Only then does the controller hand it to the proxy, all at once or
+   step by step, with automatic rollback if its requests start failing. A version that fails is
+   removed and the current one keeps serving.
+3. **Model servers you already run.** Label a namespace `amphora.amphora.sh/gate=enforce` and every new
+   pod in it passes the same Load and Location checks: its image must be signed and pinned, its allowed
+   regions are enforced, and its declared model files are verified before the server starts. The rest
+   of the cluster is not affected. These servers keep their own Services; the proxy's caller checks
+   cover the models Amphora runs.
+4. **Requests.** The proxy checks who each caller is, by client certificate, and lets them reach only
+   their own team's models. Shipped network policies, applied per namespace, stop model pods from
+   opening outbound connections, and only Amphora can reach them.
 
-    subgraph proof["Proof"]
-        direction TB
-        record[("<b>Audit record</b><br/>signed, hash-chained<br/>S3 Object Lock")]
-        cli["<b>amphora-audit</b><br/>verify · report"]
-    end
-
-    operator -->|"1 · spec"| webhook
-    webhook -->|"2 · admitted"| controller
-    controller -->|"3 · starts and tests;<br/>promotes or rolls back"| candidate
-    controller -->|"4 · publishes the<br/>serving version"| proxy
-    caller -->|"request"| proxy
-    proxy -->|"routes, optionally over mTLS"| serving
-    proxy -.->|"share during a rollout"| candidate
-    controller -.->|"every decision"| record
-    proxy -.->|"every request"| record
-    record --> cli
-
-    classDef actor fill:#f8fafc,stroke:#64748b,color:#0f172a
-    classDef core fill:#dbeafe,stroke:#1d4ed8,color:#0f172a
-    classDef live fill:#dcfce7,stroke:#15803d,color:#0f172a
-    classDef test fill:#fef3c7,stroke:#b45309,color:#0f172a
-    classDef evidence fill:#ede9fe,stroke:#6d28d9,color:#0f172a
-    class operator,caller actor
-    class webhook,controller,proxy core
-    class serving live
-    class candidate test
-    class record,cli evidence
-    style amphora fill:#eff6ff,stroke:#1d4ed8,color:#1e3a8a
-    style nodes fill:#f0fdf4,stroke:#15803d,color:#14532d
-    style proof fill:#f5f3ff,stroke:#6d28d9,color:#4c1d95
-```
-
-1. You describe each model with a `ModelDeployment`: its image and server settings, tenancy class,
-   allowed regions and release checks. **Admission webhooks** refuse invalid or unsafe specs up front.
-2. The **controller** places the model on a node it may use, checks its signatures and starts it beside
-   the version already serving.
-3. The new version must pass the **eval gate** (health probe, canary prompts, your own checker). If it
-   fails, it is removed and the current version keeps serving.
-4. Once it passes, the controller tells the **proxy** to send it traffic: all at once, or step by step
-   with automatic rollback if its requests start failing.
-
-The **proxy** checks who each caller is and lets them reach only their own team's models. Every request
-and every decision goes into the **audit record**, which `amphora-audit` verifies and reports on
-independently of the components that wrote it.
-
+**When unsure, it refuses.** A signature that fails, a registry that cannot be reached, a node with no
+region label, or an audit record that can no longer be written each stop the model or the request. The
+reason shows on the deployment (`kubectl get modeldeployment` has a Reason column) and in the audit
+record, which `amphora-audit` verifies and reports on independently of the components that wrote it.
 ## Quick start
 
 To see it work first, on a laptop with no GPU: `make demo`, then follow
