@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ const (
 	systemNS  = "amphora-system"
 	tenantNS  = "tenant-a"
 	modelName = "deploy-model"
+	gatedNS   = "gated"
 	repoRoot  = "../.."
 
 	// publishedRegistry is where releases are published (see release.yml).
@@ -152,6 +154,27 @@ patches:
 	}
 	out, err := run(kustomize, "build", dir)
 	Expect(err).NotTo(HaveOccurred(), "kustomize build:\n%s", out)
+	return out
+}
+
+// uninstallStep returns the first bash block under the "## <n>." heading of
+// docs/uninstall.md, so the suite runs the commands the guide tells people to
+// run rather than a copy that could drift from it.
+func uninstallStep(n int) string {
+	GinkgoHelper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "uninstall.md")) // #nosec G304 -- in-repo path
+	Expect(err).NotTo(HaveOccurred())
+	re := regexp.MustCompile(fmt.Sprintf("(?s)\n## %d\\.[^\n]*\n.*?```bash\n(.*?)```", n))
+	m := re.FindStringSubmatch(string(raw))
+	Expect(m).NotTo(BeNil(), "docs/uninstall.md has no bash block under step %d", n)
+	return m[1]
+}
+
+// bash runs script with errexit and pipefail, failing the spec on error.
+func bash(script string) string {
+	GinkgoHelper()
+	out, err := run("bash", "-euo", "pipefail", "-c", script)
+	Expect(err).NotTo(HaveOccurred(), "%s\n%s", script, out)
 	return out
 }
 
@@ -286,4 +309,66 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(out).To(ContainSubstring("model=" + modelName))
 	})
+
+	It("uninstalls in the order docs/uninstall.md gives and leaves nothing of amphora behind", func() {
+		By("a namespace under the pod gate, and the network policies an operator applies")
+		kubectl("create", "namespace", gatedNS)
+		kubectl("label", "namespace", gatedNS, "amphora.amphora.sh/gate=enforce")
+		kubectl("apply", "-n", gatedNS, "-f", filepath.Join(repoRoot, "config", "networkpolicy",
+			"gated-namespace-egress.yaml"))
+		kubectl("apply", "-n", tenantNS, "-f", filepath.Join(repoRoot, "config", "networkpolicy",
+			"model-pod-egress.yaml"))
+
+		By("step 1: deleting the deployments while the controller runs releases their finalizers")
+		bash(uninstallStep(1))
+		Eventually(func() string {
+			out, _ := kubectlTry("get", "pods", "-n", tenantNS, "-o", "name")
+			return out
+		}, 2*time.Minute, 2*time.Second).Should(BeEmpty(), "the model pod should be garbage-collected")
+
+		By("step 2: namespaces leave the pod gate")
+		bash(uninstallStep(2))
+
+		By("step 3: the shipped manifests are deleted (the guide's `kubectl delete -k .`)")
+		cmd := exec.Command("kubectl", "delete", "--ignore-not-found", "--timeout=5m", "-f", "-")
+		cmd.Stdin = strings.NewReader(overlay())
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+
+		By("step 4: tenant namespaces and the cluster are cleaned up")
+		bash(uninstallStep(4))
+
+		By("step 5: nothing named amphora is left")
+		for _, kind := range []string{"crd", "clusterrole", "clusterrolebinding", "clusterissuer",
+			"validatingwebhookconfiguration", "mutatingwebhookconfiguration", "namespace"} {
+			Eventually(func() string {
+				out, _ := kubectlTry("get", kind, "-o", "name")
+				return grepAmphora(out)
+			}, 2*time.Minute, 2*time.Second).Should(BeEmpty(), "leftover %s", kind)
+		}
+		left, err := kubectlTry("get", "secrets,configmaps,certificates,networkpolicies,pods", "-A", "-o", "name")
+		Expect(err).NotTo(HaveOccurred(), left)
+		Expect(grepAmphora(left)).To(BeEmpty())
+		labels, err := kubectlTry("get", "nodes,namespaces", "--show-labels")
+		Expect(err).NotTo(HaveOccurred(), labels)
+		Expect(labels).NotTo(ContainSubstring("amphora.amphora.sh/"))
+
+		By("and pods in the formerly gated namespace are admitted without amphora")
+		kubectl("run", "after-uninstall", "-n", gatedNS, "--image=amphora-stubmodel:deploy",
+			"--image-pull-policy=Never", "--restart=Never")
+	})
 })
+
+// grepAmphora returns the lines of out that name something of amphora's. The
+// kind cluster's own name contains "amphora", so names derived from its node
+// (static control-plane pods) are not counted.
+func grepAmphora(out string) string {
+	cluster := os.Getenv("DEPLOY_KIND_CLUSTER")
+	var hits []string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "amphora") && (cluster == "" || !strings.Contains(l, cluster)) {
+			hits = append(hits, l)
+		}
+	}
+	return strings.Join(hits, "\n")
+}
