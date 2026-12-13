@@ -154,6 +154,7 @@ release in progress.
 - [Try it locally](docs/try-it-locally.md): a local cluster with no GPU, a bad release held back,
   models kept in their region.
 - [Install](docs/install.md): prerequisites, installing, signing images and model files.
+- [Uninstall](docs/uninstall.md): removing Amphora in the right order, leaving nothing behind.
 - [Release gate](docs/release-gate.md): the eval gate, canaries, checkers, replacing a serving model,
   gradual rollout.
 - [Security controls](docs/security-controls.md): caller identity, tenant isolation, network policies,

@@ -9,7 +9,9 @@ its decisions to its own hash-chained record. Entries are sealed into numbered s
 with an Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold
 metadata only, never request or response content. Segments go to an S3-compatible bucket with Object
 Lock (`--audit-s3-bucket`), each locked in compliance mode for `--audit-retention` (default one
-year); a component refuses to start against a bucket without Object Lock.
+year); a component refuses to start against a bucket without Object Lock. Nobody can delete locked
+entries, or the bucket, before their retention ends: for a trial, set a short one (for example
+`--audit-retention=24h`).
 - **Proxy:** one entry per request, allowed or refused: model, tenant (and whether it came from a
   verified certificate), method, path without the query string, client address, outcome and reason.
   A request is forwarded only once its entry is queued. Entries are written every 2s; if they have
