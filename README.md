@@ -13,7 +13,7 @@ when several teams or customers share the GPUs, or when a regulator, customer or
 where models ran, who used them and what was released.
 
 > **Status: early development, not production-ready** (latest pre-release
-> [`v0.1.0-alpha.6`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.6)).
+> [`v0.1.0-alpha.7`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.7)).
 > Everything below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
 > passed the [GPU validation suite](docs/gpu-validation.md) with vLLM on a single-node cluster: on one
 > NVIDIA L4 (time-sliced) and on one NVIDIA RTX PRO 6000 split into MIG slices. Multi-node clusters,
@@ -81,8 +81,8 @@ To see it work first, on a laptop with no GPU: `make demo`, then follow
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
 RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md) (the
-newest pre-release is [`v0.1.0-alpha.6`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.6);
-its images are signed and come with SBOMs), then deploy a model:
+newest pre-release is [`v0.1.0-alpha.7`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.7);
+its images and `amphora-audit` binaries are signed and come with SBOMs), then deploy a model:
 
 ```yaml
 apiVersion: amphora.amphora.sh/v1alpha1
