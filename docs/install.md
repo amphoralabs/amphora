@@ -161,7 +161,10 @@ whose model files do not match their signature stays in `Init:Error`, and
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
 
 ## Verifying a release
-Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image:
+Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image. The
+`amphora-audit` binaries come with a keyless-signed checksums file ([checking them](audit.md#setting-it-up)).
+
+To check an image:
 
 ```bash
 cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.6 \

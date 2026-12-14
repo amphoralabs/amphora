@@ -1,8 +1,8 @@
 name: Release
 
 # Publishing happens ONLY on a version tag push. Running the workflow by hand
-# (Actions -> Release -> Run workflow) is a dry run: it builds every image
-# and generates their SBOMs but never logs in to the registry, pushes, signs, or
+# (Actions -> Release -> Run workflow) is a dry run: it builds every image and the
+# amphora-audit binaries and generates their SBOMs but never logs in to the registry, pushes, signs, or
 # touches a GitHub release, so the pipeline can be checked without releasing.
 on:
   push:
@@ -118,6 +118,75 @@ jobs:
           # appended one copy of them per image.
           generate_release_notes: ${{ matrix.component == 'manager' }}
           # A semver pre-release tag (v0.1.0-alpha.1) is a pre-release.
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # The amphora-audit CLI as downloadable binaries, so anyone holding the public key
+  # can verify a record without a Go toolchain. Runs after the image legs, which
+  # create the release. The checksums file is signed keyless (cosign v3 bundle) and
+  # verified with the command docs/audit.md gives before anything is attached.
+  audit-cli:
+    needs: build-sign-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # attach the binaries to the GitHub release
+      id-token: write # keyless cosign signing via OIDC
+    env:
+      PUBLISH: ${{ github.event_name == 'push' }}
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || 'dry-run' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build binaries
+        run: |
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            out="dist/amphora-audit_${VERSION}_${target%/*}_${target#*/}"
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" \
+              go build -trimpath -ldflags='-s -w' -o "$out" ./cmd/amphora-audit
+          done
+          (cd dist && sha256sum amphora-audit_"${VERSION}"_{linux,darwin}_* > "amphora-audit_${VERSION}_checksums.txt")
+          cat "dist/amphora-audit_${VERSION}_checksums.txt"
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          upload-release-assets: false
+          file: dist/amphora-audit_${{ env.VERSION }}_linux_amd64
+          format: cyclonedx-json
+          output-file: dist/sbom-amphora-audit.cyclonedx.json
+
+      - name: Install cosign
+        if: env.PUBLISH == 'true'
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign checksums (keyless, OIDC)
+        if: env.PUBLISH == 'true'
+        working-directory: dist
+        run: |
+          cosign sign-blob --yes --bundle "amphora-audit_${VERSION}_checksums.txt.sigstore.json" \
+            "amphora-audit_${VERSION}_checksums.txt"
+
+      - name: Verify the signature we just made
+        if: env.PUBLISH == 'true'
+        working-directory: dist
+        run: |
+          cosign verify-blob "amphora-audit_${VERSION}_checksums.txt" \
+            --bundle "amphora-audit_${VERSION}_checksums.txt.sigstore.json" \
+            --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          sha256sum -c "amphora-audit_${VERSION}_checksums.txt"
+
+      - name: Attach to release
+        if: env.PUBLISH == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: false
           prerelease: ${{ contains(github.ref_name, '-') }}
 
   # After publishing, install the images we just published, exactly as a user would

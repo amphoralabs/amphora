@@ -54,12 +54,23 @@ top and marks every decision read from a damaged chain *unverified*, and the com
 
 ## Setting it up
 
-`amphora-audit` is not published as a binary yet; build it from a clone of the release you run (needs Go):
+Download `amphora-audit` from the release you run (Linux and macOS, amd64 and arm64), and check it with
+cosign v3.1 or newer against the signed checksums:
 
 ```bash
-git clone --branch v0.1.0-alpha.6 https://github.com/amphoralabs/amphora && cd amphora
-make build-audit                              # writes bin/amphora-audit
+V=<version>; P=linux_amd64                    # or linux_arm64, darwin_amd64, darwin_arm64
+base=https://github.com/amphoralabs/amphora/releases/download/$V
+curl -fsSLO "$base/amphora-audit_${V}_$P" -O "$base/amphora-audit_${V}_checksums.txt" \
+  -O "$base/amphora-audit_${V}_checksums.txt.sigstore.json"
+cosign verify-blob "amphora-audit_${V}_checksums.txt" --bundle "amphora-audit_${V}_checksums.txt.sigstore.json" \
+  --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --ignore-missing -c "amphora-audit_${V}_checksums.txt"   # macOS: shasum -a 256 --ignore-missing -c
+mkdir -p bin && install -m 0755 "amphora-audit_${V}_$P" bin/amphora-audit
 ```
+
+Releases up to v0.1.0-alpha.6 carry no binaries: build it from a clone of the tag instead
+(`git clone --branch <version> https://github.com/amphoralabs/amphora && cd amphora && make build-audit`, needs Go).
 
 Create a signing key and a bucket with Object Lock enabled (on AWS, or any S3-compatible store with
 `--endpoint-url`: `aws s3api create-bucket --bucket <bucket> --object-lock-enabled-for-bucket`), then
