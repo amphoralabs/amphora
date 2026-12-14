@@ -31,7 +31,9 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
   already serving keep serving, and decisions that stop traffic (rollback, eviction, rejection)
   never wait for the store.
 - **Pod gate:** every pod admission decision in an enforced namespace, and each run of a gated pod's
-  model file check.
+  model file check. Kubernetes retries what was refused (a ReplicaSet creates the pod again with a
+  back-off, the kubelet re-runs a failed check), and every attempt is an entry, so one refused change
+  usually appears several times.
 
 ## Verifying and reporting
 
@@ -52,21 +54,44 @@ top and marks every decision read from a damaged chain *unverified*, and the com
 
 ## Setting it up
 
-Create a signing key and a bucket with Object Lock enabled (on AWS:
-`aws s3api create-bucket --object-lock-enabled-for-bucket ...`), then give the manager the key:
+`amphora-audit` is not published as a binary yet; build it from a clone of the release you run (needs Go):
 
 ```bash
-amphora-audit keygen -out audit               # writes audit.key (secret) and audit.pub
-kubectl create secret generic amphora-audit-key -n amphora-system --from-file=audit.key
+git clone --branch v0.1.0-alpha.6 https://github.com/amphoralabs/amphora && cd amphora
+make build-audit                              # writes bin/amphora-audit
 ```
 
-Mount the Secret at `/etc/amphora/audit` in the manager and the proxy, and add
-`--audit-signing-key=/etc/amphora/audit/audit.key` and `--audit-s3-bucket=<bucket>` (plus
-`--audit-s3-endpoint`, `--audit-s3-region` and `--audit-s3-prefix` as needed) to both. Each process writes
-its own chain, so the two can share the key and the bucket. Bucket credentials come from `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`
-(for example from a Secret) or the pod's cloud identity. Both need `s3:PutObject`,
-`s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions` and
+Create a signing key and a bucket with Object Lock enabled (on AWS, or any S3-compatible store with
+`--endpoint-url`: `aws s3api create-bucket --bucket <bucket> --object-lock-enabled-for-bucket`), then
+store the key and the bucket credentials as Secrets:
+
+```bash
+bin/amphora-audit keygen -out audit           # writes audit.key (secret) and audit.pub
+kubectl create secret generic amphora-audit-key -n amphora-system --from-file=audit.key
+kubectl create secret generic amphora-audit-s3 -n amphora-system \
+  --from-literal=AWS_ACCESS_KEY_ID=<id> --from-literal=AWS_SECRET_ACCESS_KEY=<secret>
+```
+
+Give both the manager and the proxy the flags, the credentials and the key, with one patch each in the
+kustomization of [install step 1](install.md) (each process writes its own chain, so the two share the
+key and the bucket):
+
+```yaml
+- target: {kind: Deployment, labelSelector: control-plane=controller-manager}   # then the same patch again
+  patch: |-                                                                     # with app.kubernetes.io/component=proxy
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --audit-signing-key=/etc/amphora/audit/audit.key}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --audit-s3-bucket=<bucket>}
+    - {op: add, path: /spec/template/spec/containers/0/envFrom, value: [{secretRef: {name: amphora-audit-s3}}]}
+    - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: audit-key, mountPath: /etc/amphora/audit, readOnly: true}}
+    - {op: add, path: /spec/template/spec/volumes/-, value: {name: audit-key, secret: {secretName: amphora-audit-key}}}
+```
+
+Add `--audit-s3-endpoint`, `--audit-s3-region` and `--audit-s3-prefix` as needed, and `--audit-retention`
+for a trial. `--audit-s3-insecure` (`-s3-insecure` for `amphora-audit`) uses plain http, for a test
+store such as an in-cluster MinIO only. Instead of the credentials Secret, the pods' cloud identity
+works too. The manager and the proxy need `s3:PutObject`, `s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions` and
 `s3:GetBucketObjectLockConfiguration` on the bucket; a verifier needs the read ones plus `s3:GetObjectRetention`.
+
 Anyone with `audit.pub` and read access can check the record:
 
 ```bash
@@ -75,6 +100,3 @@ amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-k
 amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
   -namespace team-a -since 2026-01-01 -until 2026-04-01 -o team-a-q1.md
 ```
-
-
-`make build-audit` builds `amphora-audit`.
