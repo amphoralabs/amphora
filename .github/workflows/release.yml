@@ -162,7 +162,7 @@ jobs:
 
       - name: Install cosign
         if: env.PUBLISH == 'true'
-        uses: sigstore/cosign-installer@v4
+        uses: sigstore/cosign-installer@v4.1.4
 
       - name: Sign checksums (keyless, OIDC)
         if: env.PUBLISH == 'true'
