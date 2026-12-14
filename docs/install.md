@@ -57,20 +57,34 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 proxy, give it `-tls-cert`, `-tls-key` and `-tls-client-ca`; the tenant is then taken from the client
 certificate's common name.
 
-**Optional: require signed model images.** Sign each model image by digest with cosign v3 and give the
-manager the public key:
+**Optional: require signed model images.** Sign each model image by digest with cosign v3.1 or newer
+(tested with v3.1.6) and give the manager the public key:
 
 ```bash
-cosign generate-key-pair                      # once; keep cosign.key secret
-cosign sign --key cosign.key registry.example/models/llm@sha256:<digest>
+cosign generate-key-pair                                  # once; keep cosign.key secret
+cosign signing-config create --out signing-config.json    # once: no transparency log
+cosign sign --key cosign.key --signing-config signing-config.json registry.example/models/llm@sha256:<digest>
 kubectl create configmap amphora-image-signing -n amphora-system --from-file=cosign.pub
 ```
 
-Then add `--image-signing-public-key=/etc/amphora/signing/cosign.pub` to the manager's arguments and mount
-the ConfigMap at `/etc/amphora/signing`. For a private registry, mount a Docker config Secret into the
-manager and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` must be pinned by digest.
-Verification needs only the key and the registry: no transparency-log entry is required, so it also
-works where the public Sigstore services are unreachable.
+Verification needs only the key and the registry, not a transparency-log entry, so it also works where
+the public Sigstore services are unreachable. Without `--signing-config`, cosign also records each
+signature in the public Rekor log.
+
+Then give the manager the flag and mount the ConfigMap, with one more patch in the kustomization of
+step 1:
+
+```yaml
+- target: {kind: Deployment, labelSelector: control-plane=controller-manager}
+  patch: |-
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-public-key=/etc/amphora/signing/cosign.pub}
+    - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: image-signing, mountPath: /etc/amphora/signing, readOnly: true}}
+    - {op: add, path: /spec/template/spec/volumes/-, value: {name: image-signing, configMap: {name: amphora-image-signing}}}
+```
+
+Keep the `/-`: an `add` to `volumeMounts` or `volumes` without it replaces the list and drops the
+webhook's certificate. For a private registry, mount a Docker config Secret into the manager the same
+way and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` must be pinned by digest.
 
 **Optional: require signed model files.** Sign the model directory with the OpenSSF tool and give the
 manager the public key and the verifier image:
@@ -83,10 +97,19 @@ model_signing sign key models/llm --private_key model.key --signature models/llm
 kubectl create configmap amphora-model-signing -n amphora-system --from-file=model.pub
 ```
 
-Add `--model-signing-public-key=/etc/amphora/model-signing/model.pub` and
-`--model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:<version>` to the manager's arguments
-and mount the ConfigMap at `/etc/amphora/model-signing`. Then put the directory and its signature on a
-volume and name them in the deployment, pointing the server at the mount path:
+Give the manager the key and the verifier image the same way:
+
+```yaml
+- target: {kind: Deployment, labelSelector: control-plane=controller-manager}
+  patch: |-
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-public-key=/etc/amphora/model-signing/model.pub}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-alpha.6}
+    - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: model-signing, mountPath: /etc/amphora/model-signing, readOnly: true}}
+    - {op: add, path: /spec/template/spec/volumes/-, value: {name: model-signing, configMap: {name: amphora-model-signing}}}
+```
+
+Then put the directory and its signature on a volume and name them in the deployment, pointing the
+server at the mount path:
 
 ```yaml
 spec:
@@ -96,6 +119,44 @@ spec:
     signaturePath: models/llm.sig     # outside path
     mountPath: /models                # e.g. vllm serve /models
 ```
+
+**Optional: put a model server you already run behind the gate.** For a vLLM Deployment, KServe or
+OpenShift AI predictor that Amphora does not create, the [pod gate](security-controls.md#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
+checks every pod of a namespace you label. Turn on signed images, and signed model files if you use
+them, as above; then mark the namespace and block its outbound connections:
+
+```bash
+NS=team-a
+kubectl label namespace "$NS" amphora.amphora.sh/gate=enforce
+kubectl annotate namespace "$NS" amphora.amphora.sh/allowed-regions=eu-west-1       # optional
+kubectl annotate namespace "$NS" amphora.amphora.sh/require-model-files=true        # optional
+kubectl apply -n "$NS" -f config/networkpolicy/gated-namespace-egress.yaml
+```
+
+Pin and sign every image of the server, and declare its model files with annotations on the pod
+template (not on the Deployment itself); paths are relative to the volume's root:
+
+```yaml
+  template:
+    metadata:
+      annotations:
+        amphora.amphora.sh/model-volume: models
+        amphora.amphora.sh/model-path: models/llm
+        amphora.amphora.sh/model-signature: models/llm.sig
+    spec:
+      containers:
+      - name: server
+        image: registry.example/models/llm@sha256:<digest>
+        volumeMounts: [{name: models, mountPath: /models, subPath: models/llm, readOnly: true}]
+      volumes: [{name: models, persistentVolumeClaim: {claimName: model-store}}]
+```
+
+The gate checks a pod when it is created, so pods that were already running when you labelled the
+namespace keep running unchecked until you restart them (`kubectl rollout restart deployment/<name> -n "$NS"`).
+A refused pod is never created: a Deployment with the default rolling update keeps its old pods, and
+the reason is in its events (`kubectl get events -n "$NS" --field-selector reason=FailedCreate`). A pod
+whose model files do not match their signature stays in `Init:Error`, and
+`kubectl logs <pod> -c amphora-modelverify` names the changed files.
 
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
 

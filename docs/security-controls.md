@@ -110,7 +110,7 @@ running deployment is out of region, its pod is deleted, traffic stops, and it i
 
 Turned on with `--image-signing-public-key`. Every model image
 must be pinned by digest (`image@sha256:...`; the webhook rejects anything else) and carry a
-Sigstore signature bundle, attached to that digest as cosign v3 writes it, that verifies against
+Sigstore signature bundle, attached to that digest as cosign v3.1 or newer writes it, that verifies against
 the configured public key. The controller checks this before any pod is created or hijacked, and
 it **fails closed**: an unpinned image or an invalid signature is `Rejected`, a missing signature or
 an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
@@ -141,14 +141,18 @@ storage, a model hub) are not ([limitations](limitations.md)).
 
 Admission webhooks on pods, limited by their `namespaceSelector`
 to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Amphora does not run
-(a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks:
+(a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks. Pods are checked when
+they are created (and images again when they change), so pods already running when a namespace is
+labelled are not checked until they are re-created. Setting it up: [install](install.md).
 - **Images:** with `--image-signing-public-key`, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
   by the key. A passing image is not re-checked for 10 minutes.
 - **Location:** with the namespace annotation `amphora.amphora.sh/allowed-regions: "eu-west-1,..."`,
   every pod gets a required node affinity on `topology.kubernetes.io/region` (added to each of its
   existing required terms), and a pod that is not restricted to those regions, or is bound to a node
-  outside them, is refused. An empty list allows no region.
+  outside them, is refused. An empty list allows no region. A pod that itself asks for another region
+  (for example with a `nodeSelector`) is admitted, but both requirements then apply, so it stays
+  `Pending` and never runs.
 - **Record:** with the audit record on, every decision (allow or deny, reason, user, images, owner) is
   an entry of kind `pod.admission`; dry runs are not recorded. A pod whose decision cannot be queued,
   or that arrives while the record has gone unwritten for 5 minutes, is refused.
