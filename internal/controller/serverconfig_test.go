@@ -31,6 +31,8 @@ const (
 	cfgEnv     = "HF_HUB_OFFLINE"
 	cfgMount   = "/weights"
 	cfgSig     = "m.sig"
+	argModel   = "--model"
+	streamer   = "runai_streamer"
 )
 
 func TestValidateServerConfig(t *testing.T) {
@@ -42,7 +44,7 @@ func TestValidateServerConfig(t *testing.T) {
 	}{
 		{"nothing set", ok, ""},
 		{"vllm-style settings", func(s *amphorav1alpha1.ModelDeploymentSpec) {
-			s.Args = []string{"--model", cfgMount + "/m"}
+			s.Args = []string{argModel, cfgMount + "/m"}
 			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: cfgEnv, Value: "1"}}
 			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: cfgMount, PersistentVolumeClaim: cfgClaim}}
 		}, ""},
@@ -97,6 +99,24 @@ func TestValidateServerConfig(t *testing.T) {
 			s.Volumes = []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/tmp/x", EmptyDir: &amphorav1alpha1.ModelEmptyDir{
 				Medium: "HugePages"}}}
 		}, "medium"},
+		{"verified files and a streamer reading object storage", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Args = []string{"--load-format", streamer, argModel, "s3://bucket/m"}
+		}, "spec.args[3] names object storage (s3://)"},
+		{"verified files and an object storage address in an option", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Args = []string{"--model=GS://bucket/m"}
+		}, "object storage (gs://)"},
+		{"verified files and an object storage address in env", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "MODEL", Value: "az://container/m"}}
+		}, "spec.env[0] (MODEL) names object storage (az://)"},
+		{"verified files loaded by the streamer from their mount", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Args = []string{"--load-format", streamer, argModel, cfgModelAt, "--url", "https://x.example"}
+		}, ""},
+		{"object storage without verified files is not this check's concern",
+			func(s *amphorav1alpha1.ModelDeploymentSpec) { s.Args = []string{argModel, "s3://bucket/m"} }, ""},
 		{"oversized arg", func(s *amphorav1alpha1.ModelDeploymentSpec) {
 			s.Args = []string{strings.Repeat("a", maxArgBytes+1)}
 		}, "longer than"},

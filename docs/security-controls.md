@@ -134,8 +134,12 @@ retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a
 refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
 condition, `status.modelFilesDigest` (the signature's root digest) and
 `amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
-Only the files in that directory are checked: weights the server loads from anywhere else (object
-storage, a model hub) are not ([limitations](limitations.md)).
+Only the files in that directory are checked. So that the server cannot be pointed past them, a
+deployment with `spec.modelFiles` is refused when `spec.args` or an inline `spec.env` value names
+object storage (`s3://`, `s3a://`, `gs://`, `gcs://`, `az://`, `abfs(s)://`, `wasb(s)://`), the
+addresses streaming loaders such as vLLM's `--load-format runai_streamer` read from; stream from
+`spec.modelFiles.mountPath` instead. Weights from anywhere else (a model hub, an address in a
+ConfigMap or Secret) are not checked ([limitations](limitations.md)).
 
 ## Pod gate for model servers Amphora does not run (opt-in)
 
@@ -167,8 +171,10 @@ labelled are not checked until they are re-created. Setting it up: [install](ins
   ephemeral container or later init container that mounts the volume must mount it read-only and
   only at the model directory or below; no ordinary init container may follow the check; the check
   itself must be unchanged; no second volume may use the same claim; and the declaration cannot
-  change on a running pod. Declaring model files requires `--model-signing-public-key` and
-  `--model-verifier-image`; that image is not sent to image verification. With the namespace
+  change on a running pod; and none of those containers may name object storage (the schemes listed
+  under [signed model files](#signed-model-files-opt-in)) in its command, args or inline env values
+  (init containers before the check may: they fetch what it checks). Declaring model files requires
+  `--model-signing-public-key` and `--model-verifier-image`; that image is not sent to image verification. With the namespace
   annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
   With the audit record on as well, every run of the check in such a pod is an entry of kind
   `model-files.verification` (pass with the files' root digest, refuse with the reason, or error),

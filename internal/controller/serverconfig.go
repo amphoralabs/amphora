@@ -56,7 +56,31 @@ func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec) error {
 	}
 	errs = append(errs, validateEnv(spec.Env)...)
 	errs = append(errs, validateVolumes(spec)...)
+	if spec.ModelFiles != nil {
+		errs = append(errs, refuseRemoteWeights(spec)...)
+	}
 	return errors.Join(errs...)
+}
+
+// refuseRemoteWeights refuses object storage addresses in the settings of
+// a deployment whose model files are verified: the server would load
+// unverified weights from there. Values read from a ConfigMap or Secret are
+// not visible here; the egress lock covers those.
+func refuseRemoteWeights(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
+	var errs []error
+	for i, a := range spec.Args {
+		if s := RemoteModelSource(a); s != "" {
+			errs = append(errs, fmt.Errorf("spec.args[%d] names object storage (%s); with spec.modelFiles the server must "+
+				"load the verified files at %s", i, s, modelMountPath(spec.ModelFiles)))
+		}
+	}
+	for i, e := range spec.Env {
+		if s := RemoteModelSource(e.Value); s != "" {
+			errs = append(errs, fmt.Errorf("spec.env[%d] (%s) names object storage (%s); with spec.modelFiles the server "+
+				"must load the verified files at %s", i, e.Name, s, modelMountPath(spec.ModelFiles)))
+		}
+	}
+	return errs
 }
 
 func validateEnv(env []amphorav1alpha1.ModelEnvVar) []error {
