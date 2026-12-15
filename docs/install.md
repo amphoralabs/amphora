@@ -39,6 +39,11 @@ patches:
       value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.7
 ```
 
+The sample already sets `--pod-tls-sidecar-image` to a placeholder (`amphora-podtls:latest`, which is
+not published); the patch appends the release's image, and the manager uses the last one, so the
+manager's arguments list the flag twice. Keep the patch: without a valid image, serving pods cannot
+pull their TLS sidecar and never start.
+
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
 in `amphora-system` to become Available.
 
