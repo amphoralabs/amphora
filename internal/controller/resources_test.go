@@ -222,7 +222,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
 			Spec: amphorav1alpha1.ModelDeploymentSpec{
 				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &rr,
-				Args: []string{"--model", cfgMount + "/qwen", "--gpu-memory-utilization", "0.4"},
+				Args: []string{argModel, cfgMount + "/qwen", "--gpu-memory-utilization", "0.4"},
 				Env: []amphorav1alpha1.ModelEnvVar{
 					{Name: cfgEnv, Value: "1"},
 					{Name: "HF_TOKEN", SecretKeyRef: &corev1.SecretKeySelector{

@@ -142,6 +142,13 @@ func (g *PodGate) checkModelFiles(ns *corev1.Namespace, pod *corev1.Pod) []denia
 	errs = append(errs, checkVolumeAliases(pod, mf)...)
 	for _, c := range runsAfterVerification(pod) {
 		errs = append(errs, checkReadsOnly(c, mf)...)
+		// A streaming loader given an object storage address would load
+		// weights from there, past the verified files. Init containers
+		// before the step may fetch from one: the step checks what they wrote.
+		if s := controller.RemoteModelSource(c.settings...); s != "" {
+			errs = append(errs, fmt.Errorf("%s %s names object storage (%s); it must load the verified files instead",
+				c.kind, c.name, s))
+		}
 	}
 	if len(errs) == 0 {
 		return nil
@@ -200,6 +207,16 @@ type mountsOf struct {
 	kind, name string
 	mounts     []corev1.VolumeMount
 	devices    []corev1.VolumeDevice
+	// settings are the container's command, args and literal env values.
+	settings []string
+}
+
+func settingsOf(command, args []string, env []corev1.EnvVar) []string {
+	out := append(append([]string(nil), command...), args...)
+	for _, e := range env {
+		out = append(out, e.Value)
+	}
+	return out
 }
 
 // runsAfterVerification lists the containers that run during or after the
@@ -216,14 +233,17 @@ func runsAfterVerification(pod *corev1.Pod) []mountsOf {
 			continue
 		}
 		if afterStep || isSidecar(c) {
-			out = append(out, mountsOf{"init container", c.Name, c.VolumeMounts, c.VolumeDevices})
+			out = append(out, mountsOf{"init container", c.Name, c.VolumeMounts, c.VolumeDevices,
+				settingsOf(c.Command, c.Args, c.Env)})
 		}
 	}
 	for _, c := range pod.Spec.Containers {
-		out = append(out, mountsOf{"container", c.Name, c.VolumeMounts, c.VolumeDevices})
+		out = append(out, mountsOf{"container", c.Name, c.VolumeMounts, c.VolumeDevices,
+			settingsOf(c.Command, c.Args, c.Env)})
 	}
 	for _, c := range pod.Spec.EphemeralContainers {
-		out = append(out, mountsOf{"ephemeral container", c.Name, c.VolumeMounts, c.VolumeDevices})
+		out = append(out, mountsOf{"ephemeral container", c.Name, c.VolumeMounts, c.VolumeDevices,
+			settingsOf(c.Command, c.Args, c.Env)})
 	}
 	return out
 }

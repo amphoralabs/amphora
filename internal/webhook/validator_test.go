@@ -419,7 +419,7 @@ func TestModelDeploymentServerConfig(t *testing.T) {
 	v := &ModelDeploymentValidator{}
 	ctx := context.Background()
 	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.ModelDeploymentSpec{
-		Args: []string{"--model", "/weights/m"},
+		Args: []string{argModel, "/weights/m"},
 		Env:  []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}},
 		Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: modelsClaim,
 			ReadOnly: true}},

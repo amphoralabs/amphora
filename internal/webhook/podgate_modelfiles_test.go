@@ -37,6 +37,8 @@ const (
 	modelSig      = "llama.sig"
 	fetchInit     = "fetch"
 	lateInit      = "late"
+	argModel      = "--model"
+	s3Model       = "s3://bucket/llama"
 )
 
 func withModelVerify(f gateFixture) gateFixture {
@@ -143,6 +145,19 @@ func TestPodGateModelFilesFailClosed(t *testing.T) {
 		{name: "block device", before: func(p *corev1.Pod) {
 			p.Spec.Containers[0].VolumeDevices = []corev1.VolumeDevice{{Name: modelsVolume, DevicePath: "/dev/m"}}
 		}, reason: reasonModelFilesUnprotected, want: "block device"},
+		{name: "server streams weights from object storage", before: func(p *corev1.Pod) {
+			p.Spec.Containers[0].Args = []string{"--load-format", "runai_streamer", argModel, s3Model}
+		}, reason: reasonModelFilesUnprotected, want: "container c0 names object storage (s3://)"},
+		{name: "object storage address in the server's env", before: func(p *corev1.Pod) {
+			p.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "MODEL", Value: "gs://bucket/llama"}}
+		}, reason: reasonModelFilesUnprotected, want: "container c0 names object storage (gs://)"},
+		{name: "object storage address in the server's command", before: func(p *corev1.Pod) {
+			p.Spec.Containers[0].Command = []string{"vllm", "serve", "--model=AZ://c/llama"}
+		}, reason: reasonModelFilesUnprotected, want: "container c0 names object storage (az://)"},
+		{name: "sidecar reads object storage", before: func(p *corev1.Pod) {
+			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "loader", Image: signedImage,
+				RestartPolicy: &always, Args: []string{s3Model}})
+		}, reason: reasonModelFilesUnprotected, want: "init container loader names object storage (s3://)"},
 		{name: "init container added after the step", after: func(p *corev1.Pod) {
 			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: lateInit, Image: signedImage})
 		}, reason: reasonModelFilesUnprotected, want: "init container late runs after the verification step"},
@@ -179,6 +194,20 @@ func TestPodGateModelFilesFailClosed(t *testing.T) {
 				t.Fatalf("recorded %+v, want one deny with reason %s", f.rec.events, tc.reason)
 			}
 		})
+	}
+}
+
+// TestPodGateModelFilesFetchedFromObjectStorage: an init container that
+// runs before the verification step may fetch the files from object
+// storage; the step checks what it wrote.
+func TestPodGateModelFilesFetchedFromObjectStorage(t *testing.T) {
+	f := withModelVerify(newGate(t, nil))
+	ctx := reqCtx(enforcedNS, tenantUser, admissionv1.Create, false)
+	pod := modelPod()
+	pod.Spec.InitContainers[0].Args = []string{"cp", "--recursive", s3Model, "/out/" + modelDir}
+	pod.Spec.Containers[0].Args = []string{"--load-format", "runai_streamer", argModel, "/models"}
+	if err := admit(t, f.gate, ctx, pod); err != nil {
+		t.Fatalf("a pod fetching its files before the check was refused: %v", err)
 	}
 }
 
