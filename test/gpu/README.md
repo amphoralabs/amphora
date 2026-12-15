@@ -24,6 +24,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c07_model_files` | Signed model files are verified and served; one changed byte is rejected. |
 | `c08_residency` | Relabelling the node out of the allowed region stops the model; restoring it brings it back. |
 | `c09_failures` | A model asking for more GPUs than exist, or given too little GPU memory, never goes live; the serving model is unaffected. |
+| `c15_pod_gate` | A plain vLLM Deployment Amphora does not run, in a namespace labelled for the pod gate, loads its signed model files with vLLM's streaming loader (`--load-format runai_streamer`): the gate adds the verification step and the region rule, and the server answers. A copy with one changed file never starts; a pod pointing the server at `s3://` is refused. Image signing is not turned on in this suite. Runs before `c10_audit`, so its decisions are in the record. |
 | `c10_audit` | `amphora-audit verify` and `report` on the record the run produced. |
 | `c11_mig_slices` | MIG mode is on and the node offers at least two `nvidia.com/mig-1g.10gb` slices. |
 | `c12_mig_tenants` | Two tenants (`team-a`, `team-b`) each serve a `RegulatedMultiTenant` model on a slice; inside each pod `nvidia-smi` sees exactly one MIG device, and not the same one. |

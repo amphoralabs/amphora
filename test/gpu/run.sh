@@ -424,8 +424,128 @@ c14_mig_release() {
   NS="$NS_B" undeploy reg-b
 }
 
+# --- an existing model server behind the pod gate ----------------------------
+
+# gated_pod <name> <model dir> <indent>: the pod template of a vLLM server that declares its model
+# files and loads them with vLLM's streaming loader. MODEL_ARG overrides where it loads from; with
+# POD set, it is a pod of that name.
+gated_pod() {
+  local name="$1" dir="$2" pad="$3"
+  local args; args="$(server_args "$name" 0.35 --load-format runai_streamer)"
+  args="${args/\/weights\/models\/qwen/${MODEL_ARG:-/models}}"
+  local meta="labels: {app: $name}"
+  [ -z "${POD:-}" ] || meta="name: $POD"$'\n'"  namespace: $NS"$'\n'"  $meta"
+  sed "s/^/$pad/" <<EOF
+metadata:
+  $meta
+  annotations:
+    amphora.amphora.sh/model-volume: weights
+    amphora.amphora.sh/model-path: models/$dir
+    amphora.amphora.sh/model-signature: models/$dir.sig
+spec:
+  runtimeClassName: nvidia
+  containers:
+  - name: model
+    image: $(model_image)
+    args: $args
+    env: [{name: HF_HUB_OFFLINE, value: "1"}]
+    ports: [{containerPort: 8000}]
+    readinessProbe: {httpGet: {path: /health, port: 8000}, periodSeconds: 5}
+    $(gpu_resources)
+    volumeMounts:
+    - {name: weights, mountPath: /models, subPath: models/$dir, readOnly: true}
+    - {name: shm, mountPath: /dev/shm}
+  volumes:
+  - {name: weights, persistentVolumeClaim: {claimName: model-store, readOnly: true}}
+  - {name: shm, emptyDir: {medium: Memory, sizeLimit: 2Gi}}
+EOF
+}
+
+# gated_server <name> <model dir>: a plain Deployment of that server, not a ModelDeployment.
+gated_server() {
+  { cat <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: $1, namespace: $NS}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: $1}}
+  template:
+EOF
+    gated_pod "$1" "$2" "    "; } | kubectl apply -f - >/dev/null
+}
+
+gated_pod_field() { # gated_pod_field <name> <jsonpath>
+  kubectl get pod -n "$NS" -l "app=$1" -o jsonpath="{.items[0]$2}" 2>/dev/null || true
+}
+
+verify_exit() { # verify_exit <name>: the verification step's exit code, from its current or last run
+  local f='.status.initContainerStatuses[?(@.name=="amphora-modelverify")]'
+  echo "$(gated_pod_field "$1" "$f.state.terminated.exitCode")$(gated_pod_field "$1" "$f.lastState.terminated.exitCode")"
+}
+
+ungate() {
+  kubectl delete deployment gated gated-tampered -n "$NS" --ignore-not-found --wait=true >/dev/null 2>&1 || true
+  kubectl label namespace "$NS" amphora.amphora.sh/gate- >/dev/null 2>&1 || true
+  kubectl annotate namespace "$NS" amphora.amphora.sh/allowed-regions- >/dev/null 2>&1 || true
+}
+
+# A model server Amphora does not run, in a namespace labelled for the pod gate.
+c15_pod_gate() {
+  undeploy llm
+  ungate
+  kubectl label namespace "$NS" --overwrite amphora.amphora.sh/gate=enforce >/dev/null
+  kubectl annotate namespace "$NS" --overwrite "amphora.amphora.sh/allowed-regions=$REGION" >/dev/null
+  local start=$SECONDS
+  gated_server gated qwen
+  if ! kubectl wait -n "$NS" --for=condition=Available deployment/gated --timeout="${START_TIMEOUT}s" >/dev/null; then
+    kubectl logs -n "$NS" -l app=gated -c model --tail=80 >"$OUT/c15-gated.log" 2>&1 || true
+    result c15_pod_gate FAIL "the gated server did not become ready (see c15-gated.log)"; ungate; return
+  fi
+  timing gated_server_to_ready $((SECONDS - start))
+  local problems="" inits affinity code=000
+  inits="$(gated_pod_field gated '.spec.initContainers[*].name')"
+  [[ " $inits " == *" amphora-modelverify "* ]] || problems="$problems no verification step ($inits);"
+  [ "$(verify_exit gated)" = 0 ] || problems="$problems verification step exit '$(verify_exit gated)';"
+  affinity="$(gated_pod_field gated '.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution')"
+  [[ "$affinity" == *topology.kubernetes.io/region*"$REGION"* ]] || problems="$problems no region affinity;"
+  kubectl port-forward -n "$NS" deployment/gated 18000:8000 >/dev/null 2>&1 &
+  FORWARDS="$FORWARDS $!"
+  if wait_for 30 bash -c "exec 3<>/dev/tcp/127.0.0.1/18000"; then
+    code="$(curl -sS -o "$OUT/c15-response" -w '%{http_code}' --max-time 120 -H 'Content-Type: application/json' \
+      -d '{"model": "gated", "prompt": "2+2=", "max_tokens": 4, "temperature": 0}' \
+      http://127.0.0.1:18000/v1/completions || echo 000)"
+  fi
+  [ "$code" = 200 ] || problems="$problems request to the gated server: HTTP $code;"
+
+  # One changed byte: the verification step refuses and the server never starts.
+  gated_server gated-tampered tampered
+  local tampered_exit=""
+  for _ in $(seq 60); do
+    tampered_exit="$(verify_exit gated-tampered)"
+    [ -z "$tampered_exit" ] || break
+    sleep 5
+  done
+  [[ "$tampered_exit" == 1* ]] || problems="$problems tampered files: verification exit '$tampered_exit';"
+  [ -z "$(gated_pod_field gated-tampered '.status.containerStatuses[0].state.running')" ] ||
+    problems="$problems the server with tampered files is running;"
+
+  # An object storage address would load weights past the verified files: refused at admission.
+  local refusal
+  # The gate admits pods, not Deployments, so this is a pod.
+  refusal="$({ printf 'apiVersion: v1\nkind: Pod\n'; MODEL_ARG=s3://bucket/qwen POD=gated-remote gated_pod gated-remote qwen ""; } |
+    kubectl create --dry-run=server -f - 2>&1 || true)"
+  [[ "$refusal" == *"object storage (s3://)"* ]] || problems="$problems s3:// model address not refused ($refusal);"
+  ungate
+  if [ -z "$problems" ]; then
+    result c15_pod_gate PASS "gated server (streaming loader) verified, region-pinned, answering; tampered files: never started; s3:// refused; image signing is off in this suite"
+  else
+    result c15_pod_gate FAIL "$problems"
+  fi
+}
+
 ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
-  c08_residency c09_failures c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
+  c08_residency c09_failures c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
 
 main() {
   # A run that was stopped part-way can leave deployments holding the GPU.
