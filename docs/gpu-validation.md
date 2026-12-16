@@ -10,7 +10,7 @@ machine.
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
 | Cluster | single-node k3s | multi-node clusters, managed Kubernetes, OpenShift |
-| Model server | vLLM v0.34.0 | other servers (TGI, SGLang, Triton, KServe) |
+| Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate | other servers (TGI, SGLang, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`) | larger models |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 only ([MIG run](#mig-run-2026-12-13)). MIG
@@ -134,6 +134,24 @@ The run found one script bug: the driver step did not recognise Ubuntu's open dr
 GPU needs ([#95](https://github.com/amphoralabs/amphora/pull/95)); that step was finished by hand. It also
 needed `gpuFraction` to accept suffixed MIG profile names such as `1g.24gb-me`, the only 24 GB slices
 this GPU offers ([#93](https://github.com/amphoralabs/amphora/pull/93)).
+
+## L4 run with the pod gate check (2026-12-16)
+
+The same L4 machine type and versions as the first run, with `main` at `712fbd9` (images built from that
+commit), now including `c15_pod_gate`. `c01`-`c10` and `c15` passed; `c11`-`c14` were skipped (not a MIG
+run).
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c15_pod_gate` | PASS | A plain vLLM Deployment that Amphora does not run, in a namespace labelled for the pod gate, loaded its signed model files with vLLM's streaming loader (`--load-format runai_streamer`) from the verified mount, was pinned to its allowed region and answered. A copy with one changed file never started; a pod pointing the server at `s3://` was refused. |
+
+As in the first L4 run, the k3s server restarted during the run (its SQLite datastore failed a commit)
+and the suite lost the port-forwards it uses to reach the proxy, so `c02`, `c04`, `c05` and `c06` failed
+in the first run and passed in a second run on the same machine and commit. Amphora's pods kept running.
+
+Timings (single runs, image already on the node): new serving pod to `Serving` 47-55 s, pause-pool pod
+after the image swap 94 s, signed model files 50 s, node back in its allowed region 47 s, gated vLLM
+Deployment to ready 54 s.
 
 ## Rerunning it
 

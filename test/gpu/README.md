@@ -39,9 +39,9 @@ mixed strategy, and every model asks for one slice instead of a time-sliced shar
 ## Last result
 
 On one NVIDIA L4 (AWS `g6.2xlarge`) with Ubuntu 24.04, k3s v1.34.13+k3s1, GPU Operator v26.7.3
-(driver 595.91.07), vLLM v0.34.0 and `Qwen/Qwen2.5-0.5B-Instruct`: `c01`-`c10` all PASS.
-`c02`, `c04`, `c05` and `c06` passed in a second run on the same machine, after the k3s server
-restarted during the first and closed the port-forwards they use (`run.sh` now re-opens them).
+(driver 595.91.07), vLLM v0.34.0 and `Qwen/Qwen2.5-0.5B-Instruct`: `c01`-`c10` and `c15` all PASS
+(2026-12-16, `main` at `712fbd9`). `c02`, `c04`, `c05` and `c06` passed in a second run on the same
+machine, after the k3s server restarted during the first and the suite lost the port-forwards they use.
 A model took about 50 s from pod start to serving.
 
 On one NVIDIA RTX PRO 6000 Blackwell Server Edition (AWS `g7e.2xlarge`), MIG mode with four
