@@ -5,8 +5,7 @@ What Amphora does not do, or does only partly, today.
 
 - **Validated on two single-GPU machines only.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on a single-node k3s cluster with vLLM: its ten general checks
-  and the pod gate check on one NVIDIA L4, time-sliced into four shares (four of them in a second run,
-  after the k3s server restarted during the first), and all fourteen, including the four MIG checks, on one NVIDIA RTX PRO
+  and the pod gate check on one NVIDIA L4, time-sliced into four shares, and all fourteen, including the four MIG checks, on one NVIDIA RTX PRO
   6000 split into four `1g.24gb-me` MIG slices. It has not run with MIG on an A100 or H100, on a
   multi-node cluster, or with other GPUs, model servers or models. The CI e2e uses a stub
   model server and maps the `nvidia` RuntimeClass to `runc`.
