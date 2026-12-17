@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,11 @@ func TestSidecarIsLockedDownAndForwardsToTheModelPort(t *testing.T) {
 	sc := (&PodTLSConfig{SidecarImage: tlsSidecar}).sidecar(9000)
 	if !strings.Contains(strings.Join(sc.Args, " "), "-upstream=http://127.0.0.1:9000") {
 		t.Errorf("sidecar must forward to the model's loopback port: %v", sc.Args)
+	}
+	if !slices.Contains(sc.Args, "-tenant-namespace=$(POD_NAMESPACE)") || len(sc.Env) != 1 ||
+		sc.Env[0].Name != "POD_NAMESPACE" || sc.Env[0].ValueFrom == nil || sc.Env[0].ValueFrom.FieldRef == nil ||
+		sc.Env[0].ValueFrom.FieldRef.FieldPath != "metadata.namespace" {
+		t.Errorf("sidecar must check requests against its pod's own namespace: args %v, env %+v", sc.Args, sc.Env)
 	}
 	s := sc.SecurityContext
 	if s == nil || s.ReadOnlyRootFilesystem == nil || !*s.ReadOnlyRootFilesystem ||

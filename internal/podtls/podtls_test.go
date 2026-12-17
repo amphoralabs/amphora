@@ -102,6 +102,11 @@ type fixture struct {
 
 func newFixture(t *testing.T, upstreamHandler http.HandlerFunc) *fixture {
 	t.Helper()
+	return newTenantFixture(t, TenantCheck{}, upstreamHandler)
+}
+
+func newTenantFixture(t *testing.T, tenant TenantCheck, upstreamHandler http.HandlerFunc) *fixture {
+	t.Helper()
 	f := &fixture{ca: newCA(t)}
 	f.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.hits.Add(1)
@@ -125,7 +130,7 @@ func newFixture(t *testing.T, upstreamHandler http.HandlerFunc) *fixture {
 		t.Fatal(err)
 	}
 	up, _ := url.Parse(f.upstream.URL)
-	srv := httptest.NewUnstartedServer(NewHandler(up, []string{cnProxy, cnController}, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	srv := httptest.NewUnstartedServer(NewHandler(up, []string{cnProxy, cnController}, tenant, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	srv.TLS = cfg
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -194,6 +199,54 @@ func TestUnauthorizedCallersNeverReachTheModel(t *testing.T) {
 	})
 	if f.hits.Load() != 0 {
 		t.Fatalf("model server was reached %d time(s) by unauthorized callers", f.hits.Load())
+	}
+}
+
+func TestRequestsForAnotherTenantsModelNeverReachTheModel(t *testing.T) {
+	f := newTenantFixture(t, TenantCheck{Namespace: "team-a", Clients: []string{cnProxy}},
+		func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "secret") })
+	do := func(t *testing.T, cn string, models ...string) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, f.url+"/v1/completions", strings.NewReader("{}"))
+		for _, m := range models {
+			req.Header.Add(ModelHeader, m)
+		}
+		resp, err := f.client(t, f.ca, cn).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	refused := []struct {
+		name   string
+		models []string
+	}{
+		{"another namespace's model", []string{"team-b/llm"}},
+		{"no model named", nil},
+		{"two models named", []string{"team-a/llm", "team-b/llm"}},
+		{"namespace only", []string{"team-a/"}},
+		{"no namespace", []string{"llm"}},
+		{"nested name", []string{"team-a/llm/x"}},
+		{"namespace prefix", []string{"team-a-x/llm"}},
+	}
+	for _, c := range refused {
+		t.Run(c.name, func(t *testing.T) {
+			if got := do(t, cnProxy, c.models...); got != http.StatusForbidden {
+				t.Fatalf("got %d, want 403", got)
+			}
+		})
+	}
+	if f.hits.Load() != 0 {
+		t.Fatalf("model server was reached %d time(s) by requests for another tenant's model", f.hits.Load())
+	}
+
+	if got := do(t, cnProxy, "team-a/llm"); got != http.StatusOK {
+		t.Fatalf("own namespace's model: got %d, want 200", got)
+	}
+	if got := do(t, cnController); got != http.StatusOK {
+		t.Fatalf("controller (not a checked client): got %d, want 200", got)
 	}
 }
 

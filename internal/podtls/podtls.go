@@ -20,7 +20,8 @@ limitations under the License.
 // and caller authentication live in this separate container instead: it
 // accepts only clients that present a certificate signed by the configured CA
 // whose common name is on an allow-list, then forwards to the model server on
-// the pod's loopback interface.
+// the pod's loopback interface. With a tenant namespace set, it also refuses
+// proxied requests meant for another namespace's model.
 package podtls
 
 import (
@@ -86,17 +87,37 @@ func ParseAllowedClients(csv string) ([]string, error) {
 	return out, nil
 }
 
+// ModelHeader names the model a request is for, as "<namespace>/<name>". The
+// proxy sets it on every request it forwards.
+const ModelHeader = "X-Amphora-Model"
+
+// TenantCheck makes the sidecar refuse requests meant for another tenant's
+// model: a request from one of Clients must name exactly one model, in
+// Namespace (the pod's own), in ModelHeader. Other allowed clients (the
+// controller, which calls the pod it chose for its checks) are not checked. An
+// empty Namespace turns the check off.
+type TenantCheck struct {
+	Namespace string
+	Clients   []string
+}
+
 // NewHandler forwards requests from allowed clients to upstream (the model
 // server on loopback). The client identity is the verified certificate's
 // common name; only VerifiedChains is consulted, never a merely presented
 // certificate.
-func NewHandler(upstream *url.URL, allowed []string, logger *slog.Logger) http.Handler {
+func NewHandler(upstream *url.URL, allowed []string, tenant TenantCheck, logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	allow := make(map[string]struct{}, len(allowed))
 	for _, a := range allowed {
 		allow[a] = struct{}{}
+	}
+	checked := make(map[string]struct{}, len(tenant.Clients))
+	if tenant.Namespace != "" {
+		for _, c := range tenant.Clients {
+			checked[c] = struct{}{}
+		}
 	}
 	rp := httputil.NewSingleHostReverseProxy(upstream)
 	rp.FlushInterval = -1 // stream token-by-token responses without buffering
@@ -115,8 +136,25 @@ func NewHandler(upstream *url.URL, allowed []string, logger *slog.Logger) http.H
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		if _, ok := checked[id]; ok && !forNamespace(r, tenant.Namespace) {
+			logger.Warn("denied request for another tenant's model", "identity", id,
+				"model", r.Header.Values(ModelHeader), "namespace", tenant.Namespace)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
 		rp.ServeHTTP(w, r)
 	})
+}
+
+// forNamespace reports whether r names exactly one model, and that model is in
+// namespace.
+func forNamespace(r *http.Request, namespace string) bool {
+	models := r.Header.Values(ModelHeader)
+	if len(models) != 1 {
+		return false
+	}
+	ns, name, ok := strings.Cut(models[0], "/")
+	return ok && ns == namespace && name != "" && !strings.Contains(name, "/")
 }
 
 // ClientIdentity returns the common name of the verified client certificate.

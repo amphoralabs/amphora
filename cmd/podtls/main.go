@@ -41,6 +41,8 @@ func main() {
 		keyFile         string
 		clientCA        string
 		allowedClients  string
+		tenantNamespace string
+		tenantClients   string
 		shutdownTimeout time.Duration
 	)
 	flag.StringVar(&listen, "listen", ":8443", "address to serve TLS on")
@@ -50,6 +52,11 @@ func main() {
 	flag.StringVar(&clientCA, "client-ca", "/tls/ca.crt", "CA bundle client certificates must chain to")
 	flag.StringVar(&allowedClients, "allowed-clients", "amphora-proxy,amphora-controller",
 		"comma-separated certificate common names allowed to call the model")
+	flag.StringVar(&tenantNamespace, "tenant-namespace", "",
+		"the pod's namespace: requests from -tenant-checked-clients must name a model in it in the "+
+			podtls.ModelHeader+" header (<namespace>/<name>), or are refused. Empty turns the check off")
+	flag.StringVar(&tenantClients, "tenant-checked-clients", "amphora-proxy",
+		"comma-separated certificate common names whose requests -tenant-namespace applies to")
 	flag.DurationVar(&shutdownTimeout, "shutdown-timeout", 10*time.Second, "graceful shutdown deadline")
 	flag.Parse()
 
@@ -68,6 +75,15 @@ func main() {
 		fatal("invalid -allowed-clients", err)
 	}
 
+	tenant := podtls.TenantCheck{Namespace: tenantNamespace}
+	if tenantNamespace != "" {
+		if tenant.Clients, err = podtls.ParseAllowedClients(tenantClients); err != nil {
+			fatal("invalid -tenant-checked-clients", err)
+		}
+	} else {
+		logger.Warn("no -tenant-namespace: requests are not checked against the pod's namespace")
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tlsCfg, err := podtls.ServerTLSConfig(ctx, certFile, keyFile, clientCA)
@@ -77,13 +93,14 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           podtls.NewHandler(up, allowed, logger),
+		Handler:           podtls.NewHandler(up, allowed, tenant, logger),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	serveErr := make(chan error, 1)
 	go func() {
-		logger.Info("podtls listening", "addr", listen, "upstream", upstream, "allowed", allowed)
+		logger.Info("podtls listening", "addr", listen, "upstream", upstream, "allowed", allowed,
+			"tenantNamespace", tenantNamespace)
 		serveErr <- srv.ListenAndServeTLS("", "") // certificates come from TLSConfig
 	}()
 
