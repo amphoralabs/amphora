@@ -258,9 +258,16 @@ c06_identity_and_streaming() {
   fi
 }
 
-model_files_spec() { # model_files_spec <dir name>
-  echo "modelFiles: {persistentVolumeClaim: model-store, path: models/$1, signaturePath: models/$1.sig, mountPath: /models}"
+model_files_spec() { # model_files_spec <dir name> [signature name]
+  echo "modelFiles: {persistentVolumeClaim: model-store, path: models/$1, signaturePath: models/${2:-$1}.sig, mountPath: /models}"
 }
+
+# verified_by <name> <signer>: the files of <name> passed verification, signed by <signer>
+verified_by() {
+  local c='.status.conditions[?(@.type=="ModelFilesVerified")]'
+  [ "$(md_field "$1" "$c.status")" = True ] && [[ "$(md_field "$1" "$c.message")" == *"signed by $2"* ]]
+}
+files_message() { md_field "$1" '.status.conditions[?(@.type=="ModelFilesVerified")].message'; }
 
 # SingleTenant gives a model group the whole node, so checks that start other
 # models first remove llm; the checks after them start it again.
@@ -270,21 +277,51 @@ ensure_llm() {
   serve_within llm cold_create_to_serving
 }
 
+# Model files signed with a key and with a certificate under the test CA are
+# verified and served; NVIDIA's signature over a public NGC model verifies
+# against NVIDIA's root (vLLM cannot serve that ONNX model, so it is not
+# served); a copy of either with one changed byte is rejected.
 c07_model_files() {
-  undeploy llm signed tampered
-  local signed_args='["--model", "/models", "--served-model-name", "signed", "--gpu-memory-utilization", "0.35", "--max-model-len", "2048", "--enforce-eager"]'
-  deploy signed "$(model_files_spec qwen)" "args: $signed_args" "env: [{name: HF_HUB_OFFLINE, value: \"1\"}]" "$(gpu_resources)"
+  undeploy llm signed certsigned tampered ngc ngc-tampered
+  local server='["--model", "/models", "--served-model-name", "NAME", "--gpu-memory-utilization", "0.35", "--max-model-len", "2048", "--enforce-eager"]'
+  local env='env: [{name: HF_HUB_OFFLINE, value: "1"}]'
+  deploy signed "$(model_files_spec qwen)" "args: ${server/NAME/signed}" "$env" "$(gpu_resources)"
   if ! serve_within signed model_files_to_serving; then
-    result c07_model_files FAIL "signed files: not Serving (phase $(md_field signed .status.phase))"; return
+    result c07_model_files FAIL "key-signed files: not Serving (phase $(md_field signed .status.phase))"; return
   fi
   undeploy signed
-  deploy tampered "$(model_files_spec tampered)" "args: ${signed_args/signed/tampered}" "$(gpu_resources)"
-  if wait_for 300 phase_is tampered Rejected; then
-    result c07_model_files PASS "signed files served; one changed byte rejected ($(md_field tampered '.status.conditions[?(@.type=="ModelFilesVerified")].reason'))"
-  else
-    result c07_model_files FAIL "tampered files not rejected (phase $(md_field tampered .status.phase))"
+
+  deploy certsigned "$(model_files_spec qwen qwen-cert)" "args: ${server/NAME/certsigned}" "$env" "$(gpu_resources)"
+  if ! serve_within certsigned certificate_model_files_to_serving ||
+    ! verified_by certsigned "certificate CN=$MODEL_SIGNER_CN"; then
+    result c07_model_files FAIL "certificate-signed files: phase $(md_field certsigned .status.phase), $(files_message certsigned)"
+    undeploy certsigned; return
   fi
+  undeploy certsigned
+
+  deploy tampered "$(model_files_spec tampered)" "args: ${server/NAME/tampered}" "$(gpu_resources)"
+  if ! wait_for 300 phase_is tampered Rejected; then
+    result c07_model_files FAIL "tampered files not rejected (phase $(md_field tampered .status.phase))"
+    undeploy tampered; return
+  fi
+  local refused; refused="$(md_field tampered '.status.conditions[?(@.type=="ModelFilesVerified")].reason')"
   undeploy tampered
+
+  deploy ngc "$(model_files_spec ngc)" "args: ${server/NAME/ngc}" "$env" "$(gpu_resources)"
+  if ! wait_for 300 verified_by ngc "certificate CN=$NGC_SIGNER_CN,O=NVIDIA"; then
+    result c07_model_files FAIL "NGC model not verified: $(files_message ngc)"; undeploy ngc; return
+  fi
+  local ngc_message; ngc_message="$(files_message ngc)"
+  log "NGC model: $ngc_message"
+  undeploy ngc
+
+  deploy ngc-tampered "$(model_files_spec ngc-tampered)" "args: ${server/NAME/ngc-tampered}" "$(gpu_resources)"
+  if wait_for 300 phase_is ngc-tampered Rejected; then
+    result c07_model_files PASS "key- and certificate-signed files served; NVIDIA's NGC signature verified; one changed byte rejected in both ($refused)"
+  else
+    result c07_model_files FAIL "tampered NGC files not rejected (phase $(md_field ngc-tampered .status.phase))"
+  fi
+  undeploy ngc-tampered
 }
 
 c08_residency() {

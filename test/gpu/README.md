@@ -6,7 +6,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 
 | Script | What it does |
 |---|---|
-| `bootstrap.sh` | From a fresh machine to a ready cluster: k3s, the NVIDIA GPU Operator (the GPU time-sliced into 4 shares), cert-manager, a MinIO server with an Object Lock bucket for the audit record, and Amphora with the TLS sidecar, client certificates at the proxy, signed model files and the audit record turned on. Downloads the model to the node and signs it. |
+| `bootstrap.sh` | From a fresh machine to a ready cluster: k3s, the NVIDIA GPU Operator (the GPU time-sliced into 4 shares), cert-manager, a MinIO server with an Object Lock bucket for the audit record, and Amphora with the TLS sidecar, client certificates at the proxy, signed model files and the audit record turned on. Downloads the model to the node and signs it with a key and with a certificate, and downloads the NGC model `c07` checks. |
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
@@ -21,7 +21,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c04_release` | A version that answers wrongly is refused while the old one keeps serving; a good one replaces it. |
 | `c05_rollout` | Under steady load, a new version gets 10%, then 50%, then all traffic, and the proxy counts its requests. |
 | `c06_identity_and_streaming` | No client certificate gets 401, another tenant's model 403; the pod has the TLS sidecar; streamed answers arrive in chunks. |
-| `c07_model_files` | Signed model files are verified and served; one changed byte is rejected. |
+| `c07_model_files` | Model files signed with a key, and the same files signed with a certificate from a test CA, are verified and served. NVIDIA's published signature over a public NGC model (`nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, downloaded by `bootstrap.sh`) verifies against NVIDIA's root and names NVIDIA's signer; vLLM cannot serve that ONNX model, so it is only verified. A copy of either with one changed byte is rejected. |
 | `c08_residency` | Relabelling the node out of the allowed region stops the model; restoring it brings it back. |
 | `c09_failures` | A model asking for more GPUs than exist, or given too little GPU memory, never goes live; the serving model is unaffected. |
 | `c15_pod_gate` | A plain vLLM Deployment Amphora does not run, in a namespace labelled for the pod gate, loads its signed model files with vLLM's streaming loader (`--load-format runai_streamer`): the gate adds the verification step and the region rule, and the server answers. A copy with one changed file never starts; a pod pointing the server at `s3://` is refused. Image signing is not turned on in this suite. Runs before `c10_audit`, so its decisions are in the record. |

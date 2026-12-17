@@ -8,7 +8,8 @@
 # AMPHORA_GPU_SHARES shares), cert-manager, a MinIO server with an Object Lock
 # bucket for the audit record, and Amphora's images at AMPHORA_TAG from
 # AMPHORA_REGISTRY (built from this checkout when AMPHORA_TAG is unset). It
-# downloads AMPHORA_HF_MODEL to the node and signs it.
+# downloads AMPHORA_HF_MODEL to the node and signs it with a key and with a
+# certificate, and downloads a public NVIDIA NGC model NVIDIA signed.
 source "$(dirname "$0")/lib.sh"
 
 K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
@@ -179,6 +180,7 @@ model_files() {
   # The tampered copy carries the original signature and one changed file.
   rm -rf "$stage/tampered"; cp -R "$stage/qwen" "$stage/tampered"; cp "$stage/qwen.sig" "$stage/tampered.sig"
   echo ' ' >>"$stage/tampered/config.json"
+  certificate_signatures "$stage"
 
   if gpu_mode; then
     sudo mkdir -p "$MODELS_DIR"
@@ -191,6 +193,45 @@ model_files() {
     docker cp "$stage" "$node:$MODELS_DIR/models"
     docker exec "$node" chmod -R a+rX "$MODELS_DIR"
   fi
+}
+
+# Signatures made with a certificate, as `model_signing sign certificate` writes
+# them: the same Qwen files signed by a signer under a test CA (qwen-cert.sig),
+# and the public NVIDIA NGC model NGC_MODEL with the signature NVIDIA publishes
+# for it (copied from the repo's test data), plus a tampered copy. The trusted
+# roots, the test CA and NVIDIA's, go to $STATE/model-roots.pem.
+NGC_MODEL="nvidia/tao/dashcamnet:pruned_onnx_v1.0.5"
+NGC_FILES="labels.txt nvinfer_config.txt resnet18_dashcamnet_pruned.onnx resnet18_pruned_int8.txt"
+certificate_signatures() { # certificate_signatures <stage dir>
+  local stage="$1" ca="$STATE/signing-ca" signer="$STATE/signer" ngc_data="$REPO_ROOT/internal/modelverify/testdata/ngc"
+  if [ ! -f "$signer.crt" ]; then
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+      -keyout "$ca.key" -out "$ca.crt" -subj "/CN=amphora-gpu-test-model-signing-ca" 2>/dev/null
+    openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$signer.key" -out "$signer.csr" \
+      -subj "/CN=$MODEL_SIGNER_CN" 2>/dev/null
+    openssl x509 -req -in "$signer.csr" -CA "$ca.crt" -CAkey "$ca.key" -CAcreateserial -days 30 \
+      -out "$signer.crt" -extfile <(echo "keyUsage=critical,digitalSignature") 2>/dev/null
+  fi
+  [ -f "$stage/qwen-cert.sig" ] ||
+    "$VENV/bin/model_signing" sign certificate "$stage/qwen" --private_key "$signer.key" \
+      --signing_certificate "$signer.crt" --certificate_chain "$ca.crt" --signature "$stage/qwen-cert.sig"
+  cat "$ca.crt" "$ngc_data/nvidia-model-signing-root.pem" >"$STATE/model-roots.pem"
+
+  if [ ! -d "$stage/ngc" ]; then
+    local org team model f
+    IFS=/ read -r org team model <<<"${NGC_MODEL%%:*}"
+    log "downloading the NGC model $NGC_MODEL"
+    rm -rf "$stage/ngc.part"; mkdir -p "$stage/ngc.part"
+    for f in $NGC_FILES; do
+      curl -fsSL --retry 3 -o "$stage/ngc.part/$f" \
+        "https://api.ngc.nvidia.com/v2/models/org/$org/team/$team/$model/${NGC_MODEL#*:}/files?redirect=true&path=$f" ||
+        die "could not download $f of $NGC_MODEL"
+    done
+    mv "$stage/ngc.part" "$stage/ngc"
+  fi
+  cp "$ngc_data/result.sigstore" "$stage/ngc.sig"
+  rm -rf "$stage/ngc-tampered"; cp -R "$stage/ngc" "$stage/ngc-tampered"; cp "$stage/ngc.sig" "$stage/ngc-tampered.sig"
+  echo ' ' >>"$stage/ngc-tampered/labels.txt"
 }
 
 pki() {
@@ -270,6 +311,7 @@ amphora() {
   local pass; pass="$(cat "$STATE/minio.pass")"
   kubectl create namespace "$SYSTEM_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl -n "$SYSTEM_NS" create configmap amphora-model-signing --from-file=model.pub="$STATE/model.pub" \
+    --from-file=roots.pem="$STATE/model-roots.pem" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl -n "$SYSTEM_NS" create secret generic amphora-audit-key --from-file=audit.key="$STATE/audit.key" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -293,6 +335,7 @@ amphora() {
     echo "  patch: |-"
     for a in "--pod-tls-sidecar-image=$(image podtls)" \
       "--model-signing-public-key=/etc/amphora/model-signing/model.pub" \
+      "--model-signing-certificate-roots=/etc/amphora/model-signing/roots.pem" \
       "--model-verifier-image=$(image modelverify)" $audit_args; do
       printf '    - {op: add, path: /spec/template/spec/containers/0/args/-, value: "%s"}\n' "$a"
     done

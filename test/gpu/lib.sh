@@ -82,6 +82,10 @@ check_context() {
 
 # --- results ---------------------------------------------------------------
 
+# Common name of the certificate bootstrap.sh signs the model files with.
+MODEL_SIGNER_CN=amphora-gpu-test-model-signer
+NGC_SIGNER_CN="NVIDIA Model Signing Issuer NGC 001"
+
 RESULTS="$OUT/results.tsv"
 TIMINGS="$OUT/timings.tsv"
 
