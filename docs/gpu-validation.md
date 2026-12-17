@@ -11,7 +11,7 @@ machine.
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
 | Cluster | single-node k3s | multi-node clusters, managed Kubernetes, OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate | other servers (TGI, SGLang, Triton, KServe) |
-| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`) | larger models |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 only ([MIG run](#mig-run-2026-12-13)). MIG
 partitions an A100 or H100 the same way but with other slice sizes; those GPUs have not been tested.
@@ -152,6 +152,23 @@ in the first run and passed in a second run on the same machine and commit. Amph
 Timings (single runs, image already on the node): new serving pod to `Serving` 47-55 s, pause-pool pod
 after the image swap 94 s, signed model files 50 s, node back in its allowed region 47 s, gated vLLM
 Deployment to ready 54 s.
+
+## L4 run with certificate-signed model files (2026-12-17)
+
+The same L4 machine type and versions, with `main` at `ed7c704` (images built from that commit). k3s now
+runs with its embedded etcd datastore instead of SQLite. `c01`-`c10` and `c15` all passed in one run;
+`c11`-`c14` were skipped (not a MIG run). The k3s server did not restart during the checks, and the suite
+did not have to re-open a port-forward.
+
+`c07_model_files` now covers model files signed with a certificate as well as with a key:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c07_model_files` | PASS | Files signed with a key were verified and served. The same files signed with a certificate from a test CA (`model_signing sign certificate`) were verified and served, and `ModelFilesVerified` and the audit record named the signer (`certificate CN=amphora-gpu-test-model-signer`). NVIDIA's published signature over the NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5` verified against NVIDIA's model signing root, signed by `certificate CN=NVIDIA Model Signing Issuer NGC 001,O=NVIDIA` (vLLM cannot serve that ONNX model, so it was only verified). A copy of either with one changed byte was refused (`ModelFilesRefused`). |
+
+Timings (single runs, image already on the node): new serving pod to `Serving` 47-56 s, pause-pool pod
+after the image swap 99 s, release switch 48 s, key-signed model files 49 s, certificate-signed model
+files 46 s, node back in its allowed region 47 s, gated vLLM Deployment to ready 54 s.
 
 ## Rerunning it
 
