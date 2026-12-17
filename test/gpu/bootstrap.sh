@@ -30,7 +30,9 @@ mig_slices_ready() { local n; n="$(gpu_allocatable)"; [ "${n:-0}" -ge 2 ]; }
 cluster_gpu() {
   if ! command -v k3s >/dev/null; then
     log "installing k3s $K3S_VERSION"
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - --write-kubeconfig-mode 600
+    # Embedded etcd: under the suite's write load the default SQLite datastore
+    # failed a commit and stopped the k3s server in two of three L4 runs.
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - --write-kubeconfig-mode 600 --cluster-init
   fi
   # shellcheck disable=SC2024 # root reads k3s's file; the user writes its own copy
   sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"

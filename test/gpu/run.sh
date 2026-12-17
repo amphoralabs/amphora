@@ -11,12 +11,28 @@ METRICS_PORT=19090
 
 # --- access through the proxy ----------------------------------------------
 
-# forward <local port> <target> <remote port>: kept open for the whole run and
-# re-opened when it drops, as it does when the API server restarts.
+# The suite reaches the proxy through port-forwards, which end when the k3s
+# API server restarts. forwards checks them through the proxy itself and starts
+# again any that does not answer: before each check and before each request.
+# Call it from the main shell only (not inside $(...)), so their PIDs are kept.
+declare -A FORWARD_PID=()
+proxy_answers() { curl -fsS -o /dev/null --max-time 5 --cacert "$PKI/ca.crt" "https://localhost:$PROXY_PORT/healthz"; }
+metrics_answer() { curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$METRICS_PORT/metrics"; }
+# forward <local port> <target> <remote port> <probe>
 forward() {
-  while :; do kubectl port-forward -n amphora-system "$2" "$1:$3" >/dev/null 2>&1; sleep 1; done &
+  "$4" 2>/dev/null && return
+  if [ -n "${FORWARD_PID[$1]:-}" ]; then
+    log "port-forward to $2 stopped answering; starting it again"
+    kill "${FORWARD_PID[$1]}" 2>/dev/null || true
+  fi
+  kubectl port-forward -n amphora-system "$2" "$1:$3" >/dev/null 2>&1 &
+  FORWARD_PID[$1]=$!
   FORWARDS="${FORWARDS:-} $!"
-  wait_for 30 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" || die "port-forward to $2 failed"
+  wait_for 60 "$4"
+}
+forwards() {
+  forward "$PROXY_PORT" svc/amphora-proxy 8080 proxy_answers &&
+    forward "$METRICS_PORT" deployment/amphora-proxy 9090 metrics_answer
 }
 cleanup() {
   local p kids
@@ -116,6 +132,7 @@ c02_cold_create() {
   fi
   local pod code
   pod="$(md_field llm .status.activePod)"
+  forwards || log "the proxy port-forwards are not answering"
   code="$(ask llm '2+2=')"
   if [ "$code" != 200 ]; then result c02_cold_create FAIL "request through the proxy: HTTP $code"; return; fi
   if gpu_mode && ! kubectl exec -n "$NS" "$pod" -c model -- nvidia-smi -L >"$OUT/c02-nvidia-smi.txt" 2>&1; then
@@ -168,6 +185,7 @@ c04_release() {
   if ! wait_for "$START_TIMEOUT" sh -c "kubectl get modeldeployment llm -n $NS -o jsonpath='{.status.conditions[?(@.type==\"Released\")].reason}' | grep -Eq 'ReleaseFailed|ReleasePaused'"; then
     result c04_release FAIL "the wrong version was not refused"; return
   fi
+  forwards || log "the proxy port-forwards are not answering"
   if [ "$(md_field llm .status.activePod)" != "$old" ] || [ "$(ask llm '2+2=')" != 200 ]; then
     result c04_release FAIL "the old version stopped serving during a failed release"; return
   fi
@@ -198,6 +216,7 @@ c05_rollout() {
     sleep 5
   done
   kill "$load" 2>/dev/null || true
+  forwards || log "the proxy port-forwards are not answering"
   local counts
   counts="$(curl -s "http://127.0.0.1:$METRICS_PORT/metrics" | grep '^amphora_proxy_upstream_responses_total' || true)"
   echo "$counts" >"$OUT/c05-proxy-counts.txt"
@@ -213,6 +232,7 @@ c06_identity_and_streaming() {
   ensure_llm || { result c06_identity_and_streaming FAIL "llm is not Serving"; return; }
   local pod no_cert other stream
   pod="$(md_field llm .status.activePod)"
+  forwards || log "the proxy port-forwards are not answering"
   no_cert="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$PKI/ca.crt" -H "X-Amphora-Model: $NS/llm" \
     -d '{}' "https://localhost:$PROXY_PORT/v1/completions" || echo 000)"
   other="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$PKI/ca.crt" --cert "$PKI/team-a.crt" \
@@ -413,6 +433,7 @@ c14_mig_release() {
   fi
   timing regulated_release_to_switch $((SECONDS - start))
   local pod code; pod="$(md_field reg-a .status.activePod)"
+  forwards || log "the proxy port-forwards are not answering"
   code="$(ask reg-a '2+2=')"
   if [ "$code" != 200 ]; then result c14_mig_release FAIL "request through the proxy: HTTP $code"; return; fi
   if gpu_mode && [ "$(mig_uuids "$NS" "$pod" | wc -l)" != 1 ]; then
@@ -552,14 +573,14 @@ main() {
   for ns in "$NS" "$NS_B"; do
     kubectl delete modeldeployment,pausepool --all -n "$ns" --wait=true >/dev/null 2>&1 || true
   done
-  forward "$PROXY_PORT" svc/amphora-proxy 8080
-  forward "$METRICS_PORT" deployment/amphora-proxy 9090
+  forwards || die "port-forwards to the proxy failed"
   canaries
   [ ! -s "$RESULTS" ] || mv "$RESULTS" "$OUT/results.$(date -u +%Y%m%dT%H%M%S).tsv"
   local checks=("$@")
   [ ${#checks[@]} -gt 0 ] || checks=("${ALL[@]}")
   for c in "${checks[@]}"; do
     log "--- $c"
+    forwards || log "the proxy port-forwards are not answering"
     "$c" || result "$c" FAIL "the check itself failed (exit $?)"
   done
   echo
