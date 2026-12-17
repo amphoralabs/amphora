@@ -52,6 +52,13 @@ What Amphora does not do, or does only partly, today.
   are replaced. It also adds a loopback hop and a small container per pod. The controller and
   scheduler share a process and proxy <-> controller goes through the Kubernetes API, so there is
   no further internal hop to secure.
+- **Gateway mode (`-ext-authz`) checks access only.** Behind an inference gateway the gateway does the
+  routing: there is no connection deferral (a model that is not serving is `403`), no gradual rollout
+  split, and the audit record has the decision to let a request through, not where it went. Without
+  the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
+  request to another tenant's pod. Pool pods created before `--pod-tls-gateway-clients` was set keep
+  their old sidecar until they are replaced. It has been tried by hand with Istio 1.32 in a kind
+  cluster; it is not covered by the automated tests.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).

@@ -44,6 +44,31 @@ certificate gets `401`. The serving certificate is re-read on change, so cert-ma
 needs no restart. `/healthz` and `/metrics` stay reachable without a client certificate.
 Without `-tls-client-ca` the proxy logs that the tenant header is client-asserted.
 
+## Behind an inference gateway (opt-in)
+
+With `-ext-authz`, the proxy forwards nothing: it answers an inference gateway's external
+authorization checks (Envoy's HTTP `ext_authz`: the gateway sends each request's headers and body,
+and routes the request only on `200`). The tenant is the common name of the client certificate the
+gateway verified and passed on in `X-Forwarded-Client-Cert`; the model is the request body's `model`
+field, always looked up in the tenant's own namespace. The proxy believes that header only from a
+caller presenting a certificate signed by `-tls-client-ca` whose common name is listed in
+`-ext-authz-gateways` (both are required): any other caller gets `403`, one without a certificate
+`401`. A header that does not name exactly one tenant is `401`; a missing or invalid model is `400`;
+another tenant's model, an unknown one and one that is not serving all get the same `403`; and
+until the model list is loaded every check is `503` and `/readyz` reports not ready. On `200` it
+returns `X-Amphora-Tenant` and `X-Amphora-Model` for the gateway to set on the forwarded request.
+Every decision goes to the audit record with tenant source `gateway-certificate` and the gateway's
+certificate name. The gateway must fail closed when the check cannot be reached, replace any
+`X-Forwarded-Client-Cert` the client sent (Envoy `SANITIZE_SET`) and overwrite the two headers.
+
+The gateway, not the proxy, picks the pod a request goes to. With the TLS sidecar,
+`--pod-tls-gateway-clients` on the manager lets the listed gateway certificates (signed by each
+tenant's `amphora-model-tls` CA) call serving pods directly, under the same check as the proxy: a
+request must name exactly one model in the pod's own namespace, so one the gateway sends to another
+tenant's pod is refused there. The sidecar takes that header from the gateway, so give the
+certificate only to gateways that send every request through this check, and allow the gateway's
+namespace to reach the sidecar port in the model-pod ingress policy.
+
 ## Network policies
 
 `config/networkpolicy/model-pod-ingress.yaml` restricts connections

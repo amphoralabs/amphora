@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -75,6 +77,36 @@ type PodTLSConfig struct {
 	SidecarImage string
 	// SecretName overrides DefaultPodTLSSecretName.
 	SecretName string
+	// GatewayClients are client-certificate common names of inference
+	// gateways that may call serving pods directly, in addition to the proxy
+	// and the controller. Their requests get the same check as the proxy's:
+	// they must name a model in the pod's own namespace.
+	GatewayClients []string
+}
+
+// Client certificate names the sidecar always allows.
+const (
+	podTLSProxyClient      = "amphora-proxy"
+	podTLSControllerClient = "amphora-controller"
+)
+
+// ParseGatewayClients parses a comma-separated list of gateway certificate
+// names. The controller's name is refused: its calls are not tenant-checked,
+// and a gateway sharing it would make them so (breaking the eval gate), or
+// the other way round.
+func ParseGatewayClients(csv string) ([]string, error) {
+	var out []string
+	for n := range strings.SplitSeq(csv, ",") {
+		n = strings.TrimSpace(n)
+		switch {
+		case n == "":
+		case n == podTLSControllerClient || n == podTLSProxyClient || strings.ContainsAny(n, " ="):
+			return nil, fmt.Errorf("%q cannot be a gateway client name", n)
+		default:
+			out = append(out, n)
+		}
+	}
+	return out, nil
 }
 
 // Enabled reports whether serving pods get the TLS sidecar.
@@ -95,16 +127,24 @@ func (c *PodTLSConfig) sidecar(modelPort int32) corev1.Container {
 	readOnly := true
 	noEscalation := false
 	nonRoot := true
+	args := []string{
+		fmt.Sprintf("-upstream=http://127.0.0.1:%d", modelPort),
+		fmt.Sprintf("-listen=:%d", PodTLSPort),
+		// Proxied requests must be for a model in the pod's own namespace.
+		// Taken from the pod itself, so a pool pod gets it right too.
+		"-tenant-namespace=$(" + podTLSNamespaceEnv + ")",
+	}
+	if len(c.GatewayClients) > 0 {
+		// The sidecar's defaults, plus the gateways under the same check as the proxy.
+		checked := append([]string{podTLSProxyClient}, c.GatewayClients...)
+		args = append(args,
+			"-allowed-clients="+strings.Join(append(slices.Clone(checked), podTLSControllerClient), ","),
+			"-tenant-checked-clients="+strings.Join(checked, ","))
+	}
 	return corev1.Container{
 		Name:  podTLSSidecarName,
 		Image: c.SidecarImage,
-		Args: []string{
-			fmt.Sprintf("-upstream=http://127.0.0.1:%d", modelPort),
-			fmt.Sprintf("-listen=:%d", PodTLSPort),
-			// Proxied requests must be for a model in the pod's own namespace.
-			// Taken from the pod itself, so a pool pod gets it right too.
-			"-tenant-namespace=$(" + podTLSNamespaceEnv + ")",
-		},
+		Args:  args,
 		Env: []corev1.EnvVar{{
 			Name:      podTLSNamespaceEnv,
 			ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}},

@@ -76,7 +76,7 @@ func main() {
 	var enableLeaderElection bool
 	var probeAddr string
 	var secureMetrics bool
-	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
+	var podTLSImage, podTLSSecret, podTLSGateways, podClientCert, podClientKey, podCA string
 	var imageSigningKey, checkerCA string
 	var modelSigning modelSigningFlags
 	var checkerFlags checkerList
@@ -97,6 +97,9 @@ func main() {
 			"reach models over mutual TLS; requires the tenant serving-certificate Secret in each namespace")
 	flag.StringVar(&podTLSSecret, "pod-tls-secret", controller.DefaultPodTLSSecretName,
 		"name of the per-namespace Secret holding the serving certificate (tls.crt, tls.key, ca.crt)")
+	flag.StringVar(&podTLSGateways, "pod-tls-gateway-clients", "",
+		"comma-separated client-certificate common names of inference gateways the TLS sidecar also lets in, "+
+			"under the same check as the proxy (requests must name a model in the pod's namespace)")
 	flag.StringVar(&podClientCert, "pod-client-cert", "", "controller client certificate for sidecar-protected pods")
 	flag.StringVar(&podClientKey, "pod-client-key", "", "private key for -pod-client-cert")
 	flag.StringVar(&podCA, "pod-ca", "", "CA bundle pod serving certificates must chain to")
@@ -189,9 +192,19 @@ func main() {
 			setupLog.Error(nil, "-pod-tls-sidecar-image requires -pod-client-cert, -pod-client-key and -pod-ca")
 			os.Exit(1)
 		}
-		podTLS = &controller.PodTLSConfig{SidecarImage: podTLSImage, SecretName: podTLSSecret}
+		gateways, err := controller.ParseGatewayClients(podTLSGateways)
+		if err != nil {
+			setupLog.Error(err, "invalid -pod-tls-gateway-clients")
+			os.Exit(1)
+		}
+		podTLS = &controller.PodTLSConfig{SidecarImage: podTLSImage, SecretName: podTLSSecret,
+			GatewayClients: gateways}
 		podClientTLS = &controller.PodClientTLS{CertFile: podClientCert, KeyFile: podClientKey, CAFile: podCA}
-		setupLog.Info("model pod TLS enabled", "sidecarImage", podTLSImage, "secret", podTLSSecret)
+		setupLog.Info("model pod TLS enabled", "sidecarImage", podTLSImage, "secret", podTLSSecret,
+			"gatewayClients", gateways)
+	} else if podTLSGateways != "" {
+		setupLog.Error(nil, "-pod-tls-gateway-clients requires -pod-tls-sidecar-image")
+		os.Exit(1)
 	}
 
 	// Typed as the interface so that "off" is a true nil, not a nil pointer.

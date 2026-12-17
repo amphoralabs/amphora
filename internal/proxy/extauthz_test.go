@@ -1,0 +1,202 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package proxy
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/ramin-fazli/amphora/internal/audit"
+)
+
+const (
+	gatewayCN = "amphora-gateway"
+	xfccA     = `By=spiffe://cluster.local/ns/istio-ingress/sa/gateway;Hash=ab;Subject="CN=team-a,O=test";URI=`
+	bodyLlama = `{"model":"llama","prompt":"x"}`
+)
+
+// verifiedAs makes r look as if it arrived over mutual TLS with a verified
+// client certificate named cn.
+func verifiedAs(r *http.Request, cn string) {
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: cn}}
+	r.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert}}}
+}
+
+func newExtAuthz(cfg Config) (*Registry, http.Handler) {
+	reg := NewRegistry()
+	reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: "http://10.0.0.1:8000"})
+	reg.MarkWarm(Target{Model: "team-b/other", Tenant: tenantB, Upstream: "http://10.0.0.2:8000"})
+	cfg.ExtAuthzGateways = []string{gatewayCN}
+	return reg, NewHandler(reg, nil, cfg, prometheus.NewRegistry(), nil).ExtAuthz()
+}
+
+func TestExtAuthzLetsThroughOnlyAGatewaysTenantToItsOwnServingModel(t *testing.T) {
+	_, h := newExtAuthz(Config{})
+	cases := []struct {
+		name, caller string
+		xfcc         []string
+		body         string
+		want         int
+	}{
+		{"own serving model", gatewayCN, []string{xfccA}, bodyLlama, http.StatusOK},
+		// Only the gateway may name the tenant: anyone else could write the header.
+		{"no caller certificate", "", []string{xfccA}, bodyLlama, http.StatusUnauthorized},
+		{"caller is a tenant, not the gateway", tenantA, []string{xfccA}, bodyLlama, http.StatusForbidden},
+		{"caller is another tenant claiming team-a", tenantB, []string{xfccA}, bodyLlama, http.StatusForbidden},
+		// What the gateway passed on must name exactly one tenant.
+		{"no tenant certificate", gatewayCN, nil, bodyLlama, http.StatusUnauthorized},
+		{"two headers", gatewayCN, []string{xfccA, xfccA}, bodyLlama, http.StatusUnauthorized},
+		{"several elements", gatewayCN, []string{xfccA + `,By=x;Hash=cd;Subject="CN=team-b"`}, bodyLlama,
+			http.StatusUnauthorized},
+		{"no common name", gatewayCN, []string{`Hash=ab;Subject="O=test"`}, bodyLlama, http.StatusUnauthorized},
+		{"two common names", gatewayCN, []string{`Hash=ab;Subject="CN=team-a,CN=team-b"`}, bodyLlama,
+			http.StatusUnauthorized},
+		{"escaped subject", gatewayCN, []string{`Hash=ab;Subject="CN=team-a\,CN=team-b"`}, bodyLlama,
+			http.StatusUnauthorized},
+		{"name that is not a namespace", gatewayCN, []string{`Hash=ab;Subject="CN=Team A"`}, bodyLlama,
+			http.StatusUnauthorized},
+		// The namespace comes from the certificate, never from the body.
+		{"another tenant's model", gatewayCN, []string{xfccA}, `{"model":"other"}`, http.StatusForbidden},
+		{"another tenant's model by path", gatewayCN, []string{xfccA}, `{"model":"team-b/other"}`,
+			http.StatusBadRequest},
+		{"unknown model", gatewayCN, []string{xfccA}, `{"model":"nope"}`, http.StatusForbidden},
+		{"no model", gatewayCN, []string{xfccA}, `{"prompt":"x"}`, http.StatusBadRequest},
+		{"not JSON", gatewayCN, []string{xfccA}, `model=llama`, http.StatusBadRequest},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(c.body))
+			if c.caller != "" {
+				verifiedAs(req, c.caller)
+			}
+			for _, v := range c.xfcc {
+				req.Header.Add(XFCCHeader, v)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != c.want {
+				t.Fatalf("status %d, want %d", rec.Code, c.want)
+			}
+			// The gateway adds these upstream only on 200; on a refusal they
+			// must not be offered at all.
+			wantTenant, wantModel := "", ""
+			if c.want == http.StatusOK {
+				wantTenant, wantModel = tenantA, modelA
+			}
+			if rec.Header().Get(TenantHeader) != wantTenant || rec.Header().Get(ModelHeader) != wantModel {
+				t.Fatalf("headers tenant=%q model=%q, want %q %q",
+					rec.Header().Get(TenantHeader), rec.Header().Get(ModelHeader), wantTenant, wantModel)
+			}
+		})
+	}
+}
+
+func TestExtAuthzRefusesUntilTheModelListIsLoaded(t *testing.T) {
+	reg, h := newExtAuthz(Config{})
+	reg.EnableKnownTracking()
+	check := func() int {
+		req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(bodyLlama))
+		verifiedAs(req, gatewayCN)
+		req.Header.Set(XFCCHeader, xfccA)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := check(); got != http.StatusServiceUnavailable {
+		t.Fatalf("before the list is loaded: %d, want 503", got)
+	}
+	reg.SetSynced()
+	if got := check(); got != http.StatusOK {
+		t.Fatalf("after the list is loaded: %d, want 200", got)
+	}
+}
+
+// Over a real mutual-TLS listener: the gateway's certificate is accepted, and
+// a tenant's certificate from the same CA cannot pass off a header of its own.
+func TestExtAuthzBelievesTheTenantHeaderOnlyFromTheGatewayCertificate(t *testing.T) {
+	f := newIdentityFixture(t)
+	_, h := newExtAuthz(Config{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	cfg, err := ServerTLSConfig(ctx, f.cert, f.key, f.dir+"/ca.crt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = cfg
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	check := func(c *http.Client) int {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/completions", strings.NewReader(bodyLlama))
+		req.Header.Set(XFCCHeader, xfccA)
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	if got := check(f.client(f.clientCert(t, f.ca, gatewayCN))); got != http.StatusOK {
+		t.Errorf("gateway: %d, want 200", got)
+	}
+	if got := check(f.client(f.clientCert(t, f.ca, tenantB))); got != http.StatusForbidden {
+		t.Errorf("tenant writing the header itself: %d, want 403", got)
+	}
+	if got := check(f.client(nil)); got != http.StatusUnauthorized {
+		t.Errorf("no certificate: %d, want 401", got)
+	}
+	// The client leaves out a certificate the server's CAs did not sign.
+	other := newPKI(t, "other-ca")
+	if got := check(f.client(f.clientCert(t, other, gatewayCN))); got != http.StatusUnauthorized {
+		t.Errorf("gateway name from another CA: %d, want 401", got)
+	}
+}
+
+func TestExtAuthzRecordsTheGatewayAndTenantSource(t *testing.T) {
+	f := newAuditFixture(t, Config{ExtAuthzGateways: []string{gatewayCN}}, 0, 0)
+	for _, body := range []string{`{"model":"llm"}`, `{"model":"nope"}`} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))
+		verifiedAs(req, gatewayCN)
+		req.Header.Set(XFCCHeader, xfccA)
+		f.h.ExtAuthz().ServeHTTP(httptest.NewRecorder(), req)
+	}
+	got := f.entries()
+	if len(got) != 2 {
+		t.Fatalf("got %d access entries, want 2: %+v", len(got), got)
+	}
+	for i, want := range []struct{ decision, subject string }{
+		{decisionAllow, auditModel}, {decisionDeny, "team-a/nope"},
+	} {
+		e := got[i]
+		if e.Decision != want.decision || e.Subject != want.subject || e.Actor != tenantA ||
+			e.Details[audit.DetailTenantSource] != audit.TenantSourceGatewayCertificate ||
+			e.Details[audit.DetailGateway] != gatewayCN {
+			t.Errorf("entry %d = %+v", i, e)
+		}
+	}
+}

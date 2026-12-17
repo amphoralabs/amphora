@@ -97,6 +97,12 @@ type Config struct {
 	// AuditFailOpen serves requests the record cannot take instead of
 	// refusing them, counting them in amphora_proxy_audit_unrecorded_requests_total.
 	AuditFailOpen bool
+
+	// ExtAuthzGateways are the client-certificate common names of the
+	// gateways whose authorization checks ExtAuthz answers. Only a caller
+	// presenting one of them may name the tenant in X-Forwarded-Client-Cert;
+	// audit entries then record the tenant source as "gateway-certificate".
+	ExtAuthzGateways []string
 }
 
 const (

@@ -57,4 +57,18 @@ const (
 	DetailWeight           = "weight"
 	DetailStatus           = "status"
 	DetailTenantSource     = "tenantSource"
+	// DetailGateway is the certificate name of the gateway that passed on
+	// the tenant's certificate (tenant source TenantSourceGatewayCertificate).
+	DetailGateway = "gateway"
+)
+
+// Values of DetailTenantSource on access entries.
+const (
+	// TenantSourceAsserted: the tenant is only the client's own header.
+	TenantSourceAsserted = "asserted"
+	// TenantSourceCertificate: the proxy verified the client certificate.
+	TenantSourceCertificate = "certificate"
+	// TenantSourceGatewayCertificate: a gateway verified the client
+	// certificate and passed it on; the proxy verified the gateway's.
+	TenantSourceGatewayCertificate = "gateway-certificate"
 )

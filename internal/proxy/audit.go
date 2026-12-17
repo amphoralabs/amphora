@@ -58,9 +58,14 @@ var errAuditBacklog = errors.New("audit entries have not been written for too lo
 // accessEvent describes one request decision. It holds metadata only: never
 // the request body, query string or headers other than the routing ones.
 func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason string, status int) audit.Event {
-	tenantSource := "asserted"
-	if h.cfg.RequireClientIdentity {
-		tenantSource = "certificate"
+	tenantSource := audit.TenantSourceAsserted
+	gateway := ""
+	switch {
+	case len(h.cfg.ExtAuthzGateways) > 0:
+		tenantSource = audit.TenantSourceGatewayCertificate
+		gateway, _ = clientIdentity(r)
+	case h.cfg.RequireClientIdentity:
+		tenantSource = audit.TenantSourceCertificate
 	}
 	ev := audit.Event{
 		Kind:     auditKindAccess,
@@ -76,6 +81,9 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 			// client's X-Amphora-Tenant header.
 			audit.DetailTenantSource: tenantSource,
 		},
+	}
+	if gateway != "" {
+		ev.Details[audit.DetailGateway] = clip(gateway)
 	}
 	if status != 0 {
 		ev.Details[audit.DetailStatus] = strconv.Itoa(status)
