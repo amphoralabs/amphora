@@ -38,6 +38,7 @@ import (
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	"github.com/ramin-fazli/amphora/internal/modelverify"
 )
 
 // ModelVerifyConfig turns on verification of spec.modelFiles: every serving
@@ -48,8 +49,8 @@ import (
 type ModelVerifyConfig struct {
 	// Image is the modelverify image the init container runs.
 	Image string
-	// PublicKeyPEM is the key model signatures must verify against.
-	PublicKeyPEM string
+	// Policy names the signers model signatures may be made by.
+	Policy modelverify.Policy
 }
 
 const (
@@ -67,6 +68,7 @@ const (
 	// modelVolumeRoot is where the init container mounts the whole volume.
 	modelVolumeRoot     = "/amphora/model-volume"
 	modelSigningKeyEnv  = "AMPHORA_MODEL_SIGNING_KEY"
+	modelSigningPolicy  = "AMPHORA_MODEL_SIGNING_POLICY"
 	defaultModelMount   = "/models"
 	terminationLogPath  = "/dev/termination-log"
 	exitModelRefused    = 1
@@ -163,16 +165,17 @@ func (c *ModelVerifyConfig) InitContainer(volume, modelPath, signaturePath strin
 		corev1.ResourceCPU:    resource.MustParse("1"),
 		corev1.ResourceMemory: resource.MustParse("256Mi"),
 	}
+	trustFlag, trust := c.trustEnv()
 	return corev1.Container{
 		Name:  modelVerifyContainer,
 		Image: c.Image,
 		Args: []string{
 			"-model-dir", path.Join(modelVolumeRoot, modelPath),
 			"-signature", path.Join(modelVolumeRoot, signaturePath),
-			"-public-key-env", modelSigningKeyEnv,
+			trustFlag, trust.Name,
 			"-termination-log", terminationLogPath,
 		},
-		Env:                      []corev1.EnvVar{{Name: modelSigningKeyEnv, Value: c.PublicKeyPEM}},
+		Env:                      []corev1.EnvVar{trust},
 		VolumeMounts:             []corev1.VolumeMount{{Name: volume, MountPath: modelVolumeRoot, ReadOnly: true}},
 		Resources:                corev1.ResourceRequirements{Requests: verifierResources, Limits: verifierResources},
 		TerminationMessagePath:   terminationLogPath,
@@ -185,6 +188,20 @@ func (c *ModelVerifyConfig) InitContainer(volume, modelPath, signaturePath strin
 			SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 	}
+}
+
+// trustEnv returns the verification step's flag and environment variable
+// naming the trusted signers. A single key is passed as before signer
+// policies existed, so pods gated by an earlier version still match the step
+// and an earlier verifier image still runs it.
+func (c *ModelVerifyConfig) trustEnv() (string, corev1.EnvVar) {
+	p := c.Policy
+	if len(p.PublicKeys) == 1 && p.CertificateRoots == "" && p.Keyless == nil {
+		return "-public-key-env", corev1.EnvVar{Name: modelSigningKeyEnv, Value: p.PublicKeys[0]}
+	}
+	// A struct of strings and a JSON message always marshals.
+	b, _ := json.Marshal(p)
+	return "-policy-env", corev1.EnvVar{Name: modelSigningPolicy, Value: string(b)}
 }
 
 // MatchesInitContainer reports whether got is exactly the verification step
@@ -239,7 +256,7 @@ func (r *ModelDeploymentReconciler) ensureModelFilesAllowed(ctx context.Context,
 		reason, cause = reasonModelFilesInvalid, ValidateModelFiles(mf)
 	case r.ModelVerify == nil:
 		reason = reasonModelVerifyNotConfigured
-		cause = errors.New("modelFiles is set but the manager has no model signing key, so the files cannot be verified")
+		cause = errors.New("modelFiles is set but the manager trusts no model signer, so the files cannot be verified")
 	default:
 		c := meta.FindStatusCondition(md.Status.Conditions, conditionModelFilesVerified)
 		if c == nil || c.Status != metav1.ConditionFalse || c.Reason != reasonModelFilesRefused ||
@@ -272,6 +289,7 @@ type verifyReport struct {
 	Model  string `json:"model"`
 	Digest string `json:"digest"`
 	Files  int    `json:"files"`
+	Signer string `json:"signer"`
 	Error  string `json:"error"`
 }
 
@@ -314,12 +332,15 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		md.Status.ModelFilesDigest = digest
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 			Type: conditionModelFilesVerified, Status: metav1.ConditionTrue, Reason: reasonModelFilesVerified,
-			Message:            fmt.Sprintf("%d files of model %q match the signature (%s)", rep.Files, rep.Model, digest),
+			Message:            verifiedMessage(rep, digest),
 			ObservedGeneration: md.Generation,
 		})
 		ev := auditEvent(md, auditKindModelFiles, auditDecisionPass, reasonModelFilesVerified)
 		ev.Details[auditDetailPod] = pod.Name
 		ev.Details[auditDetailModelDigest] = digest
+		if rep.Signer != "" {
+			ev.Details[auditDetailModelSigner] = rep.Signer
+		}
 		r.recordDecision(ctx, ev)
 		// Persisted with the phase the eval gate records next.
 		return ctrl.Result{}, false, nil
@@ -361,6 +382,15 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		})
 		return ctrl.Result{}, false, nil
 	}
+}
+
+// verifiedMessage is the ModelFilesVerified message for a passed check.
+func verifiedMessage(rep verifyReport, digest string) string {
+	msg := fmt.Sprintf("%d files of model %q match the signature (%s)", rep.Files, rep.Model, digest)
+	if rep.Signer != "" {
+		msg += ", signed by " + rep.Signer
+	}
+	return msg
 }
 
 // parseVerifyReport reads the verification step's report from its

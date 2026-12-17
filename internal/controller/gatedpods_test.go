@@ -29,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/ramin-fazli/amphora/internal/modelverify"
 )
 
 const (
@@ -55,7 +56,8 @@ func (q *queueRecorder) Record(ev audit.Event) error {
 
 func (q *queueRecorder) Flush(context.Context) error { return nil }
 
-var gatedVerify = &ModelVerifyConfig{Image: "registry.example/modelverify@sha256:33", PublicKeyPEM: "public key"}
+var gatedVerify = &ModelVerifyConfig{Image: "registry.example/modelverify@sha256:33",
+	Policy: modelverify.Policy{PublicKeys: []string{"public key"}}}
 
 // gatedPod is a pod as the pod gate admits it, whose verification step
 // finished as term.

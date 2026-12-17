@@ -36,6 +36,7 @@ import (
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
 	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/ramin-fazli/amphora/internal/modelverify"
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
 
@@ -89,11 +90,12 @@ var _ = Describe("Model file signature gate", func() {
 	BeforeEach(func() {
 		recorder = &captureRecorder{}
 		reconciler = &ModelDeploymentReconciler{
-			Client:      k8sClient,
-			Scheme:      k8sClient.Scheme(),
-			Scheduler:   scheduler.NewScheduler(nil),
-			ModelVerify: &ModelVerifyConfig{Image: testModelVerifierImage, PublicKeyPEM: testModelKeyPEM},
-			Audit:       recorder,
+			Client:    k8sClient,
+			Scheme:    k8sClient.Scheme(),
+			Scheduler: scheduler.NewScheduler(nil),
+			ModelVerify: &ModelVerifyConfig{Image: testModelVerifierImage,
+				Policy: modelverify.Policy{PublicKeys: []string{testModelKeyPEM}}},
+			Audit: recorder,
 		}
 		Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
 			Name:   nodeName,

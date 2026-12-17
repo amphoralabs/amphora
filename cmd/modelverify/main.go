@@ -15,17 +15,19 @@ limitations under the License.
 */
 
 // Command modelverify checks a directory of model files against an OpenSSF
-// Model Signing signature made with a key (`model_signing sign key`):
+// Model Signing signature:
 //
 //	modelverify -model-dir /models/tiny -signature /models/tiny.sig -public-key /keys/model.pub
 //
 // The trusted key may instead come from an environment variable
-// (-public-key-env NAME). With -termination-log the JSON report is also
-// written to that file, so a Kubernetes init container's result is readable
-// from the pod's status.
+// (-public-key-env NAME). To also trust certificate or keyless (Sigstore)
+// signatures, -policy-env NAME names an environment variable holding a JSON
+// modelverify.Policy, as the Amphora manager sets it. With -termination-log
+// the JSON report is also written to that file, so a Kubernetes init
+// container's result is readable from the pod's status.
 //
 // It is meant to run before a model server starts, for example as an init
-// container. Exit status: 0 the files are exactly what the trusted key
+// container. Exit status: 0 the files are exactly what a trusted signer
 // signed; 1 they are not, or the signature cannot be trusted or is in an
 // unsupported form; 2 the check could not run (bad flags, unreadable
 // files). Each run prints one JSON line.
@@ -40,6 +42,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/ramin-fazli/amphora/internal/modelverify"
@@ -64,6 +67,7 @@ type report struct {
 	Model     string `json:"model,omitempty"`
 	Digest    string `json:"digest,omitempty"`
 	Files     int    `json:"files,omitempty"`
+	Signer    string `json:"signer,omitempty"`
 	Error     string `json:"error,omitempty"`
 	Signature string `json:"signature"`
 }
@@ -79,15 +83,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("modelverify", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	modelDir := fs.String("model-dir", "", "directory holding the model files (required)")
-	sigPath := fs.String("signature", "", "signature bundle written by `model_signing sign key` (required)")
+	sigPath := fs.String("signature", "", "signature bundle written by `model_signing sign` (required)")
 	keyPath := fs.String("public-key", "", "PEM public key trusted to sign models")
 	keyEnv := fs.String("public-key-env", "", "environment variable holding the PEM public key, instead of -public-key")
+	policyEnv := fs.String("policy-env", "",
+		"environment variable holding the trusted signers as a JSON policy, instead of a public key")
 	termLog := fs.String("termination-log", "", "also write the JSON report to this file (e.g. /dev/termination-log)")
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
-	if *modelDir == "" || *sigPath == "" || (*keyPath == "") == (*keyEnv == "") || fs.NArg() != 0 {
-		_, _ = fmt.Fprintln(stderr, "-model-dir, -signature and exactly one of -public-key or -public-key-env are required")
+	trust := 0
+	for _, f := range []string{*keyPath, *keyEnv, *policyEnv} {
+		if f != "" {
+			trust++
+		}
+	}
+	if *modelDir == "" || *sigPath == "" || trust != 1 || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr,
+			"-model-dir, -signature and exactly one of -public-key, -public-key-env or -policy-env are required")
 		fs.Usage()
 		return exitError
 	}
@@ -108,12 +121,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 
-	keyPEM, err := readKey(*keyPath, *keyEnv)
-	if err != nil {
-		rep.Result = resultError
-		return emit(stderr, exitError, err)
-	}
-	v, err := modelverify.NewFromPEM(keyPEM)
+	v, err := newVerifier(*keyPath, *keyEnv, *policyEnv)
 	if err != nil {
 		rep.Result = resultError
 		return emit(stderr, exitError, err)
@@ -127,7 +135,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	res, err := v.Verify(ctx, *modelDir, sig)
 	switch {
 	case err == nil:
-		rep.Result, rep.Model, rep.Digest, rep.Files = resultVerified, res.Name, res.Digest, res.Files
+		rep.Result, rep.Model, rep.Digest, rep.Files, rep.Signer = resultVerified, res.Name, res.Digest, res.Files,
+			res.Signer
 		return emit(stdout, exitVerified, nil)
 	case errors.Is(err, modelverify.ErrSignatureInvalid),
 		errors.Is(err, modelverify.ErrUnsupported),
@@ -147,15 +156,32 @@ func truncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
-func readKey(path, env string) ([]byte, error) {
-	if env == "" {
-		return os.ReadFile(path)
+func newVerifier(keyPath, keyEnv, policyEnv string) (*modelverify.Verifier, error) {
+	if keyPath != "" {
+		keyPEM, err := os.ReadFile(keyPath)
+		if err != nil {
+			return nil, err
+		}
+		return modelverify.NewFromPEM(keyPEM)
+	}
+	env := keyEnv
+	if policyEnv != "" {
+		env = policyEnv
 	}
 	v, ok := os.LookupEnv(env)
 	if !ok || v == "" {
 		return nil, fmt.Errorf("environment variable %s is not set", env)
 	}
-	return []byte(v), nil
+	if keyEnv != "" {
+		return modelverify.NewFromPEM([]byte(v))
+	}
+	var p modelverify.Policy
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return nil, fmt.Errorf("parsing the policy in %s: %w", env, err)
+	}
+	return modelverify.New(p)
 }
 
 // readCapped reads at most limit+1 bytes, so an oversized signature is

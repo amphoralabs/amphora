@@ -174,6 +174,9 @@ func gatedModelFilesEvent(pod *corev1.Pod, files string, term *corev1.ContainerS
 		}
 		ev.Decision, ev.Reason = auditDecisionPass, reasonModelFilesVerified
 		ev.Details[auditDetailModelDigest] = "sha256:" + rep.Digest
+		if rep.Signer != "" {
+			ev.Details[auditDetailModelSigner] = rep.Signer
+		}
 	case exitModelRefused:
 		ev.Decision, ev.Reason = auditDecisionRefuse, reasonModelFilesRefused
 		ev.Details[auditDetailMessage] = truncate(rep.Error, auditMessageMax)

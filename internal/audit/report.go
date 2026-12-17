@@ -351,6 +351,9 @@ func summaryFor(e Entry, what string) string {
 
 func modelFilesSummary(e Entry) string {
 	if dg := e.Details[DetailModelFilesDigest]; dg != "" {
+		if s := e.Details[DetailModelSigner]; s != "" {
+			return "model files " + dg + ", signed by " + s
+		}
 		return "model files " + dg
 	}
 	if m := e.Details[DetailMessage]; m != "" {

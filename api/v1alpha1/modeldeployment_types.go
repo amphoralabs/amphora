@@ -123,7 +123,7 @@ type ModelFilesSpec struct {
 	Path string `json:"path"`
 
 	// SignaturePath is the signature file inside the volume, relative to its
-	// root, as written by `model_signing sign key`. It must be outside Path.
+	// root, as written by `model_signing sign`. It must be outside Path.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=1024
 	SignaturePath string `json:"signaturePath"`

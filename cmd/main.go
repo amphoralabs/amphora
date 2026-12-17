@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"flag"
 	"fmt"
 	"net/http"
@@ -76,7 +77,8 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var podTLSImage, podTLSSecret, podClientCert, podClientKey, podCA string
-	var imageSigningKey, modelSigningKey, modelVerifierImage, checkerCA string
+	var imageSigningKey, checkerCA string
+	var modelSigning modelSigningFlags
 	var checkerFlags checkerList
 	var proxyMetricsPort int
 	var proxyNamespace, proxySelector string
@@ -101,11 +103,7 @@ func main() {
 	flag.StringVar(&imageSigningKey, "image-signing-public-key", "",
 		"PEM public key (cosign) every model image must be signed with. When set, images must be pinned by digest "+
 			"and a deployment whose image signature does not verify never runs")
-	flag.StringVar(&modelSigningKey, "model-signing-public-key", "",
-		"PEM public key (ECDSA) model files must be signed with (OpenSSF Model Signing, `model_signing sign key`). "+
-			"Required for deployments that set spec.modelFiles; requires -model-verifier-image")
-	flag.StringVar(&modelVerifierImage, "model-verifier-image", "",
-		"amphora-modelverify image run as an init container to verify spec.modelFiles before the model server starts")
+	modelSigning.bind(flag.CommandLine)
 	flag.Var(&checkerFlags, "checker",
 		"Register an eval-gate checker as name=url (http or https; repeatable). Deployments select it with "+
 			"spec.evalGate.checker")
@@ -213,24 +211,14 @@ func main() {
 		setupLog.Info("model image signature verification enabled", "publicKey", imageSigningKey)
 	}
 
-	var modelVerify *controller.ModelVerifyConfig
-	if (modelSigningKey == "") != (modelVerifierImage == "") {
-		setupLog.Error(nil, "-model-signing-public-key and -model-verifier-image must be set together")
+	modelVerify, err := modelSigning.config()
+	if err != nil {
+		setupLog.Error(err, "model file verification")
 		os.Exit(1)
 	}
-	if modelSigningKey != "" {
-		keyPEM, err := os.ReadFile(modelSigningKey) // #nosec G304 -- operator-supplied path
-		if err != nil {
-			setupLog.Error(err, "reading -model-signing-public-key")
-			os.Exit(1)
-		}
-		// Fail at startup on a key the verifier could not use, not in every pod.
-		if _, err := modelverify.NewFromPEM(keyPEM); err != nil {
-			setupLog.Error(err, "loading -model-signing-public-key")
-			os.Exit(1)
-		}
-		modelVerify = &controller.ModelVerifyConfig{Image: modelVerifierImage, PublicKeyPEM: string(keyPEM)}
-		setupLog.Info("model file verification enabled", "publicKey", modelSigningKey, "image", modelVerifierImage)
+	if modelVerify != nil {
+		setupLog.Info("model file verification enabled", "signers", modelSigning.signers(),
+			"image", modelSigning.verifierImage)
 	}
 
 	checkers, err := checkerFlags.open(checkerCA)
@@ -343,6 +331,90 @@ type controllers struct {
 
 // proxyTraffic reads the proxy's request counts for rollouts, or is nil
 // (rollouts refused) when port is 0.
+// modelSigningFlags name the signers model files (spec.modelFiles and gated
+// pods) may be signed by, and the image that verifies them.
+type modelSigningFlags struct {
+	publicKey, certificateRoots, verifierImage    string
+	issuer, identity, identityRegexp, trustedRoot string
+}
+
+func (f *modelSigningFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&f.publicKey, "model-signing-public-key", "",
+		"PEM public key (ECDSA) trusted to sign model files (OpenSSF Model Signing, `model_signing sign key`)")
+	fs.StringVar(&f.certificateRoots, "model-signing-certificate-roots", "",
+		"PEM file of CA certificates trusted for model files signed with a certificate (`model_signing sign "+
+			"certificate`, as NVIDIA signs NGC models)")
+	fs.StringVar(&f.issuer, "model-signing-oidc-issuer", "",
+		"OIDC issuer of the identity trusted for keylessly signed model files (`model_signing sign sigstore`)")
+	fs.StringVar(&f.identity, "model-signing-identity", "",
+		"identity (email or workflow URI) trusted for keylessly signed model files")
+	fs.StringVar(&f.identityRegexp, "model-signing-identity-regexp", "",
+		"pattern matching the trusted identity, instead of -model-signing-identity")
+	fs.StringVar(&f.trustedRoot, "model-signing-trusted-root", "",
+		"Sigstore trusted root (trusted_root.json) keyless signatures are checked against")
+	fs.StringVar(&f.verifierImage, "model-verifier-image", "",
+		"amphora-modelverify image run as an init container to verify model files before the model server "+
+			"starts. Required with any trusted model signer; deployments that set spec.modelFiles need both")
+}
+
+// config returns the model file verification settings, or nil when no
+// signer is trusted. A policy the verifier could not use fails here, at
+// startup, not in every pod.
+func (f *modelSigningFlags) config() (*controller.ModelVerifyConfig, error) {
+	var p modelverify.Policy
+	if f.publicKey != "" {
+		b, err := os.ReadFile(f.publicKey) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			return nil, err
+		}
+		p.PublicKeys = []string{string(b)}
+	}
+	if f.certificateRoots != "" {
+		b, err := os.ReadFile(f.certificateRoots) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			return nil, err
+		}
+		p.CertificateRoots = string(b)
+	}
+	if f.issuer != "" || f.identity != "" || f.identityRegexp != "" || f.trustedRoot != "" {
+		if f.trustedRoot == "" {
+			return nil, errors.New("keyless model signing needs -model-signing-trusted-root")
+		}
+		b, err := os.ReadFile(f.trustedRoot) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			return nil, err
+		}
+		p.Keyless = &modelverify.Keyless{Issuer: f.issuer, Identity: f.identity, IdentityRegexp: f.identityRegexp,
+			TrustedRoot: b}
+	}
+	trusted := len(p.PublicKeys) > 0 || p.CertificateRoots != "" || p.Keyless != nil
+	if trusted != (f.verifierImage != "") {
+		return nil, errors.New("a trusted model signer and -model-verifier-image must be set together")
+	}
+	if !trusted {
+		return nil, nil
+	}
+	if _, err := modelverify.New(p); err != nil {
+		return nil, err
+	}
+	return &controller.ModelVerifyConfig{Image: f.verifierImage, Policy: p}, nil
+}
+
+// signers describes the trusted model signers for the startup log.
+func (f *modelSigningFlags) signers() []string {
+	var out []string
+	if f.publicKey != "" {
+		out = append(out, "key "+f.publicKey)
+	}
+	if f.certificateRoots != "" {
+		out = append(out, "certificate roots "+f.certificateRoots)
+	}
+	if f.issuer != "" {
+		out = append(out, "keyless "+f.identity+f.identityRegexp+" ("+f.issuer+")")
+	}
+	return out
+}
+
 func proxyTraffic(mgr ctrl.Manager, port int, namespace, selector string) (controller.TrafficReader, error) {
 	if port == 0 {
 		return nil, nil

@@ -73,7 +73,7 @@ type ModelDeploymentValidator struct {
 	// a tag-only image could never pass, and failing at admission is clearer
 	// than a Rejected deployment later.
 	RequireImageDigest bool
-	// VerifyModelFiles is set when the manager has a model signing key.
+	// VerifyModelFiles is set when the manager trusts a model signer.
 	// Without one, spec.modelFiles could never be verified, so it is
 	// refused at admission.
 	VerifyModelFiles bool
@@ -125,7 +125,7 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 
 	if spec.ModelFiles != nil {
 		if !v.VerifyModelFiles {
-			errs = append(errs, errors.New("spec.modelFiles: the manager has no model signing key, so the files "+
+			errs = append(errs, errors.New("spec.modelFiles: the manager trusts no model signer, so the files "+
 				"could never be verified"))
 		}
 		if err := controller.ValidateModelFiles(spec.ModelFiles); err != nil {

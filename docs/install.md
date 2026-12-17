@@ -113,6 +113,31 @@ Give the manager the key and the verifier image the same way:
     - {op: add, path: /spec/template/spec/volumes/-, value: {name: model-signing, configMap: {name: amphora-model-signing}}}
 ```
 
+Models signed with a certificate or keylessly need no key of yours; trust their signer instead,
+alone or alongside a key. For models from NVIDIA NGC, which NVIDIA signs with a certificate, trust
+NVIDIA's model signing root and fetch each model's signature next to its files:
+
+```bash
+curl -fsS https://api.ngc.nvidia.com/v2/catalog/models/public-key -o nvidia-model-signing-root.pem
+ngc registry model download-version-signature nvidia/tao/dashcamnet:pruned_onnx_v1.0.5 --dest signatures
+kubectl create configmap amphora-model-signing -n amphora-system --from-file=nvidia-model-signing-root.pem
+```
+
+and give the manager `--model-signing-certificate-roots=/etc/amphora/model-signing/nvidia-model-signing-root.pem`
+in place of (or beside) `--model-signing-public-key`. For keyless signatures
+(`model_signing sign sigstore`), give the signer's identity and its OIDC issuer, and the Sigstore trusted
+root, which `cosign initialize` writes to `~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json`:
+
+```yaml
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-oidc-issuer=https://token.actions.githubusercontent.com}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-identity=https://github.com/example/models/.github/workflows/sign.yml@refs/heads/main}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-trusted-root=/etc/amphora/model-signing/trusted_root.json}
+```
+
+(`--model-signing-identity-regexp` matches several identities.) Sigstore rotates its keys: refresh the
+trusted root when it does, or new signatures stop verifying. A signature is accepted when any trusted
+signer verifies it, and the audit record names which one did.
+
 Then put the directory and its signature on a volume and name them in the deployment, pointing the
 server at the mount path:
 

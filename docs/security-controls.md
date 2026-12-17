@@ -119,18 +119,26 @@ pod already running the deployment is deleted. The result is the `ImageVerified`
 
 ## Signed model files (opt-in)
 
-Turned on with `--model-signing-public-key` and
-`--model-verifier-image`. A deployment may set `spec.modelFiles` (a PersistentVolumeClaim, the model
-directory in it and an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency)
-signature made with `model_signing sign key`). Its pod gets an `amphora-modelverify` init container
+Turned on with `--model-verifier-image` and at least one trusted signer: a public key
+(`--model-signing-public-key`, for `model_signing sign key`), CA certificates
+(`--model-signing-certificate-roots`, for `model_signing sign certificate`, as NVIDIA signs its NGC
+models) or a keyless identity (`--model-signing-oidc-issuer` with `--model-signing-identity` or
+`--model-signing-identity-regexp`, and `--model-signing-trusted-root`, for `model_signing sign sigstore`).
+A signature is accepted when any of them verifies it. A certificate signature must chain to a trusted
+CA as of the signing certificate's start date (as the reference tool checks it, so a signature
+outlives its short-lived certificate); a Sigstore certificate is accepted only keylessly, never through
+the CA certificates. A keyless signature must match the identity and issuer and carry a transparency
+log entry and a trusted timestamp. A deployment may set `spec.modelFiles` (a PersistentVolumeClaim, the
+model directory in it and an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency)
+signature). Its pod gets an `amphora-modelverify` init container
 that checks the directory against the signature before the model server starts: every file must be
-listed with a matching SHA-256 and every listed file must exist; unsigned files, untrusted keys,
+listed with a matching SHA-256 and every listed file must exist; unsigned files, untrusted signers,
 symlinks the signature does not allow and unsupported formats are refused. The server mounts only
 the model directory, read-only, at `spec.modelFiles.mountPath` (default `/models`). Such a deployment
 always gets a newly created pod, never a PausePool pod, since a running pod cannot gain an init
 container. It **fails closed**: refused files make the deployment `Rejected`, its pod is deleted and a
 new pod re-checks them after 5 minutes; a check that cannot run (for example unreadable files) is
-retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a configured key is
+retried by the kubelet and nothing starts meanwhile; `spec.modelFiles` without a trusted signer is
 refused by the webhook and rejected by the controller. The result is the `ModelFilesVerified`
 condition, `status.modelFilesDigest` (the signature's root digest) and
 `amphora_controller_model_file_verifications_total`. `spec.modelFiles` is immutable.
@@ -173,8 +181,8 @@ labelled are not checked until they are re-created. Setting it up: [install](ins
   itself must be unchanged; no second volume may use the same claim; and the declaration cannot
   change on a running pod; and none of those containers may name object storage (the schemes listed
   under [signed model files](#signed-model-files-opt-in)) in its command, args or inline env values
-  (init containers before the check may: they fetch what it checks). Declaring model files requires
-  `--model-signing-public-key` and `--model-verifier-image`; that image is not sent to image verification. With the namespace
+  (init containers before the check may: they fetch what it checks). Declaring model files requires a
+  trusted model signer and `--model-verifier-image`; that image is not sent to image verification. With the namespace
   annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
   With the audit record on as well, every run of the check in such a pod is an entry of kind
   `model-files.verification` (pass with the files' root digest, refuse with the reason, or error),

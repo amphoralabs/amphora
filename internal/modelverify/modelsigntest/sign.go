@@ -15,9 +15,10 @@ limitations under the License.
 */
 
 // Package modelsigntest signs model directories in tests, in the format
-// `model_signing sign key` (OpenSSF Model Signing v1.x) writes: a Sigstore
-// v0.3 bundle with a public-key hint, no transparency-log entry, and a DSSE
-// envelope over an in-toto statement listing every file's SHA-256.
+// `model_signing sign key` and `model_signing sign certificate` (OpenSSF
+// Model Signing v1.x) write: a Sigstore v0.3 bundle with a public-key hint or
+// a certificate chain, no transparency-log entry, and a DSSE envelope over an
+// in-toto statement listing every file's SHA-256.
 package modelsigntest
 
 import (
@@ -138,6 +139,36 @@ func Sign(t TB, k Key, statement any) []byte {
 // SignRaw returns a bundle signing body as payloadType with k.
 func SignRaw(t TB, k Key, payloadType string, body []byte) []byte {
 	t.Helper()
+	hint := sha256.Sum256(k.PublicPEM)
+	return signBundle(t, k, payloadType, body, &protobundle.VerificationMaterial{
+		Content: &protobundle.VerificationMaterial_PublicKey{
+			PublicKey: &protocommon.PublicKeyIdentifier{Hint: hex.EncodeToString(hint[:])},
+		},
+	})
+}
+
+// SignWithChain returns a bundle signing statement with k, carrying chain
+// (DER, signing certificate first), as `model_signing sign certificate`
+// writes it.
+func SignWithChain(t TB, k Key, chain [][]byte, statement any) []byte {
+	t.Helper()
+	body, err := json.MarshalIndent(statement, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs := make([]*protocommon.X509Certificate, len(chain))
+	for i, der := range chain {
+		certs[i] = &protocommon.X509Certificate{RawBytes: der}
+	}
+	return signBundle(t, k, PayloadType, body, &protobundle.VerificationMaterial{
+		Content: &protobundle.VerificationMaterial_X509CertificateChain{
+			X509CertificateChain: &protocommon.X509CertificateChain{Certificates: certs},
+		},
+	})
+}
+
+func signBundle(t TB, k Key, payloadType string, body []byte, material *protobundle.VerificationMaterial) []byte {
+	t.Helper()
 	h := k.hash.New()
 	// DSSE v1 pre-authentication encoding.
 	h.Write(fmt.Appendf(nil, "DSSEv1 %d %s %d %s", len(payloadType), payloadType, len(body), body))
@@ -145,14 +176,9 @@ func SignRaw(t TB, k Key, payloadType string, body []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hint := sha256.Sum256(k.PublicPEM)
 	out, err := protojson.Marshal(&protobundle.Bundle{
-		MediaType: bundleType,
-		VerificationMaterial: &protobundle.VerificationMaterial{
-			Content: &protobundle.VerificationMaterial_PublicKey{
-				PublicKey: &protocommon.PublicKeyIdentifier{Hint: hex.EncodeToString(hint[:])},
-			},
-		},
+		MediaType:            bundleType,
+		VerificationMaterial: material,
 		Content: &protobundle.Bundle_DsseEnvelope{DsseEnvelope: &protodsse.Envelope{
 			Payload:     body,
 			PayloadType: payloadType,
