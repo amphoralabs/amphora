@@ -14,8 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command podtls is the TLS-terminating sidecar for model-serving pods (spec
-// §5). It authenticates and encrypts the proxy and controller's connections
+// Command podtls is the TLS-terminating sidecar for model-serving pods. It
+// authenticates and encrypts the proxy and controller's connections
 // to a model server whose image it does not control.
 package main
 

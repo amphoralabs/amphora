@@ -1,4 +1,4 @@
-# Encrypted, authenticated transport to model pods (spec §5). A kustomize
+# Encrypted, authenticated transport to model pods. A kustomize
 # Component: include it from an overlay of config/default (see
 # config/samples/podtls). It adds the cert-manager CA and the controller and
 # proxy client certificates, and turns on the sidecar in the manager.

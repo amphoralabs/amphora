@@ -34,7 +34,7 @@ import (
 // The scheduler holds placements only in memory. After a controller restart
 // it is empty, so running deployments must be re-adopted at the node their pod
 // is actually on; re-placing them from scratch can pick a different node and
-// let another SingleTenant workload share a node with a live one (§4).
+// let another SingleTenant workload share a node with a live one.
 var _ = Describe("ModelDeployment placement survives a controller restart", func() {
 	ctx := context.Background()
 	const (

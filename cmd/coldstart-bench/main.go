@@ -14,13 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command coldstart-bench runs the Phase 1 concurrent cold-start benchmark
-// (Technical Specification v3 §3.4.1) and publishes the measured f(N)
+// Command coldstart-bench runs the concurrent cold-start benchmark
+// and publishes the measured f(N)
 // storage-layer degradation curve for N ∈ {1,4,8,16} (configurable).
 //
 // See benchmark/coldstart/README.md for what this does and does not
-// measure, and for how to run it on reference GPU/NVMe hardware to produce
-// the officially publishable Phase 1 numbers.
+// measure, and for what a reference-hardware run would additionally need.
 package main
 
 import (

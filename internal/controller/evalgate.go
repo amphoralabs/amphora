@@ -29,8 +29,8 @@ import (
 
 const (
 	// evalFailureThreshold is the number of consecutive gate failures after
-	// which auto-promotion pauses pending manual approval (§3.2.1
-	// false-negative handling), so a flaky probe cannot loop
+	// which auto-promotion pauses pending manual approval
+	// (false-negative handling), so a flaky probe cannot loop
 	// swap/rollback forever.
 	evalFailureThreshold = 3
 	// approvePromotionAnnotation, set to "true" on a paused ModelDeployment,
@@ -53,7 +53,7 @@ type EvalProber interface {
 	Probe(ctx context.Context, target PodTarget) error
 }
 
-// HTTPEvalProber is the default latency-only probe (§3.2.1): a GET that must
+// HTTPEvalProber is the default latency-only probe: a GET that must
 // return 2xx before the gate deadline. It does not verify output quality;
 // callers must record that ("quality unverified") rather than imply it.
 type HTTPEvalProber struct {

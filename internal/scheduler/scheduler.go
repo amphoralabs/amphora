@@ -14,19 +14,15 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package scheduler implements the single-node Packing Scheduler described in
-// Technical Specification v3 §3.3: it bin-packs ModelDeployments onto GPU
-// nodes by VRAM footprint and enforces the §4 tenancy/isolation matrix at
-// placement time. It is an in-memory PoC/community-tier scheduler (§8.1) —
-// standing in for the eventual gRPC-published capacity map shared with the
-// Controller and Proxy (see internal/proxy.Registry for that pattern) — and
-// operates purely on declared node capacity, not live driver/nvidia-smi
-// queries, since no MIG-capable hardware is available to validate against in
-// this environment.
+// Package scheduler implements the Packing Scheduler: it bin-packs ModelDeployments onto GPU
+// nodes by VRAM footprint and enforces the tenancy/isolation matrix at
+// placement time. It is in-memory (rebuilt from cluster state after a
+// restart) and operates purely on declared node capacity, not live
+// driver/nvidia-smi queries.
 //
-// Enforcement here is defense in depth alongside the admission webhook
-// (§3.2, not yet implemented): the scheduler must independently reject any
-// placement that would violate §4, not merely trust that the webhook already
+// Enforcement here is defense in depth alongside the admission webhook:
+// the scheduler must independently reject any placement that would violate
+// the tenancy/isolation matrix, not merely trust that the webhook already
 // did.
 package scheduler
 
@@ -47,11 +43,11 @@ type PackingMode string
 
 const (
 	// PackingModeMIG assigns a hardware-isolated MIG slice (VRAM + fault
-	// isolation). Required for RegulatedMultiTenant (§4).
+	// isolation). Required for RegulatedMultiTenant.
 	PackingModeMIG PackingMode = "MIG"
 	// PackingModeTimeSlice assigns a logical time-sliced share. No
 	// guaranteed VRAM/fault isolation; only permitted for SingleTenant/
-	// TrustedMultiTenant (§4).
+	// TrustedMultiTenant.
 	PackingModeTimeSlice PackingMode = "TimeSlice"
 	// PackingModeDedicated reserves the entire physical GPU; only valid for
 	// SingleTenant, which requires exclusive node ownership.
@@ -67,7 +63,7 @@ var (
 	// ErrInvalidRequest is returned for malformed PlacementRequests.
 	ErrInvalidRequest = errors.New("scheduler: invalid placement request")
 	// ErrTenancyViolation is returned when a request's TenancyClass and
-	// RequestedMode combination violates the §4 isolation matrix.
+	// RequestedMode combination violates the isolation matrix.
 	ErrTenancyViolation = errors.New("scheduler: placement violates tenancy isolation matrix")
 	// ErrNoCapacity is returned when no registered node can satisfy the
 	// request (VRAM, MIG capability, colocation limits, or trust-boundary
@@ -82,7 +78,7 @@ var (
 	// placement sits on a node outside the request's AllowedRegions (the
 	// spec's allowedRegions changed, or the node was relabeled, after
 	// placement). The caller must evict and re-place; the scheduler never
-	// leaves a regulated workload outside its declared regions (§4.3).
+	// leaves a regulated workload outside its declared regions.
 	ErrResidencyViolation = errors.New("scheduler: existing placement violates residency constraint")
 	// ErrRestoreConflict is returned by Restore when a placement observed in
 	// the cluster cannot be recorded as-is: the node no longer satisfies the
@@ -104,7 +100,7 @@ type NodeSpec struct {
 	// TotalVRAMMB is the GPU's total VRAM capacity in MiB.
 	TotalVRAMMB int64
 	// MIGCapable indicates the GPU supports MIG (Hopper/Blackwell). Required
-	// for any RegulatedMultiTenant placement (§4).
+	// for any RegulatedMultiTenant placement.
 	MIGCapable bool
 	// Region is the node's region (the topology.kubernetes.io/region label).
 	// A request with AllowedRegions only matches nodes whose Region is listed;
@@ -116,7 +112,7 @@ type NodeSpec struct {
 type PlacementRequest struct {
 	// Model is the model/deployment identifier; used as the placement key.
 	Model string
-	// TenancyClass gates which packing modes are permissible (§4).
+	// TenancyClass gates which packing modes are permissible.
 	TenancyClass amphorav1alpha1.TenancyClass
 	// VRAMMB is the requested VRAM footprint in MiB.
 	VRAMMB int64
@@ -129,7 +125,7 @@ type PlacementRequest struct {
 	// (mirrors the CRD field's unset/omitempty default).
 	MaxColocatedModels int32
 	// AllowedRegions restricts placement to nodes in these regions (data
-	// residency, §4.3). Empty means no residency constraint.
+	// residency). Empty means no residency constraint.
 	AllowedRegions []string
 	// Group identifies the deployment the placement belongs to. A
 	// deployment's own placements (its serving pod and the candidate of a
@@ -209,7 +205,7 @@ func NewScheduler(reg prometheus.Registerer) *Scheduler {
 			Namespace: metricsNamespace,
 			Subsystem: metricsSubsystem,
 			Name:      "tenancy_class_violations_blocked_total",
-			Help:      "Placements rejected for violating the §4 tenancy isolation matrix, by tenancy class.",
+			Help:      "Placements rejected for violating the tenancy isolation matrix, by tenancy class.",
 		}, []string{"tenancy_class"}),
 		residencyViolations: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: metricsNamespace,
@@ -324,7 +320,7 @@ func (s *Scheduler) Release(model string) {
 	}
 }
 
-// Place assigns req to a node, enforcing the §4 tenancy isolation matrix and
+// Place assigns req to a node, enforcing the tenancy isolation matrix and
 // node capacity. It is idempotent: calling Place again for a model that
 // already has an active placement under the same TenancyClass returns the
 // existing placement unchanged (the CRD's tenancyClass is immutable, so a
@@ -381,7 +377,7 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 // restart it is empty while pods are still running; re-placing them from
 // scratch could pick a different node than the one they occupy and let another
 // workload (a second SingleTenant, say) be placed beside a live one, breaking
-// the §4 isolation guarantees. The observed node is validated against the same
+// the isolation guarantees. The observed node is validated against the same
 // tenancy, region, and capacity rules as Place; if it no longer satisfies them
 // the caller must evict and re-place. It is idempotent for a model that is
 // already placed (same checks as Place).
@@ -430,12 +426,12 @@ func (s *Scheduler) existingPlacementLocked(model string) (Placement, bool) {
 	return Placement{}, false
 }
 
-// ResolvePackingMode reports the concrete PackingMode the §4 isolation
+// ResolvePackingMode reports the concrete PackingMode the isolation
 // matrix implies for tenancyClass given a (possibly empty/"unspecified")
 // requested mode, or an error if the combination violates the matrix. This
 // lets callers that aren't placing a model themselves (e.g. the pause-pod
 // pool reconciler validating a PausePool's declared tenancyClass/gpuSlice
-// combination, issue #12) reuse the exact same tenancy-matrix rules Place
+// combination) reuse the exact same tenancy-matrix rules Place
 // enforces rather than duplicating them, including cases where an
 // unspecified request resolves to a concrete mode with capability
 // requirements (e.g. RegulatedMultiTenant always resolves to MIG, even from
@@ -463,7 +459,7 @@ func validateRequest(req PlacementRequest) error {
 }
 
 // resolveMode maps a PlacementRequest to a concrete PackingMode, enforcing
-// §4: RegulatedMultiTenant is MIG-only; SingleTenant is always Dedicated
+// the tenancy matrix: RegulatedMultiTenant is MIG-only; SingleTenant is always Dedicated
 // (full-GPU exclusivity, packing mode is moot); TrustedMultiTenant may use
 // either MIG or TimeSlice.
 func resolveMode(req PlacementRequest) (PackingMode, error) {
@@ -501,7 +497,7 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 
 // selectNodeLocked finds the best-fit node for req/mode: the compatible node
 // with the least remaining free VRAM that still satisfies the request,
-// maximizing packing density (§3.3). Caller must hold s.mu.
+// maximizing packing density. Caller must hold s.mu.
 func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*nodeState, error) {
 	var best *nodeState
 	for _, n := range s.nodes {
@@ -572,7 +568,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 }
 
 // compatibleLocked reports whether node can host req under mode without
-// violating §4's trust-boundary/isolation rules or MaxColocatedModels.
+// violating the tenancy trust-boundary/isolation rules or MaxColocatedModels.
 // Caller must hold s.mu.
 func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode PackingMode) bool {
 	if !regionAllowed(n.spec.Region, req.AllowedRegions) {

@@ -1,8 +1,7 @@
 # Contributing to Amphora
 
 Thanks for your interest in contributing. Amphora is early-stage (pre-`v1alpha1`); expect rapid
-iteration and breaking changes until the CRD versioning policy in the Technical Specification
-kicks in at `v1beta1`.
+iteration and breaking changes until the API reaches `v1beta1`.
 
 ## Getting Started
 
@@ -17,10 +16,10 @@ kicks in at `v1beta1`.
 
 - One logical change per PR. Keep unrelated refactors out.
 - All PRs require passing CI (lint, unit tests, build) before review.
-- Reference the relevant section of the Technical Specification in the PR description when the
-  change implements or deviates from a documented behavior (e.g. "implements §3.2.1 Eval Gate").
+- Say in the PR description which documented behaviour the change implements or changes, and
+  update the docs that describe it in the same PR.
 - **Security-relevant changes** need the extra safeguards below. These are changes to:
-  tenancy/isolation enforcement (§4 of the spec), the admission webhook, authentication or
+  tenancy/isolation enforcement, the admission webhook, authentication or
   authorization on the request path, RBAC scope, rollback or eval-gate fail-closed behaviour, and
   the audit record.
 

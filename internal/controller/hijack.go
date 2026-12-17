@@ -39,13 +39,13 @@ import (
 )
 
 // hijackedByLabel records which ModelDeployment a formerly-idle pause pod
-// now belongs to, for observability/audit (§5 Repudiation groundwork,
-// mirrors the Proxy's X-Amphora-Model/Tenant header-tagging convention).
+// now belongs to, for observability/audit (mirrors the Proxy's
+// X-Amphora-Model/Tenant header-tagging convention).
 const hijackedByLabel = "amphora.amphora.sh/hijacked-by"
 
 // nvidiaRuntimeClassName is the RuntimeClass every pause pod is created
 // with (internal/controller/pausepool_controller.go's newPausePod) so its
-// container gets GPU access from the start (§10 "inject nvidia runtime").
+// container gets GPU access from the start.
 // This is a placeholder convention — like NodeVRAMLabel/NodeMIGCapableLabel,
 // it assumes a RuntimeClass named "nvidia" already exists in-cluster (e.g.
 // via the NVIDIA GPU Operator) rather than provisioning one. It cannot be
@@ -64,7 +64,7 @@ const modelAnnotation = "amphora.amphora.sh/model"
 
 // coldStartLabel marks a pod created by coldCreatePod (pool had no idle pod)
 // rather than hijacked from a PausePool, so degraded cold-starts are
-// distinguishable in audit/cost tooling (issue #12 §5).
+// distinguishable in audit/cost tooling.
 const coldStartLabel = "amphora.amphora.sh/cold-start"
 
 // coldCreateFallbacks counts how often a ModelDeployment had to be served by
@@ -84,7 +84,7 @@ func init() {
 // hijackPausePod finds an idle pod from a PausePool matching placement
 // (same namespace as md, same node, tenancyClass, and resolved packing
 // mode) and patches it in place — container image plus the annotation its
-// downward-API AMPHORA_MODEL env var reads from (§10 T=70ms; RuntimeClass
+// downward-API AMPHORA_MODEL env var reads from (RuntimeClass
 // and the env var's shape are fixed earlier, at pool-fill time, since
 // Kubernetes forbids changing those on a running pod — see newPausePod) —
 // then re-parents its owner reference from the PausePool to md so the pool

@@ -96,8 +96,8 @@ func targetFor(model, namespace, endpoint string) (Target, bool) {
 // SyncFromCluster keeps reg in step with ModelDeployment status by watching
 // the Kubernetes API, and blocks until ctx is done. It needs only
 // get/list/watch on modeldeployments (see config/rbac/proxy_role.yaml).
-// This replaces the spec's gRPC capacity-map push with the CRD status as the
-// single source of truth: no new dependency, and access control is plain RBAC.
+// The CRD status is the single source of truth (no RPC from the controller): no
+// new dependency, and access control is plain RBAC.
 func SyncFromCluster(ctx context.Context, cfg *rest.Config, scheme *runtime.Scheme, reg *Registry, logger *slog.Logger) error {
 	c, err := cache.New(cfg, cache.Options{Scheme: scheme})
 	if err != nil {

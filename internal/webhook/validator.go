@@ -14,14 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package webhook implements the validating admission webhooks from
-// Technical Specification v3 §3.2/§4/§4.3. They reject policy violations at
+// Package webhook implements Amphora's admission webhooks. They reject policy violations at
 // create/update time, ahead of the Packing Scheduler and the reconcilers
-// (which keep enforcing the same rules independently: §4 asks for defense in
-// depth, not a single enforcement point). The tenancy-matrix rules are the
+// (which keep enforcing the same rules independently, as defense in depth
+// rather than a single enforcement point). The tenancy-matrix rules are the
 // scheduler's own (scheduler.ResolvePackingMode), reused rather than copied.
 //
-// Residency (§4.3) is enforced by the Packing Scheduler against the
+// Residency is enforced by the Packing Scheduler against the
 // topology.kubernetes.io/region node label; the webhook checks that
 // allowedRegions is present for regulated specs and well-formed.
 package webhook
@@ -144,7 +143,7 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	}
 
 	// The packing mode gpuFraction asks for (a MIG profile, "timeslice", or no
-	// preference) must be permitted for the tenancy class by the §4 matrix:
+	// preference) must be permitted for the tenancy class by the matrix:
 	// the scheduler's own rule, so e.g. RegulatedMultiTenant + "timeslice" is
 	// refused here and again at placement.
 	requestedMode, modeErr := controller.GPUFractionToPackingMode(spec.GPUFraction)
@@ -156,14 +155,14 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	switch spec.TenancyClass {
 	case amphorav1alpha1.TenancySingleTenant, amphorav1alpha1.TenancyTrustedMultiTenant:
 	case amphorav1alpha1.TenancyRegulatedMultiTenant:
-		// §4: MIG-only, hardware-enforced isolation; the CRD documents
+		// MIG-only, hardware-enforced isolation; the CRD documents
 		// gpuFraction as required here.
 		if spec.GPUFraction == "" {
-			errs = append(errs, fmt.Errorf("spec.gpuFraction is required for %s: it is MIG-only (§4)", spec.TenancyClass))
+			errs = append(errs, fmt.Errorf("spec.gpuFraction is required for %s: it is MIG-only", spec.TenancyClass))
 		}
-		// §4.3: regulated workloads must declare where they may run.
+		// Regulated workloads must declare where they may run.
 		if len(spec.AllowedRegions) == 0 {
-			errs = append(errs, fmt.Errorf("spec.allowedRegions is required for %s (§4.3 residency)", spec.TenancyClass))
+			errs = append(errs, fmt.Errorf("spec.allowedRegions is required for %s: it must declare where it may run", spec.TenancyClass))
 		}
 	default:
 		errs = append(errs, fmt.Errorf("spec.tenancyClass %q is not a known tenancy class", spec.TenancyClass))
@@ -284,7 +283,7 @@ func validatePausePool(obj runtime.Object) (admission.Warnings, error) {
 
 	// Same check the PausePool reconciler applies, but at admission: the
 	// declared slice must be a known form and permitted for the tenancy class
-	// by the §4 matrix. Node-dependent checks (existence, MIG capability)
+	// by the matrix. Node-dependent checks (existence, MIG capability)
 	// stay in the reconciler since the node may not exist yet.
 	mode, err := controller.GPUSliceToPackingMode(spec.GPUSlice)
 	if err != nil {

@@ -57,7 +57,7 @@ func newUpstreamTransport(tlsCfg *tls.Config) *http.Transport {
 }
 
 // UpstreamTLS holds the proxy's credentials for connecting to model pods
-// fronted by the TLS sidecar (spec §5). The client certificate is re-read on
+// fronted by the TLS sidecar. The client certificate is re-read on
 // each new connection, so cert-manager renewal needs no restart; the CA
 // bundle is read when a pod's transport is created, which follows pod churn.
 type UpstreamTLS struct {

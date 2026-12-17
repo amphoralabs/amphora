@@ -2,10 +2,6 @@
 
 <!-- Concise description of the change. -->
 
-## Related Technical Specification section(s)
-
-<!-- e.g. "Implements §3.2.1 Eval Gate" or "Deviates from §4 because..." -->
-
 ## Type of change
 
 - [ ] Bug fix

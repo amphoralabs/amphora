@@ -1,4 +1,4 @@
-# The inference proxy (spec §3.1/§10). It routes requests only to models the
+# The inference proxy. It routes requests only to models the
 # controller reports Serving by watching ModelDeployment status, so it needs
 # nothing but the read-only role in config/rbac/proxy_role.yaml.
 #

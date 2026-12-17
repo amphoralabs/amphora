@@ -173,7 +173,7 @@ var _ = Describe("PausePool Controller", func() {
 		})
 	})
 
-	Context("When tenancyClass/gpuSlice violates the §4 isolation matrix", func() {
+	Context("When tenancyClass/gpuSlice violates the isolation matrix", func() {
 		const poolName = "test-pool-invalid-tenancy"
 		const nodeName = "gpu-node-pausepool-tenancy"
 
@@ -216,7 +216,7 @@ var _ = Describe("PausePool Controller", func() {
 		It("marks the pool not-Ready without creating pods", func() {
 			// RegulatedMultiTenant requires MIG (hardware-enforced
 			// isolation); "timeslice" has no guaranteed VRAM/fault
-			// isolation and must be rejected per §4, even though the node
+			// isolation and must be rejected by the tenancy rules, even though the node
 			// itself is MIG-capable.
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 			Expect(err).NotTo(HaveOccurred())

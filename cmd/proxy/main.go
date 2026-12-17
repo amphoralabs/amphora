@@ -14,10 +14,9 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Command proxy is the connection-deferral proxy PoC (Technical
-// Specification v3 §3.1/§10/§12.3): it routes inbound inference requests to
-// a warm target immediately, or holds the connection open while a cold
-// start is triggered elsewhere.
+// Command proxy is Amphora's request-path proxy: it routes inbound inference
+// requests to a warm target immediately, or holds the connection open for a
+// bounded time while the target is not yet serving.
 //
 // With -sync-from-cluster the warm-target registry follows ModelDeployment
 // status (Serving == warm). The opt-in -enable-admin-endpoints /admin/warm
@@ -86,7 +85,7 @@ func main() {
 	flag.StringVar(&tlsKey, "tls-key", "", "private key for -tls-cert")
 	flag.StringVar(&tlsClientCA, "tls-client-ca", "",
 		"require clients to present a certificate signed by this CA bundle; the tenant is then taken from the "+
-			"certificate's common name and a tenant may only reach its own models (spec §5)")
+			"certificate's common name and a tenant may only reach its own models")
 	flag.StringVar(&upstreamCert, "upstream-client-cert", "",
 		"client certificate presented to model pods fronted by the TLS sidecar (re-read on change)")
 	flag.StringVar(&upstreamKey, "upstream-client-key", "", "private key for -upstream-client-cert")

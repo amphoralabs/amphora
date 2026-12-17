@@ -56,7 +56,7 @@ func TestGPUFractionToPackingMode(t *testing.T) {
 }
 
 // The placement request carries the mode gpuFraction asks for; the scheduler
-// then enforces the §4 matrix on it.
+// then enforces the matrix on it.
 func TestPlacementRequestForCarriesTheRequestedMode(t *testing.T) {
 	tests := []struct {
 		name     string

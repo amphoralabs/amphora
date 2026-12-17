@@ -15,7 +15,7 @@ limitations under the License.
 */
 
 // Package podtls is the TLS-terminating sidecar that runs beside every model
-// container (spec §5 Spoofing). The model image is the user's and its
+// container. The model image is the user's and its
 // container args cannot change after a pause pod is hijacked, so encryption
 // and caller authentication live in this separate container instead: it
 // accepts only clients that present a certificate signed by the configured CA

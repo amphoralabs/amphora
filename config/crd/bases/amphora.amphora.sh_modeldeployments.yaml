@@ -55,7 +55,7 @@ spec:
               allowedRegions:
                 description: |-
                   AllowedRegions constrains scheduling/failover to these regions/clusters (data
-                  residency enforcement, Technical Specification §4.3). Required for RegulatedMultiTenant.
+                  residency enforcement). Required for RegulatedMultiTenant.
                 items:
                   type: string
                 type: array
@@ -147,8 +147,7 @@ spec:
                 - name
                 x-kubernetes-list-type: map
               evalGate:
-                description: EvalGate configures the pre-traffic-flip canary probe
-                  (§3.2.1).
+                description: EvalGate configures the pre-traffic-flip canary probe.
                 properties:
                   canaryConfigMapRef:
                     description: |-
@@ -512,8 +511,8 @@ spec:
               activePod:
                 description: |-
                   ActivePod names the pod currently serving (or warming up for) this
-                  ModelDeployment, after being hijacked from a matching PausePool
-                  (Technical Specification §10). Empty until a hijack has occurred.
+                  ModelDeployment: hijacked from a matching PausePool, or cold-created
+                  when none had an idle pod. Empty until a pod has been assigned.
                 type: string
               candidatePod:
                 description: |-
@@ -599,7 +598,7 @@ spec:
                 description: |-
                   EvalFailures counts consecutive eval-gate failures for this
                   deployment. At the controller's threshold, auto-promotion pauses until
-                  an operator approves (circuit breaker, §3.2.1).
+                  an operator approves (circuit breaker).
                 format: int32
                 type: integer
               modelFilesDigest:

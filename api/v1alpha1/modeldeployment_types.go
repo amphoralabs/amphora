@@ -23,7 +23,7 @@ import (
 )
 
 // TenancyClass governs which GPU packing modes the Packing Scheduler and admission
-// webhook are allowed to select for this deployment. See Technical Specification §4.
+// webhook are allowed to select for this deployment.
 // +kubebuilder:validation:Enum=SingleTenant;TrustedMultiTenant;RegulatedMultiTenant
 type TenancyClass string
 
@@ -36,7 +36,7 @@ const (
 	TenancyRegulatedMultiTenant TenancyClass = "RegulatedMultiTenant"
 )
 
-// EvalGateSpec configures the pre-traffic-flip canary probe. See Technical Specification §3.2.1.
+// EvalGateSpec configures the pre-traffic-flip canary probe.
 type EvalGateSpec struct {
 	// Enabled turns on the eval gate. If false, only the default latency-only probe runs
 	// and the audit trail records the deployment as "quality unverified".
@@ -167,10 +167,10 @@ type ModelDeploymentSpec struct {
 	MaxColocatedModels int32 `json:"maxColocatedModels,omitempty"`
 
 	// AllowedRegions constrains scheduling/failover to these regions/clusters (data
-	// residency enforcement, Technical Specification §4.3). Required for RegulatedMultiTenant.
+	// residency enforcement). Required for RegulatedMultiTenant.
 	AllowedRegions []string `json:"allowedRegions,omitempty"`
 
-	// EvalGate configures the pre-traffic-flip canary probe (§3.2.1).
+	// EvalGate configures the pre-traffic-flip canary probe.
 	EvalGate EvalGateSpec `json:"evalGate,omitempty"`
 
 	// Resources are the resource requests and limits of the model container,
@@ -377,8 +377,8 @@ type ModelDeploymentStatus struct {
 	EffectivePackingMode string `json:"effectivePackingMode,omitempty"`
 
 	// ActivePod names the pod currently serving (or warming up for) this
-	// ModelDeployment, after being hijacked from a matching PausePool
-	// (Technical Specification §10). Empty until a hijack has occurred.
+	// ModelDeployment: hijacked from a matching PausePool, or cold-created
+	// when none had an idle pod. Empty until a pod has been assigned.
 	ActivePod string `json:"activePod,omitempty"`
 
 	// CandidatePod names the pod of a release in progress: a Serving
@@ -400,7 +400,7 @@ type ModelDeploymentStatus struct {
 
 	// EvalFailures counts consecutive eval-gate failures for this
 	// deployment. At the controller's threshold, auto-promotion pauses until
-	// an operator approves (circuit breaker, §3.2.1).
+	// an operator approves (circuit breaker).
 	EvalFailures int32 `json:"evalFailures,omitempty"`
 
 	// ModelFilesDigest is the root digest ("sha256:<hex>") of the model files

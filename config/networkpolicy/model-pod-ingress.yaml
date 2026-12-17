@@ -1,4 +1,4 @@
-# Restricts who can connect to model-serving pods (spec §5 Spoofing).
+# Restricts who can connect to model-serving pods.
 #
 # Without this, any pod in the cluster can call a model pod's IP directly,
 # bypassing the proxy and with it tenant identity checks, request tagging and

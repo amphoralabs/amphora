@@ -49,7 +49,7 @@ var nodeLabelsChanged = predicate.Funcs{
 
 // deploymentsForNode maps a Node event to the ModelDeployments it can affect:
 //   - every deployment with a live pod on that node, so a node relabeled out of
-//     a deployment's allowedRegions is evicted promptly (§4.3) instead of on
+//     a deployment's allowedRegions is evicted promptly instead of on
 //     some unrelated later event;
 //   - every Pending deployment, so new or relabeled capacity is used without
 //     waiting for the pendingRequeueInterval poll.

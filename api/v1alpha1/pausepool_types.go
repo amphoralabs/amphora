@@ -23,22 +23,19 @@ import (
 
 // PausePoolSpec defines the desired state of a pre-provisioned pause-pod pool
 // +kubebuilder:validation:XValidation:rule="has(self.resources) == has(oldSelf.resources) && (!has(self.resources) || self.resources == oldSelf.resources)",message="resources are immutable; delete and recreate to change them"
-// for a single (node, tenancyClass, gpuSlice) tuple. See Technical
-// Specification §3.2/§10 (pause-pod hijack) and
-// https://github.com/ramin-fazli/amphora/issues/12 for the design this
-// implements. A PausePool only maintains idle placeholder pods; hijacking one
-// onto a scheduled ModelDeployment is a separate, not-yet-implemented step.
+// for a single (node, tenancyClass, gpuSlice) tuple. A PausePool only
+// maintains idle placeholder pods; the ModelDeployment controller hijacks one
+// when it places a matching deployment on that node.
 type PausePoolSpec struct {
 	// NodeName pins this pool to a single Kubernetes node. Pause pods are
 	// pre-bound via the pod's spec.nodeName (skipping the kube-scheduler),
-	// so a future hijack only has to patch an already-running pod in place —
-	// this is what makes §10's T=35ms→70ms hijack timing achievable.
+	// so a hijack only has to patch an already-running pod in place.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	NodeName string `json:"nodeName"`
 
 	// TenancyClass gates which packing modes/co-location rules apply to pods
-	// drawn from this pool (§4). Immutable post-creation, for the same
+	// drawn from this pool. Immutable post-creation, for the same
 	// reason ModelDeployment.Spec.TenancyClass is: changing isolation
 	// guarantees on a pool that may already have hijacked (live) pods
 	// requires deleting and recreating it.
@@ -50,7 +47,7 @@ type PausePoolSpec struct {
 	// for a dedicated whole GPU, "timeslice" for a logical time-sliced share
 	// (no guaranteed VRAM/fault isolation), or a MIG profile (e.g.
 	// "1g.10gb", same naming convention as ModelDeployment.Spec.GPUFraction)
-	// for a hardware-isolated slice. Validated against the §4 isolation
+	// for a hardware-isolated slice. Validated against the isolation
 	// matrix for the declared tenancyClass — e.g. RegulatedMultiTenant
 	// requires a MIG profile; "full"/"timeslice" are rejected.
 	// +kubebuilder:validation:Required
@@ -59,15 +56,15 @@ type PausePoolSpec struct {
 
 	// TargetSize is the number of idle pause pods to keep warm for this
 	// tuple. A fixed, operator-set number for now — predictive/autoscaled
-	// sizing is explicitly out of scope (Phase 4 "predictive pre-warming").
+	// sizing is not supported.
 	// +kubebuilder:validation:Minimum=0
 	// +kubebuilder:default=1
 	TargetSize int32 `json:"targetSize,omitempty"`
 
 	// PauseImage is the placeholder container image idle pause pods run
-	// before being hijacked. The real serving image, nvidia container
-	// runtime, and env primitives are injected at hijack time (§10 T=70ms),
-	// not at pool-fill time — this image is never expected to serve traffic.
+	// before being hijacked. Hijack swaps in the real serving image; the
+	// RuntimeClass and env shape are fixed at pool-fill time, because a
+	// running pod cannot change them. This image never serves traffic.
 	// +kubebuilder:default="registry.k8s.io/pause:3.9"
 	PauseImage string `json:"pauseImage,omitempty"`
 
@@ -96,7 +93,7 @@ type PausePoolStatus struct {
 
 	// Conditions surfaces pool health, e.g. a "Ready" condition that is
 	// False with reason InvalidSpec when the declared tenancyClass/gpuSlice
-	// combination violates the §4 isolation matrix, or reason
+	// combination violates the isolation matrix, or reason
 	// CapacityUnavailable when pod creation is failing.
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }

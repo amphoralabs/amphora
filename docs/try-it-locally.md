@@ -39,8 +39,8 @@ EOF
 The admission webhook refuses it and says why:
 
 ```
-admission webhook "vmodeldeployment.kb.io" denied the request: spec.gpuFraction is required for RegulatedMultiTenant: it is MIG-only (§4)
-spec.allowedRegions is required for RegulatedMultiTenant (§4.3 residency)
+admission webhook "vmodeldeployment.kb.io" denied the request: spec.gpuFraction is required for RegulatedMultiTenant: it is MIG-only
+spec.allowedRegions is required for RegulatedMultiTenant: it must declare where it may run
 ```
 
 ## 2. A model goes live only after passing its test

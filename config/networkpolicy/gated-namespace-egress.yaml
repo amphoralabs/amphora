@@ -1,6 +1,6 @@
 # Blocks all outbound connections from every pod in a namespace under the pod
 # gate (amphora.amphora.sh/gate=enforce), for model servers Amphora does not
-# run (spec §5 Information disclosure). The same reasoning as
+# run. The same reasoning as
 # model-pod-egress.yaml applies: serving needs no outbound connections, and
 # replies to inbound ones are still allowed.
 #

@@ -52,7 +52,7 @@ const pendingRequeueInterval = 30 * time.Second
 const requeueShortly = time.Second
 
 // Phases recorded in ModelDeploymentStatus.Phase. The field's doc comment
-// lists phases as non-exhaustive examples; see Technical Specification §3.2.
+// lists phases as non-exhaustive examples.
 const (
 	// PhaseScheduled means the Packing Scheduler assigned this deployment a
 	// node and packing mode; pod assignment (hijack or cold-create) has not
@@ -60,10 +60,9 @@ const (
 	PhaseScheduled = "Scheduled"
 	// PhaseWarming means a pod was assigned (hijacked from a matching
 	// PausePool, or cold-created if none had an idle pod) and
-	// status.activePod is set. This does not yet mean
-	// traffic is flowing: the eval gate (§3.2.1, not yet implemented) and
-	// the Proxy's warm-target registration (also not yet wired) both still
-	// have to happen before a deployment is genuinely "Serving".
+	// status.activePod is set. This does not yet mean traffic is flowing:
+	// the pod still has to pass the eval gate before the deployment is
+	// "Serving" and the proxy routes to it.
 	PhaseWarming = "Warming"
 	// PhaseServing means the pod passed the eval gate; traffic may flip.
 	PhaseServing = "Serving"
@@ -76,7 +75,7 @@ const (
 	// PhasePending means no node currently has capacity; the controller
 	// retries on pendingRequeueInterval.
 	PhasePending = "Pending"
-	// PhaseRejected means the request violates the §4 tenancy matrix or is
+	// PhaseRejected means the request violates the tenancy matrix or is
 	// otherwise invalid; retrying without a spec change won't help, so the
 	// controller does not requeue.
 	PhaseRejected = "Rejected"
@@ -87,11 +86,11 @@ type ModelDeploymentReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
 
-	// Scheduler is the Packing Scheduler (§3.3) this reconciler places
+	// Scheduler is the Packing Scheduler this reconciler places
 	// ModelDeployments onto. Required.
 	Scheduler *scheduler.Scheduler
 
-	// EvalProber runs the eval gate's probe (§3.2.1). Required: the gate
+	// EvalProber runs the eval gate's probe. Required: the gate
 	// fails closed, so a missing prober is an error, never a silent pass.
 	EvalProber EvalProber
 
@@ -127,7 +126,7 @@ type ModelDeploymentReconciler struct {
 	Audit DecisionRecorder
 
 	// PodTLS, when enabled, adds the TLS sidecar to cold-created pods and
-	// switches the endpoint and gate probes to https (spec §5).
+	// switches the endpoint and gate probes to https.
 	PodTLS *PodTLSConfig
 
 	// Traffic reads the Proxy's request counts, which a rollout
@@ -153,14 +152,14 @@ type ModelDeploymentReconciler struct {
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
 
 // Reconcile drives a ModelDeployment towards a Packing Scheduler placement:
-// it discovers GPU node capacity (§3.3), asks the scheduler to place the
-// model per its declared tenancy class (§4), then hijacks an idle pod from
-// a matching PausePool (same node/tenancyClass/packing mode, §10) onto this
+// it discovers GPU node capacity, asks the scheduler to place the
+// model per its declared tenancy class, then hijacks an idle pod from
+// a matching PausePool (same node/tenancyClass/packing mode) onto this
 // deployment, recording the outcome on status. When no PausePool has an idle
 // pod it falls back to cold-creating a pod (slower; counted by
-// amphora_controller_cold_create_fallbacks_total). PausePool lookup is scoped to the ModelDeployment's own namespace (the
-// cross-namespace/tenant pool-sharing boundary from issue #12 is
-// unresolved, so this is deliberately conservative rather than guessed at).
+// amphora_controller_cold_create_fallbacks_total). PausePool lookup is scoped to
+// the ModelDeployment's own namespace (a pod
+// cannot change namespace, so pools are never shared across tenants).
 func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
@@ -218,7 +217,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	// The scheduler is in memory: after a controller restart it has no record
 	// of deployments whose pods are still running. Re-adopt them where they
 	// actually are rather than re-placing, which could choose another node and
-	// let a second workload share a node with a live SingleTenant pod (§4).
+	// let a second workload share a node with a live SingleTenant pod.
 	if _, placed := r.Scheduler.Placement(model); !placed {
 		observed, obsErr := r.observedNode(ctx, &md)
 		if obsErr != nil {
@@ -355,7 +354,7 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&amphorav1alpha1.ModelDeployment{}).
 		Owns(&corev1.Pod{}).
 		// Node label changes (region, GPU capacity) must re-check the
-		// deployments on that node promptly: residency (§4.3) is enforced on
+		// deployments on that node promptly: residency is enforced on
 		// reconcile, and nothing else triggers one for a healthy Serving
 		// deployment.
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(r.deploymentsForNode),
@@ -395,7 +394,7 @@ func (r *ModelDeploymentReconciler) observedCandidateNode(ctx context.Context, m
 }
 
 // evictAndReplace handles a deployment whose live placement can no longer be
-// kept: it is outside its allowedRegions (§4.3: the spec changed or the node
+// kept: it is outside its allowedRegions (the spec changed or the node
 // was relabeled), or it cannot be re-adopted at the node its pod occupies
 // after a restart. The placement is released and the pod deleted so nothing
 // keeps running somewhere the rules forbid, then the deployment is re-placed
@@ -457,7 +456,7 @@ func placementRequestFor(md *amphorav1alpha1.ModelDeployment) (scheduler.Placeme
 // taking over) it is empty while pods keep running. Restoring a deployment
 // only when it itself reconciles left a window in which a NEW deployment,
 // reconciled first, could be placed on a node a running SingleTenant one
-// occupies (§4). Doing the whole rebuild up front, before any placement
+// occupies. Doing the whole rebuild up front, before any placement
 // decision, makes reconcile order irrelevant.
 //
 // A deployment that cannot be restored (its node no longer fits, or is not a
