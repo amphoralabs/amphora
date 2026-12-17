@@ -74,6 +74,41 @@ func TestSidecarIsLockedDownAndForwardsToTheModelPort(t *testing.T) {
 	}
 }
 
+func TestSidecarLetsGatewaysInUnderTheTenantCheck(t *testing.T) {
+	if args := (&PodTLSConfig{SidecarImage: tlsSidecar}).sidecar(9000).Args; slices.ContainsFunc(args,
+		func(a string) bool { return strings.HasPrefix(a, "-allowed-clients") }) {
+		t.Errorf("without gateways the sidecar keeps its defaults: %v", args)
+	}
+	args := (&PodTLSConfig{SidecarImage: tlsSidecar, GatewayClients: []string{"gw-1", "gw-2"}}).sidecar(9000).Args
+	for _, want := range []string{
+		"-allowed-clients=amphora-proxy,gw-1,gw-2,amphora-controller",
+		// The controller stays exempt; the gateways get the proxy's check.
+		"-tenant-checked-clients=amphora-proxy,gw-1,gw-2",
+		"-tenant-namespace=$(POD_NAMESPACE)",
+	} {
+		if !slices.Contains(args, want) {
+			t.Errorf("sidecar args %v lack %q", args, want)
+		}
+	}
+}
+
+func TestParseGatewayClients(t *testing.T) {
+	got, err := ParseGatewayClients(" gw-1, ,gw-2 ")
+	if err != nil || !slices.Equal(got, []string{"gw-1", "gw-2"}) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := ParseGatewayClients(""); err != nil || got != nil {
+		t.Fatalf("empty: %v, %v", got, err)
+	}
+	// Sharing the controller's name would put its own checks under the
+	// tenant check, or exempt the gateway; the proxy's is already listed.
+	for _, bad := range []string{"amphora-controller", "gw,amphora-proxy", "a b", "a=b"} {
+		if _, err := ParseGatewayClients(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
 func TestPoolPodsOnlyGetTheSidecarWhenEnabled(t *testing.T) {
 	pool := &amphorav1alpha1.PausePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: tlsNS},

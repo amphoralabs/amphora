@@ -64,6 +64,10 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 proxy, give it `-tls-cert`, `-tls-key` and `-tls-client-ca`; the tenant is then taken from the client
 certificate's common name.
 
+**Optional: behind an inference gateway.** To keep an existing Envoy-based inference gateway in front,
+run the proxy with `-ext-authz` as the gateway's external authorization service and give the manager
+`--pod-tls-gateway-clients`; see [Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in).
+
 **Optional: require signed model images.** Sign each model image by digest with cosign v3.1 or newer
 (tested with v3.1.6) and give the manager the public key:
 

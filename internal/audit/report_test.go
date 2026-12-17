@@ -73,6 +73,8 @@ func recordActivity(t *testing.T, priv ed25519.PrivateKey) DirStore {
 			Details: map[string]string{DetailTenantSource: "certificate"}},
 		{Kind: KindAccess, Subject: testSubject, Actor: teamA, Decision: decisionAllow,
 			Details: map[string]string{DetailTenantSource: "asserted"}},
+		{Kind: KindAccess, Subject: testSubject, Actor: teamA, Decision: decisionAllow,
+			Details: map[string]string{DetailTenantSource: TenantSourceGatewayCertificate, DetailGateway: "gw"}},
 		{Kind: KindAccess, Subject: testSubject, Actor: "team-b", Decision: decisionDeny, Reason: "forbidden"},
 		{Kind: KindPodAdmission, Subject: gatedPod, Decision: decisionAllow},
 		{Kind: KindPodAdmission, Subject: "team-a/rogue", Decision: decisionDeny, Reason: "ImageUnverified",
@@ -104,8 +106,8 @@ func buildReport(t *testing.T, store Store, pub ed25519.PublicKey, scope ReportS
 func TestReportSummarisesTheRecord(t *testing.T) {
 	priv, pub := newKey(t)
 	r := buildReport(t, recordActivity(t, priv), pub, ReportScope{})
-	if !r.Verified || r.Entries != 14 {
-		t.Fatalf("verified=%v entries=%d, want a verified record of 14 entries", r.Verified, r.Entries)
+	if !r.Verified || r.Entries != 15 {
+		t.Fatalf("verified=%v entries=%d, want a verified record of 15 entries", r.Verified, r.Entries)
 	}
 	if len(r.Deployments) != 2 || r.Deployments[0].Deployment != testSubject {
 		t.Fatalf("deployments %+v", r.Deployments)
@@ -137,7 +139,7 @@ func TestReportSummarisesTheRecord(t *testing.T) {
 		t.Fatalf("access %+v", r.Access)
 	}
 	a := r.Access[0]
-	if a.Allowed != 2 || a.Denied["forbidden"] != 1 || strings.Join(a.Tenants, ",") != teamA ||
+	if a.Allowed != 3 || a.Denied["forbidden"] != 1 || strings.Join(a.Tenants, ",") != teamA ||
 		a.AssertedTenant != 1 {
 		t.Errorf("access %+v", a)
 	}

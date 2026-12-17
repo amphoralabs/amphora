@@ -1,0 +1,159 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package proxy
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// The access check as an inference gateway's external authorization service
+// (Envoy's HTTP ext_authz protocol). The gateway sends each request's headers
+// and body here before routing it; 200 lets it through, with the tenant and
+// model headers to add upstream, and anything else is returned to the client.
+// Nothing is forwarded.
+//
+// The tenant is the client certificate the gateway verified, passed on in
+// X-Forwarded-Client-Cert. That header is believed only from a caller that
+// itself presents one of the gateway certificates (Config.ExtAuthzGateways)
+// over mutual TLS: anyone else could write it.
+
+const (
+	// XFCCHeader carries the client certificate the gateway verified. The
+	// gateway must replace any value the client sent (Envoy: SANITIZE_SET).
+	XFCCHeader = "X-Forwarded-Client-Cert"
+	// extAuthzMaxBody bounds how much of a request body is read for the model name.
+	extAuthzMaxBody = 1 << 20
+
+	pathUnauthenticated = "unauthenticated"
+	pathForbidden       = "forbidden"
+	reasonNotGateway    = "not_gateway"
+	reasonMissingModel  = "missing_model"
+)
+
+// ExtAuthz returns the handler answering a gateway's authorization checks.
+// Config.ExtAuthzGateways must be set and the listener must verify client
+// certificates (ServerTLSConfig with a client CA); otherwise every check is
+// refused.
+func (h *Handler) ExtAuthz() http.Handler {
+	return http.HandlerFunc(h.serveExtAuthz)
+}
+
+func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
+	gateway, ok := clientIdentity(r)
+	if !ok {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnauthenticated).Inc()
+		h.deny(w, r, "", "", pathUnauthenticated, http.StatusUnauthorized, "a verified client certificate is required")
+		return
+	}
+	if !slices.Contains(h.cfg.ExtAuthzGateways, gateway) {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, reasonNotGateway).Inc()
+		h.deny(w, r, "", "", reasonNotGateway, http.StatusForbidden, "forbidden")
+		return
+	}
+	tenant, ok := xfccTenant(r.Header.Values(XFCCHeader))
+	if !ok {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnauthenticated).Inc()
+		h.deny(w, r, "", "", pathUnauthenticated, http.StatusUnauthorized, "a verified client certificate is required")
+		return
+	}
+	name, ok := bodyModel(r.Body)
+	if !ok {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, reasonMissingModel).Inc()
+		h.deny(w, r, "", tenant, reasonMissingModel, http.StatusBadRequest, "missing or invalid model")
+		return
+	}
+	// A caller names only its own models: the key is always in its namespace,
+	// so another tenant's model gets the same answer as one that does not exist.
+	model := tenant + "/" + name
+	if h.registry.KnownTracking() && !h.registry.Synced() {
+		w.Header().Set("Retry-After", "1")
+		h.requestsTotal.WithLabelValues(deniedModelLabel, "starting").Inc()
+		h.deny(w, r, model, tenant, "starting", http.StatusServiceUnavailable, "still loading the model list")
+		return
+	}
+	if _, warm := h.registry.Warm(model); !warm {
+		// Cold and unknown look alike: the gateway cannot wait for a model
+		// that is not serving, and telling them apart would reveal names.
+		h.requestsTotal.WithLabelValues(deniedModelLabel, pathForbidden).Inc()
+		h.deny(w, r, model, tenant, pathForbidden, http.StatusForbidden, "forbidden")
+		return
+	}
+	if !h.admit(w, r, model, tenant, "gateway") {
+		return
+	}
+	h.requestsTotal.WithLabelValues(model, "gateway").Inc()
+	w.Header().Set(TenantHeader, tenant)
+	w.Header().Set(ModelHeader, model)
+	w.WriteHeader(http.StatusOK)
+}
+
+// bodyModel reads the OpenAI-style "model" field of a request body. A name
+// with a slash is refused: the namespace always comes from the certificate.
+func bodyModel(body io.Reader) (string, bool) {
+	var req struct {
+		Model string `json:"model"`
+	}
+	if err := json.NewDecoder(io.LimitReader(body, extAuthzMaxBody)).Decode(&req); err != nil {
+		return "", false
+	}
+	return req.Model, len(validation.IsDNS1123Subdomain(req.Model)) == 0
+}
+
+// xfccTenant returns the tenant named by the X-Forwarded-Client-Cert value
+// the gateway set: the common name of the one certificate it holds (Envoy
+// SANITIZE_SET), for example
+//
+//	By=spiffe://...;Hash=...;Subject="CN=team-a,O=example";URI=
+//
+// Anything else is refused rather than guessed at: more than one header or
+// element, no subject, escaped characters in the subject, more than one
+// common name, or a name that is not a namespace name.
+func xfccTenant(values []string) (string, bool) {
+	if len(values) != 1 {
+		return "", false
+	}
+	xfcc := values[0]
+	if strings.Contains(xfcc, ",By=") || strings.Contains(xfcc, ",Hash=") {
+		return "", false // several elements: forwarded through several proxies
+	}
+	_, rest, ok := strings.Cut(xfcc, `Subject="`)
+	if !ok {
+		return "", false
+	}
+	subject, _, ok := strings.Cut(rest, `"`)
+	if !ok || strings.Contains(subject, `\`) {
+		return "", false
+	}
+	var cn string
+	for rdn := range strings.SplitSeq(subject, ",") {
+		v, ok := strings.CutPrefix(strings.TrimSpace(rdn), "CN=")
+		if !ok {
+			continue
+		}
+		if cn != "" {
+			return "", false
+		}
+		cn = v
+	}
+	return cn, cn != "" && len(validation.IsDNS1123Label(cn)) == 0
+}

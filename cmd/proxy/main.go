@@ -26,11 +26,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -53,6 +55,8 @@ func main() {
 		readHeaderTimeout time.Duration
 		syncFromCluster   bool
 		enableAdmin       bool
+		extAuthz          bool
+		extAuthzGateways  string
 		tlsCert           string
 		tlsKey            string
 		tlsClientCA       string
@@ -90,6 +94,12 @@ func main() {
 		"client certificate presented to model pods fronted by the TLS sidecar (re-read on change)")
 	flag.StringVar(&upstreamKey, "upstream-client-key", "", "private key for -upstream-client-cert")
 	flag.StringVar(&upstreamCA, "upstream-ca", "", "CA bundle model-pod serving certificates must chain to")
+	flag.BoolVar(&extAuthz, "ext-authz", false,
+		"answer an inference gateway's external authorization checks (Envoy HTTP ext_authz) instead of "+
+			"forwarding requests: the tenant is the client certificate the gateway passes on in "+
+			"X-Forwarded-Client-Cert. Requires -tls-client-ca and -ext-authz-gateways")
+	flag.StringVar(&extAuthzGateways, "ext-authz-gateways", "",
+		"comma-separated client-certificate common names of the gateways allowed to ask (-ext-authz)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -104,6 +114,12 @@ func main() {
 	}
 	if tlsClientCA != "" && tlsCert == "" {
 		logger.Error("-tls-client-ca requires -tls-cert and -tls-key: client identity is only meaningful over TLS")
+		os.Exit(1)
+	}
+
+	gateways, err := gatewayNames(extAuthz, extAuthzGateways, tlsClientCA)
+	if err != nil {
+		logger.Error(err.Error())
 		os.Exit(1)
 	}
 
@@ -148,12 +164,14 @@ func main() {
 		Audit:                 accessRecorder,
 		AuditMaxUnwritten:     auditMaxUnwritten,
 		AuditFailOpen:         auditFailOpen,
+		ExtAuthzGateways:      gateways,
 	}, registerer, logger)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry))
 	mux.Handle("/metrics", promhttp.HandlerFor(registerer, promhttp.HandlerOpts{}))
 	if enableAdmin {
 		// Unauthenticated and on the public listener: anyone reaching it can
@@ -162,7 +180,7 @@ func main() {
 		mux.HandleFunc("/admin/warm", adminWarmHandler(registry, logger))
 		mux.HandleFunc("/admin/cold", adminColdHandler(registry, logger))
 	}
-	mux.Handle("/", handler)
+	mux.Handle("/", requestHandler(handler, gateways, logger))
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -255,6 +273,55 @@ func main() {
 
 // auditFlushInterval is how often queued audit entries are written.
 const auditFlushInterval = 2 * time.Second
+
+// gatewayNames checks the gateway-mode flags and returns the gateway names.
+func gatewayNames(extAuthz bool, csv, tlsClientCA string) ([]string, error) {
+	if !extAuthz {
+		if csv != "" {
+			return nil, errors.New("-ext-authz-gateways is only used with -ext-authz")
+		}
+		return nil, nil
+	}
+	names := splitNames(csv)
+	if tlsClientCA == "" || len(names) == 0 {
+		return nil, errors.New("-ext-authz requires -tls-client-ca and -ext-authz-gateways: the tenant is " +
+			"believed only from a gateway that authenticates with a client certificate")
+	}
+	return names, nil
+}
+
+// requestHandler is what answers inference traffic: the proxy itself, or, in
+// gateway mode (gateways set), the gateway's authorization check.
+func requestHandler(handler *proxy.Handler, gateways []string, logger *slog.Logger) http.Handler {
+	if len(gateways) == 0 {
+		return handler
+	}
+	logger.Info("answering gateway authorization checks; nothing is forwarded", "gateways", gateways)
+	return handler.ExtAuthz()
+}
+
+// readyHandler reports ready once the model list is loaded: before that every
+// request would be refused as "starting".
+func readyHandler(syncFromCluster bool, registry *proxy.Registry) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		if syncFromCluster && !registry.Synced() {
+			http.Error(w, "loading the model list", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+}
+
+// splitNames splits a comma-separated list, dropping empty entries.
+func splitNames(s string) []string {
+	var names []string
+	for n := range strings.SplitSeq(s, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	return names
+}
 
 // warmRequest is the /admin/warm request body.
 type warmRequest struct {
