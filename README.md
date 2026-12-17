@@ -23,7 +23,7 @@ where models ran, who used them and what was released.
 
 | Check | What it stops | How |
 |---|---|---|
-| **Load** | A tampered or unknown model going live | Container images must carry a valid signature and are pinned to their digest; model files on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts. |
+| **Load** | A tampered or unknown model going live | Container images must carry a valid signature and are pinned to their digest; model files on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts, whether you signed them with your own key, their publisher signed them with a certificate (as NVIDIA does for NGC models), or they were signed keylessly with Sigstore. |
 | **Connect** | A model server sending data out, or loading unverified weights at run time | Shipped network policies block all outbound traffic from model pods and allow inbound traffic only from Amphora (needs a CNI that enforces them). |
 | **Access** | One team or customer reaching another's model | Callers identify with a client certificate at the proxy and reach only their own namespace's models. Tenancy classes decide which models may share a node or a GPU, down to hardware-isolated MIG slices. |
 | **Location** | A model running outside the regions it is allowed in | Models are placed only on nodes in their allowed regions; one that drifts out of region is stopped and moved. |
@@ -33,7 +33,8 @@ where models ran, who used them and what was released.
 hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report,
 independently of the components that wrote it.
 
-Some checks are switched on by configuration: signatures need your public keys, caller certificates
+Some checks are switched on by configuration: signatures need the signers you trust (public keys, a
+CA such as NVIDIA's, or a Sigstore identity), caller certificates
 need a client CA, the network policies are applied per tenant namespace, and the record needs a signing
 key and a bucket. Placement, tenancy and the release checks work out of the box.
 
