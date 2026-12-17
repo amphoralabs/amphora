@@ -279,7 +279,7 @@ spec:
                   signaturePath:
                     description: |-
                       SignaturePath is the signature file inside the volume, relative to its
-                      root, as written by `model_signing sign key`. It must be outside Path.
+                      root, as written by `model_signing sign`. It must be outside Path.
                     maxLength: 1024
                     minLength: 1
                     type: string

@@ -135,3 +135,55 @@ func TestRunKeyFromEnvAndTerminationLog(t *testing.T) {
 		t.Fatalf("both key flags: exit %d, want %d", code, exitError)
 	}
 }
+
+// TestRunPolicyFromEnv uses the reference tool's certificate signature and
+// the JSON policy the manager hands to the verification step.
+func TestRunPolicyFromEnv(t *testing.T) {
+	const env = "MODELVERIFY_TEST_POLICY"
+	ref := "../../internal/modelverify/testdata/reference"
+	root, err := os.ReadFile(filepath.Join(ref, "ca-cert.pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{flagModelDir, filepath.Join(ref, "certificate"), flagSig,
+		filepath.Join(ref, "certificate", "model.sig"), "-policy-env", env}
+
+	for _, tc := range []struct {
+		name     string
+		policy   string
+		wantCode int
+	}{
+		{"certificate root", mustJSON(t, map[string]any{"certificateRoots": string(root)}), exitVerified},
+		{"key only", mustJSON(t, map[string]any{"publicKeys": []string{string(ms.NewKey(t).PublicPEM)}}),
+			exitRefused},
+		{"unknown field", `{"certificateRoot": "x"}`, exitError},
+		{"no signer", `{}`, exitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(env, tc.policy)
+			var stdout, stderr bytes.Buffer
+			if code := run(context.Background(), args, &stdout, &stderr); code != tc.wantCode {
+				t.Fatalf("exit %d, want %d; stderr: %s", code, tc.wantCode, stderr.String())
+			}
+			if tc.wantCode != exitVerified {
+				return
+			}
+			var rep report
+			if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil {
+				t.Fatal(err)
+			}
+			if rep.Signer != "certificate CN=intermediate-ca" {
+				t.Fatalf("report %+v does not name the signer", rep)
+			}
+		})
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

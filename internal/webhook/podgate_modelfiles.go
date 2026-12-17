@@ -132,7 +132,7 @@ func (g *PodGate) checkModelFiles(ns *corev1.Namespace, pod *corev1.Pod) []denia
 	}
 	if g.ModelVerify == nil {
 		return []denial{{reasonModelVerifyOff, errors.New(
-			"the pod declares model files but the manager has no model signing key, so they cannot be verified")}}
+			"the pod declares model files but the manager trusts no model signer, so they cannot be verified")}}
 	}
 	if err := mf.valid(pod); err != nil {
 		return []denial{{reasonModelFilesInvalid, fmt.Errorf("model files: %w", err)}}

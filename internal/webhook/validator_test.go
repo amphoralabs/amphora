@@ -352,7 +352,7 @@ func TestModelDeploymentModelFiles(t *testing.T) {
 	}
 	// Fail closed: files that could never be verified are refused up front.
 	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(good)); err == nil ||
-		!strings.Contains(err.Error(), "no model signing key") {
+		!strings.Contains(err.Error(), "trusts no model signer") {
 		t.Errorf("modelFiles admitted without a model signing key (err=%v)", err)
 	}
 	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(nil)); err != nil {

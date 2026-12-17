@@ -27,6 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/ramin-fazli/amphora/internal/modelverify"
 )
 
 const (
@@ -42,7 +43,8 @@ const (
 )
 
 func withModelVerify(f gateFixture) gateFixture {
-	f.gate.ModelVerify = &controller.ModelVerifyConfig{Image: verifierImage, PublicKeyPEM: "public key"}
+	f.gate.ModelVerify = &controller.ModelVerifyConfig{Image: verifierImage,
+		Policy: modelverify.Policy{PublicKeys: []string{"public key"}}}
 	return f
 }
 
@@ -114,7 +116,7 @@ func TestPodGateModelFilesFailClosed(t *testing.T) {
 		off           bool
 		reason, want  string
 	}{
-		{name: "verification not configured", off: true, reason: reasonModelVerifyOff, want: "no model signing key"},
+		{name: "verification not configured", off: true, reason: reasonModelVerifyOff, want: "trusts no model signer"},
 		{name: "incomplete declaration", before: func(p *corev1.Pod) { delete(p.Annotations, ModelSignatureAnnotation) },
 			reason: reasonModelFilesInvalid, want: ModelSignatureAnnotation},
 		{name: "signature inside the model directory",

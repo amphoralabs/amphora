@@ -67,9 +67,13 @@ What Amphora does not do, or does only partly, today.
   the proxy. For model files it checks what a pod declares and that nothing in the pod can change those
   files after the check; which files the server actually loads is its own configuration, and a volume
   that something outside the pod can write to (a shared claim, NFS) can change after the check.
-- **Model file verification limits.** One ECDSA public key is trusted; signatures made with a
-  certificate or keylessly (Sigstore), the `blake3` and sharded serializations, and the pre-1.0 format
-  are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the
+- **Model file verification limits.** At most one public key, one set of CA certificates and one
+  keyless identity (or identity pattern) are trusted. Certificate signatures are not checked for
+  revocation and have no transparency log (as in the reference tool), so a leaked signing key stays
+  trusted until its CA is removed from `--model-signing-certificate-roots`. The Sigstore trusted root is a
+  file: it is not refreshed automatically. Signing keys and certificates must be ECDSA. `allow_symlinks`
+  written as the string `"false"` (as NGC does) is read as false, where the reference tool allows
+  symlinks. The `blake3` and sharded serializations and the pre-1.0 format are refused. Files are checked once, when the pod starts: the volume is mounted read-only in the
   pod, but another workload that can write to the same volume could change files afterwards, so give
   only the publishing process write access. Serving pods are bound to a node directly (no scheduler),
   so the claim must already be bound and reachable from that node (for example a ReadOnlyMany or

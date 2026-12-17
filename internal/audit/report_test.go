@@ -219,3 +219,16 @@ func TestReportOrdersEventsByTime(t *testing.T) {
 		t.Errorf("order %v %v %v", evs[0].Time, evs[1].Time, evs[2].Time)
 	}
 }
+
+func TestModelFilesSummaryNamesSigner(t *testing.T) {
+	e := Entry{Event: Event{Kind: KindModelFilesVerification, Decision: decisionPass,
+		Details: map[string]string{DetailModelFilesDigest: "sha256:x"}}}
+	if got := modelFilesSummary(e); got != "model files sha256:x" {
+		t.Fatalf("without signer: %q", got)
+	}
+	e.Details[DetailModelSigner] = "keyless ci@example.com (https://issuer.example)"
+	if got, want := modelFilesSummary(e), "model files sha256:x, signed by keyless ci@example.com "+
+		"(https://issuer.example)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

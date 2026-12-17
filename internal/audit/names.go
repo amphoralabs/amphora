@@ -50,6 +50,7 @@ const (
 	DetailCandidate        = "candidate"
 	DetailQuality          = "quality"
 	DetailModelFilesDigest = "modelFilesDigest"
+	DetailModelSigner      = "modelSigner"
 	DetailChecker          = "checker"
 	DetailCheckerSummary   = "checkerSummary"
 	DetailMessage          = "message"
