@@ -57,10 +57,8 @@ const (
 )
 
 // PausePoolReconciler maintains a fixed-size pool of idle, pre-bound pause
-// pods per PausePool (Technical Specification §3.2/§10, issue #12). It does
-// not perform pause-pod hijack (patching a pool pod onto a scheduled
-// ModelDeployment) — that is a separate, not-yet-implemented step that
-// depends on resolving issue #12's eval-gate-rollback open question first.
+// pods per PausePool. It does not perform the hijack (patching a pool pod
+// onto a scheduled ModelDeployment); the ModelDeployment reconciler does.
 type PausePoolReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
@@ -78,7 +76,7 @@ type PausePoolReconciler struct {
 
 // Reconcile drives a PausePool's live pod count towards spec.TargetSize:
 // it validates the declared tenancyClass/gpuSlice combination against the
-// target node and the §4 isolation matrix, then creates or deletes idle
+// target node and the isolation matrix, then creates or deletes idle
 // pause pods (pre-bound to spec.nodeName, skipping the kube-scheduler) to
 // close the gap, recording the outcome on status.
 func (r *PausePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -159,18 +157,18 @@ func activePods(pods []corev1.Pod) []corev1.Pod {
 }
 
 // validateSpec enforces defense-in-depth checks independent of the
-// admission webhook (not yet implemented, §3.2): the target node must exist
+// admission webhook: the target node must exist
 // and, if gpuSlice implies MIG, must be MIG-capable (mirrors the node
 // labels internal/controller/gpu_capacity.go already uses for the Packing
 // Scheduler's node discovery); and the tenancyClass/gpuSlice combination
-// must satisfy the §4 isolation matrix, reusing the Packing Scheduler's own
+// must satisfy the isolation matrix, reusing the Packing Scheduler's own
 // rules (internal/scheduler.ValidatePackingMode) rather than duplicating them.
 func (r *PausePoolReconciler) validateSpec(ctx context.Context, pool *amphorav1alpha1.PausePool) error {
 	requestedMode, err := GPUSliceToPackingMode(pool.Spec.GPUSlice)
 	if err != nil {
 		return err
 	}
-	// resolvedMode is what the §4 matrix actually requires, which may be
+	// resolvedMode is what the matrix actually requires, which may be
 	// stricter than requestedMode (e.g. RegulatedMultiTenant always
 	// resolves to MIG even from an empty/"full" request) — capability
 	// checks below must use this, not requestedMode.

@@ -1,7 +1,6 @@
 # Cold-start concurrency benchmark
 
-Implements the Phase 1 benchmark required by Technical Specification v3
-§3.4.1: measure the concurrent-load contention-degradation factor `f(N)`
+Measures the concurrent-load contention-degradation factor `f(N)`
 for N ∈ {1, 4, 8, 16} simultaneous cold starts, rather than publishing only
 a single-request best case.
 
@@ -18,17 +17,16 @@ exactly what this harness measures.
 - **The storage-layer term only**: sequential-read throughput of N
   same-sized synthetic "model shard" files, read concurrently from local
   storage, standing in for N models/tenants cold-starting simultaneously
-  and contending for the same NVMe queue depth / PCIe lanes (§3.4).
+  and contending for the same NVMe queue depth / PCIe lanes.
 - `f(N)` is computed as `median(stream duration at N) / median(stream
-  duration at N=1)` — the ratio the spec's formula reduces to, since
+  duration at N=1)` — the ratio the formula above reduces to, since
   `throughput = modelSize / duration`.
 
 ## What this harness does **not** measure
 
 - **GPU/VRAM copy time** or **t_scheduling** (pod hijack, nvidia-runtime
-  injection) — those require real GPU hardware and the Controller's
-  reconcile/hijack logic, neither of which exist yet (see repo
-  `STATUS.md`). The published `f(N)` here is a lower bound on the full
+  injection) — those require real GPU hardware and are not part of this
+  harness. The published `f(N)` here is a lower bound on the full
   `t_load(N)` curve, not the complete number.
 - Real Safetensors model files — synthetic pseudo-random-content files of
   the same byte size are used, since only sequential-read volume and
@@ -62,9 +60,9 @@ Flags (`go run ./cmd/coldstart-bench -h` for the full list):
 If you have root, an equivalent (and for some filesystems more
 representative) alternative to `-o-direct` is to drop caches between runs
 (`sync && echo 3 | sudo tee /proc/sys/vm/drop_caches`) and omit
-`-o-direct` to use the production mmap-based read path instead.
+`-o-direct` to use the mmap-based read path instead.
 
-## ⚠️ Sandbox validation run — not the Phase 1 reference-hardware publication
+## ⚠️ Sandbox validation run — not a reference-hardware result
 
 [`sample-results.sandbox.json`](./sample-results.sandbox.json) is a real
 (not fabricated) run of this harness against this development sandbox's
@@ -78,20 +76,17 @@ local NVMe-backed volume (`-model-size-gb 1 -concurrency 1,4,8,16
 | 8  | 1.643 | 0.61 | 4.36 | 5.39 |
 | 16 | 4.047 | 0.25 | 3.90 | 13.27 |
 
-This confirms the harness correctly captures non-linear degradation (the
-spec's core claim: `f(N)` is not flat) and is genuinely disk-bound (`f(N)`
+This confirms the harness correctly captures non-linear degradation (`f(N)` is
+not flat) and is genuinely disk-bound (`f(N)`
 grows well past 1.0, and aggregate throughput plateaus near the device's
 apparent sequential-read ceiling rather than scaling with N — the expected
 signature of queue-depth saturation).
 
-**This is not the Phase 1 publishable number.** It ran on a shared
+**This is not a publishable number.** It ran on a shared
 development sandbox (single NVMe-backed volume behind LUKS encryption, no
 GPU, unknown/non-dedicated I/O contention from other tenants of the same
-host) — not the dedicated reference hardware §9 requires for a
-third-party-reproducible publication, and it excludes the GPU/VRAM and
-`t_scheduling` terms entirely. Publishing the official Phase 1 `f(N)`
-curve requires running this same harness (plus the GPU-side terms, once
-the Controller's hijack/wakeup path exists) on real reference GPU+NVMe
-hardware, with the corresponding Terraform/Helm for that cluster committed
-alongside it per §9 — that provisioning work needs a chosen cloud
-provider/credentials and is tracked as a follow-up, not done here.
+host) — not dedicated reference hardware that a third party could
+reproduce, and it excludes the GPU/VRAM and `t_scheduling` terms entirely.
+A reproducible `f(N)` curve needs this same harness, plus the GPU-side
+terms, run on dedicated GPU+NVMe hardware whose setup is published with
+the results. No such run has been done.

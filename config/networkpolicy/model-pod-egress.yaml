@@ -1,5 +1,4 @@
-# Blocks all outbound connections from model-serving pods (spec §5 Information
-# disclosure).
+# Blocks all outbound connections from model-serving pods.
 #
 # A model image runs code its operator did not write: a compromised or
 # malicious image could send prompts, responses or credentials anywhere, or

@@ -34,16 +34,16 @@ const (
 	// without this label are not GPU nodes and are skipped by Packing
 	// Scheduler node discovery. This is a placeholder convention: a real GPU
 	// fleet would populate node capacity via a device-plugin/node-feature-
-	// discovery integration, which doesn't exist yet (§3.3 follow-up).
+	// discovery integration, which doesn't exist yet.
 	NodeVRAMLabel = "amphora.amphora.sh/gpu-vram-mb"
 	// NodeMIGCapableLabel declares whether the node's GPU supports MIG
-	// (Hopper/Blackwell), required for RegulatedMultiTenant placements
-	// (§4). Defaults to false if absent.
+	// (Hopper/Blackwell), required for RegulatedMultiTenant placements.
+	// Defaults to false if absent.
 	NodeMIGCapableLabel = "amphora.amphora.sh/gpu-mig-capable"
 
 	// RegionLabel is the standard Kubernetes node region label (set by cloud
 	// providers, or by the operator on bare metal). The Packing Scheduler uses
-	// it to enforce allowedRegions (§4.3); a node without it never matches a
+	// it to enforce allowedRegions; a node without it never matches a
 	// deployment that declares allowedRegions.
 	RegionLabel = "topology.kubernetes.io/region"
 
@@ -56,7 +56,7 @@ const (
 
 // GPUFractionTimeSlice is the gpuFraction (and PausePool gpuSlice) value that
 // asks for a time-sliced share of a GPU instead of a MIG slice: logical
-// separation only, no guaranteed VRAM or fault isolation (§4), so only
+// separation only, no guaranteed VRAM or fault isolation, so only
 // TrustedMultiTenant may use it.
 const GPUFractionTimeSlice = "timeslice"
 
@@ -66,7 +66,7 @@ const GPUFractionTimeSlice = "timeslice"
 const defaultVRAMMB int64 = 8192
 
 // syncSchedulerNodes lists cluster nodes carrying NodeVRAMLabel and
-// registers/refreshes them in the Packing Scheduler's inventory (§3.3).
+// registers/refreshes them in the Packing Scheduler's inventory.
 // Malformed labels on an individual node are skipped rather than failing
 // the whole sync, so one bad node doesn't block reconciling every
 // ModelDeployment in the cluster (a node already known keeps its last good

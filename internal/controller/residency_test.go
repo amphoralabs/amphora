@@ -40,7 +40,7 @@ const (
 	usNode  = "res-us"
 )
 
-var _ = Describe("ModelDeployment residency (allowedRegions, spec §4.3)", func() {
+var _ = Describe("ModelDeployment residency (allowedRegions)", func() {
 	ctx := context.Background()
 	var (
 		reconciler *ModelDeploymentReconciler

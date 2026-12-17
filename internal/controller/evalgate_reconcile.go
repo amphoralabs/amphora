@@ -35,7 +35,7 @@ import (
 	"github.com/ramin-fazli/amphora/internal/scheduler"
 )
 
-// runEvalGate gates promotion of md's active pod to Serving (§3.2.1).
+// runEvalGate gates promotion of md's active pod to Serving.
 // A pod that is not Ready yet is waited on (Warming), not failed — the
 // deadline applies to probing a live pod, not to pod startup. A failed or
 // timed-out probe fails closed: the pod is deleted (rollback), the failure
@@ -118,7 +118,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 		})
 	} else {
 		// Without a canary set only the latency probe ran: say so instead
-		// of implying quality was checked (§3.2.1).
+		// of implying quality was checked.
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 			Type: conditionQualityVerified, Status: metav1.ConditionFalse, Reason: reasonLatencyOnly,
 			Message: "only the default latency probe ran; output quality unverified", ObservedGeneration: md.Generation,

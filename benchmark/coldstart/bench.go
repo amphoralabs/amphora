@@ -14,13 +14,13 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package coldstart implements the Phase 1 concurrent cold-start benchmark
-// required by Technical Specification v3 §3.4.1: measure the storage-layer
+// Package coldstart implements a concurrent cold-start benchmark: it measures
+// the storage-layer
 // contention-degradation factor f(N) for N ∈ {1,4,8,16} concurrent cold
 // starts, rather than publishing only a single-request best case.
 //
 // This harness measures the NVMe→memory sequential-read term of t_load(N)
-// (mmap-based streaming, matching §3.4's storage architecture). It does
+// (mmap-based streaming). It does
 // NOT measure GPU/VRAM copy time or scheduling latency (t_scheduling),
 // since those require real GPU hardware — see README.md for what a full
 // reference-hardware run additionally requires.
@@ -76,8 +76,7 @@ func GenerateSyntheticModel(path string, sizeBytes int64) error {
 	return f.Sync()
 }
 
-// StreamRead sequentially reads path via mmap (matching the production
-// mmap-based streaming design, §3.4), touching every page to force it to
+// StreamRead sequentially reads path via mmap, touching every page to force it to
 // actually be paged in, and returns the wall-clock duration. Falls back to
 // buffered sequential reads if mmap is unavailable (e.g. unsupported
 // filesystem).
@@ -216,7 +215,7 @@ func (r BurstResult) MedianStreamDuration() time.Duration {
 
 // RunBurst concurrently streams every path in paths using read, and
 // returns per-stream durations plus the overall makespan, simulating N
-// models/tenants waking simultaneously (§3.4.1).
+// models/tenants waking simultaneously.
 func RunBurst(paths []string, read ReadFunc) (BurstResult, error) {
 	n := len(paths)
 	durations := make([]time.Duration, n)
@@ -245,7 +244,7 @@ func RunBurst(paths []string, read ReadFunc) (BurstResult, error) {
 	return BurstResult{N: n, StreamDurations: durations, Makespan: makespan}, nil
 }
 
-// DegradationFactor computes f(N) as defined in §3.4.1:
+// DegradationFactor computes f(N) as defined by:
 //
 //	t_load(N) ≈ modelSize / (throughput / f(N)) + t_scheduling
 //

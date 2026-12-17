@@ -29,7 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
-// Encrypted, authenticated transport to model pods (spec §5).
+// Encrypted, authenticated transport to model pods.
 //
 // A model image is the user's, and a hijacked pause pod's container args and
 // volumes cannot change after creation, so TLS cannot live in the model

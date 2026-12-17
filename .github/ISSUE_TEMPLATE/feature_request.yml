@@ -12,7 +12,3 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-  - type: textarea
-    id: spec-ref
-    attributes:
-      label: Relevant Technical Specification section (if any)

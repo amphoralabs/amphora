@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 )
 
-// ServerTLSConfig builds the proxy's listener TLS configuration (spec §5
-// Spoofing). The serving certificate and key are re-read whenever they change
+// ServerTLSConfig builds the proxy's listener TLS configuration. The serving
+// certificate and key are re-read whenever they change
 // on disk, so cert-manager rotation needs no restart. If clientCAFile is set,
 // clients may present a certificate that must chain to it; whether one is
 // *required* is decided per request by the handler (Config.RequireClientIdentity),

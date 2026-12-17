@@ -43,8 +43,7 @@ const deniedModelLabel = "-"
 
 // ModelHeader is the request header naming the target model. TenantHeader
 // optionally names the requesting tenant, propagated for cost/audit tagging
-// (§5 Repudiation: every request must be tagged with model/tenant/GPU-time/
-// region at the Proxy layer).
+// (so every request can be attributed to a model and tenant).
 const (
 	ModelHeader    = "X-Amphora-Model"
 	TenantHeader   = "X-Amphora-Tenant"
@@ -66,9 +65,9 @@ type Config struct {
 
 	// RequireClientIdentity makes the handler take the tenant from the
 	// verified client certificate instead of trusting the X-Amphora-Tenant
-	// header, and only let a tenant reach its own models (spec §5: the
-	// header was previously client-asserted, so cost/audit tags and access
-	// were spoofable). Requests without a verified certificate get 401; a
+	// header, and only let a tenant reach its own models (without it the
+	// header is client-asserted, so audit tags and access are spoofable).
+	// Requests without a verified certificate get 401; a
 	// tenant asking for another tenant's model, or asserting a different
 	// tenant in the header, gets 403. Requires the listener to be configured
 	// with ServerTLSConfig and a client CA.
@@ -82,7 +81,7 @@ type Config struct {
 	MaxDeferredTotal    int
 
 	// UpstreamTLS are the credentials for https upstreams (model pods fronted
-	// by the TLS sidecar, spec §5). Without them an https upstream is refused
+	// by the TLS sidecar). Without them an https upstream is refused
 	// rather than reached insecurely.
 	UpstreamTLS *UpstreamTLS
 
@@ -109,8 +108,8 @@ const (
 	retryAfterSeconds = "5"
 )
 
-// Handler is the connection-deferral proxy PoC's HTTP entrypoint: it routes
-// immediately to a warm target if one exists (§10 T=0..5ms), otherwise
+// Handler is the proxy's HTTP entrypoint: it routes
+// immediately to a warm target if one exists, otherwise
 // triggers a wakeup and holds the connection open until the target becomes
 // warm or the deferral timeout elapses.
 type Handler struct {
@@ -186,7 +185,7 @@ func NewHandler(registry *Registry, notifier WakeupNotifier, cfg Config, reg pro
 			Namespace: metricsNamespace,
 			Subsystem: metricsSubsystem,
 			Name:      "warm_route_latency_seconds",
-			Help:      "Latency from inbound request to route decision on the warm path (§7 target: p99 < 15ms).",
+			Help:      "Latency from inbound request to route decision on the warm path (target: p99 < 15ms).",
 			Buckets:   prometheus.DefBuckets,
 		}),
 		coldWaitSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
@@ -282,7 +281,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Bound how many connections can be parked (§10 deferral is not free).
+	// Bound how many connections can be parked (deferral is not free).
 	if !h.acquireDeferral(model) {
 		w.Header().Set("Retry-After", retryAfterSeconds)
 		h.requestsTotal.WithLabelValues(model, "overloaded").Inc()
@@ -291,7 +290,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer h.releaseDeferral(model)
 
-	// Defer the connection rather than failing fast (§10).
+	// Defer the connection rather than failing fast.
 	if err := h.notifier.NotifyWakeup(r.Context(), model, tenant); err != nil {
 		h.logger.Error("wakeup notify failed", "model", model, "error", err)
 	}

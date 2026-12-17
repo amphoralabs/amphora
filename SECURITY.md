@@ -6,8 +6,7 @@ GPU packing, and compliance-audit responsibilities. Security reports are treated
 ## Supported Versions
 
 Until the first `v1beta1` release, only the latest `main` / most recent tagged `v0.x` release
-receives security fixes. Once `v1beta1` ships, the last two minor versions (n-2) will be supported,
-per the CRD versioning policy in the Technical Specification.
+receives security fixes. Once `v1beta1` ships, the last two minor versions (n-2) will be supported.
 
 ## Reporting a Vulnerability
 
@@ -20,8 +19,8 @@ in the repository's GitHub profile.
 Please include:
 - Affected component (Proxy, Controller, Packing Scheduler, admission webhook, etc.)
 - Reproduction steps or PoC
-- Impact assessment, especially for anything touching tenancy isolation (see the Tenancy &
-  Isolation Matrix in the Technical Specification) or audit-log integrity
+- Impact assessment, especially for anything touching tenancy isolation (see the tenancy classes in
+  [docs/security-controls.md](docs/security-controls.md)) or audit-log integrity
 
 ## Response Targets
 

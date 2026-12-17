@@ -94,7 +94,7 @@ func main() {
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
 	flag.StringVar(&podTLSImage, "pod-tls-sidecar-image", "",
 		"amphora-podtls image. When set, every serving pod gets a TLS sidecar and the proxy and controller "+
-			"reach models over mutual TLS (spec §5); requires the tenant serving-certificate Secret in each namespace")
+			"reach models over mutual TLS; requires the tenant serving-certificate Secret in each namespace")
 	flag.StringVar(&podTLSSecret, "pod-tls-secret", controller.DefaultPodTLSSecretName,
 		"name of the per-namespace Secret holding the serving certificate (tls.crt, tls.key, ca.crt)")
 	flag.StringVar(&podClientCert, "pod-client-cert", "", "controller client certificate for sidecar-protected pods")

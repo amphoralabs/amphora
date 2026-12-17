@@ -14,8 +14,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package proxy implements the connection-deferral proxy PoC described in
-// Technical Specification v3 §3.1/§10: route to a warm target immediately if
+// Package proxy implements Amphora's request-path proxy: route to a warm target immediately if
 // one exists, otherwise hold the inbound connection open (rather than
 // failing fast) while a cold-start wakeup is triggered elsewhere.
 package proxy
@@ -48,10 +47,8 @@ type Target struct {
 }
 
 // Registry tracks which models currently have a warm (ready-to-serve)
-// target. It is an in-memory PoC stand-in for the warm-capacity map the
-// Controller/Packing Scheduler will eventually publish over gRPC; production
-// wiring is tracked as follow-up work once the Controller's reconcile/hijack
-// logic lands.
+// target. It is in-memory; with -sync-from-cluster it follows ModelDeployment
+// status (see SyncFromCluster).
 type Registry struct {
 	mu      sync.Mutex
 	targets map[string]Target
@@ -167,8 +164,8 @@ func (r *Registry) Synced() bool {
 }
 
 // Await blocks until model becomes warm, ctx is done, or returns
-// immediately if the model is already warm. This backs connection deferral
-// (§10): the proxy holds the inbound request open rather than failing fast
+// immediately if the model is already warm. This backs connection deferral:
+// the proxy holds the inbound request open rather than failing fast
 // on a cold model.
 func (r *Registry) Await(ctx context.Context, model string) (Target, error) {
 	r.mu.Lock()

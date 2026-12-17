@@ -34,8 +34,8 @@ import (
 	"github.com/ramin-fazli/amphora/internal/testpki"
 )
 
-// Warm-path routing overhead against the Technical Specification §6 SLO
-// (proxy queueing overhead, p99 < 15ms). Run with `make bench-proxy`. Every
+// Warm-path routing overhead against the p99 < 15ms target for proxy
+// queueing overhead. Run with `make bench-proxy`. Every
 // scenario sends requests through a real TCP listener with keep-alive and
 // reports the proxy's ADDED latency as the difference to calling the same
 // upstream directly, at the same concurrency, so the upstream's own time cancels
