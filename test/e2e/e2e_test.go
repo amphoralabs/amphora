@@ -47,6 +47,8 @@ const (
 	kindPod        = "pod"
 	kindMD         = "modeldeployment"
 	modelKeyPrefix = "default/"
+	curlStatusOnly = "%{http_code}"
+	devNull        = "/dev/null"
 	systemNS       = "amphora-system"
 	// Reaches the proxy from inside the cluster; the model header uses the
 	// namespace-qualified "<ns>/<name>" key.
@@ -1066,7 +1068,8 @@ spec:
 			Expect(out).To(ContainSubstring("model=" + md))
 		})
 
-		It("authenticates callers at the sidecar: no certificate and an unlisted identity never reach the model", func() {
+		It("authenticates callers at the sidecar: no certificate, an unlisted identity and a request for another "+
+			"namespace's model never reach the model", func() {
 			ip := field(kindPod, md+"-serve", "{.status.podIP}")
 			Expect(ip).NotTo(BeEmpty())
 
@@ -1078,10 +1081,18 @@ spec:
 			Expect(err).NotTo(HaveOccurred(), out)
 			Expect(out).To(Equal("403"), "a valid certificate with an identity not on the allow-list")
 
-			out, err = curlPodDirect("podtls-proxy", "podtls-caller-proxy", ip,
-				"--cert", "/c/tls.crt", "--key", "/c/tls.key", "-o", "/dev/null", "-w", "%{http_code}")
-			Expect(err).NotTo(HaveOccurred(), out)
-			Expect(out).To(Equal("200"))
+			proxyCaller := func(pod string, header ...string) string {
+				args := append([]string{"--cert", "/c/tls.crt", "--key", "/c/tls.key",
+					"-o", devNull, "-w", curlStatusOnly}, header...)
+				out, err := curlPodDirect(pod, "podtls-caller-proxy", ip, args...)
+				Expect(err).NotTo(HaveOccurred(), out)
+				return out
+			}
+			Expect(proxyCaller("podtls-proxy", "-H", "X-Amphora-Model: "+modelKeyPrefix+md)).To(Equal("200"))
+			Expect(proxyCaller("podtls-proxy-other-ns", "-H", "X-Amphora-Model: other/"+md)).To(Equal("403"),
+				"the proxy's certificate with a request for another namespace's model")
+			Expect(proxyCaller("podtls-proxy-no-model")).To(Equal("403"),
+				"the proxy's certificate with no model named")
 		})
 
 		It("with the TLS-only policy, the plaintext model port and direct callers are unreachable", func() {

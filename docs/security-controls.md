@@ -62,7 +62,11 @@ that must reach something at start-up needs an extra policy allowing exactly tha
 With `--pod-tls-sidecar-image`, every serving pod carries a small TLS-terminating sidecar
 (`amphora-podtls`) that accepts only callers presenting a certificate from the cluster CA with an
 allow-listed identity (the proxy and the controller), then forwards to the model on loopback and
-streams responses unbuffered. The model image is untouched. The proxy and the controller's eval
+streams responses unbuffered. It also refuses (403) any request from the proxy that does not name
+exactly one model in the pod's own namespace in its `X-Amphora-Model` header (the proxy sets it on
+every request it forwards), so a request meant for another tenant never reaches the model even if it
+is sent to the wrong pod. The controller's own calls to the pod it is checking are not subject to this.
+The model image is untouched. The proxy and the controller's eval
 gate reach pods over mutual TLS, verifying a per-tenant serving certificate
 (`<namespace>.model.amphora.internal`) from the fixed-name Secret `amphora-model-tls` in each
 tenant namespace, which cert-manager issues (`config/podtls`). A namespace without that Secret

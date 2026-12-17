@@ -35,7 +35,8 @@ import (
 // volumes cannot change after creation, so TLS cannot live in the model
 // container. Instead every serving pod carries a small amphora sidecar that
 // terminates TLS and requires a client certificate from the proxy or
-// controller. The sidecar and the Secret holding its certificate are declared
+// controller, and refuses proxied requests for a model in another namespace.
+// The sidecar and the Secret holding its certificate are declared
 // when the pod is CREATED (pool-fill or cold-create), which is why the Secret
 // has a fixed per-namespace name rather than a per-deployment one.
 //
@@ -54,6 +55,8 @@ const (
 	podTLSSidecarName = "amphora-tls"
 	podTLSVolumeName  = "amphora-tls"
 	podTLSMountPath   = "/tls"
+	// podTLSNamespaceEnv gives the sidecar its pod's namespace.
+	podTLSNamespaceEnv = "POD_NAMESPACE"
 	// podTLSServerNameSuffix completes the DNS name in a tenant's serving
 	// certificate: <namespace>.model.amphora.internal.
 	podTLSServerNameSuffix = ".model.amphora.internal"
@@ -98,7 +101,14 @@ func (c *PodTLSConfig) sidecar(modelPort int32) corev1.Container {
 		Args: []string{
 			fmt.Sprintf("-upstream=http://127.0.0.1:%d", modelPort),
 			fmt.Sprintf("-listen=:%d", PodTLSPort),
+			// Proxied requests must be for a model in the pod's own namespace.
+			// Taken from the pod itself, so a pool pod gets it right too.
+			"-tenant-namespace=$(" + podTLSNamespaceEnv + ")",
 		},
+		Env: []corev1.EnvVar{{
+			Name:      podTLSNamespaceEnv,
+			ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.namespace"}},
+		}},
 		Ports: []corev1.ContainerPort{{Name: podTLSSidecarName, ContainerPort: PodTLSPort}},
 		VolumeMounts: []corev1.VolumeMount{
 			{Name: podTLSVolumeName, MountPath: podTLSMountPath, ReadOnly: true},

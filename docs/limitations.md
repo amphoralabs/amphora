@@ -47,7 +47,9 @@ What Amphora does not do, or does only partly, today.
   needs cert-manager and a per-namespace serving certificate). With it, identity is **per tenant
   namespace, not per pod**: a compromised pod holds its namespace's serving key and can impersonate
   that tenant's other pods (never another tenant's, and the proxy only routes a tenant's models to
-  that tenant). It also adds a loopback hop and a small container per pod. The controller and
+  that tenant). The sidecar checks a proxied request's namespace, not which of the namespace's
+  models it names. Pool pods created before the sidecar had this check keep the old sidecar until they
+  are replaced. It also adds a loopback hop and a small container per pod. The controller and
   scheduler share a process and proxy <-> controller goes through the Kubernetes API, so there is
   no further internal hop to secure.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
