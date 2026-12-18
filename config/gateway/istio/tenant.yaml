@@ -1,0 +1,45 @@
+# Apply in each tenant namespace whose models the gateway serves, after
+# replacing NAMESPACE with it and GATEWAY_NAMESPACE with the gateway's:
+#
+#   sed -e 's/GATEWAY_NAMESPACE/<gw-ns>/g' -e 's/NAMESPACE/<ns>/g' tenant.yaml | kubectl apply -n <ns> -f -
+#
+# (GATEWAY_NAMESPACE first: it contains NAMESPACE.) Together with
+# config/podtls/tenant/ (the serving certificate and the TLS-only policy).
+---
+# Mutual TLS from the gateway to the model pods' sidecars, for the Services
+# Istio creates for this namespace's InferencePools. The sidecar presents the
+# tenant's certificate, NAMESPACE.model.amphora.internal. A DestinationRule
+# with an exact host (for example your endpoint picker's) takes precedence.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: amphora-model-pods
+spec:
+  host: "*.NAMESPACE.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: MUTUAL
+      credentialName: amphora-gateway-client
+      sni: NAMESPACE.model.amphora.internal
+      subjectAltNames: [NAMESPACE.model.amphora.internal]
+---
+# Lets the gateway reach the sidecar port (next to the TLS-only policy,
+# which admits only amphora-system).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amphora-model-pod-ingress-gateway
+spec:
+  podSelector:
+    matchExpressions:
+    - key: amphora.amphora.sh/hijacked-by
+      operator: Exists
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: GATEWAY_NAMESPACE
+    ports:
+    - port: 8443
+      protocol: TCP

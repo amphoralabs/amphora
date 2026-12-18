@@ -105,6 +105,10 @@ controller, and a `5xx` answer or none as a failure, and serves the totals at `/
 the controller's certificate only (`-counts-readers`). Counts that cannot be read roll the new version
 back. A failure between the gateway and the pod, which never reaches the sidecar, is not counted.
 
+`config/samples/gateway` and `config/gateway/istio` set all of this up with Istio as the gateway
+([install](install.md)); `make test-gateway` installs them on a kind cluster and checks the access
+check, the labels and a rollout and a rollback through the gateway.
+
 ## Network policies
 
 `config/networkpolicy/model-pod-ingress.yaml` restricts connections

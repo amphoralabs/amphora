@@ -1,0 +1,332 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package gateway
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+const (
+	// Pinned: fetched over the network on every run.
+	certManagerManifest = "https://github.com/cert-manager/cert-manager/releases/download/v1.21.2/cert-manager.yaml"
+	gatewayAPIManifest  = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml"
+	inferenceCRDs       = "github.com/kubernetes-sigs/gateway-api-inference-extension/config/crd?ref=v1.6.2"
+
+	repoRoot  = "../.."
+	systemNS  = "amphora-system"
+	gatewayNS = "istio-ingress"
+	tenantNS  = "team-a"
+	model     = "llm"
+
+	stubImage        = "amphora-stubmodel:gateway"
+	stubFailingImage = "amphora-stubmodel:gateway-failing"
+	kindMD           = "modeldeployment"
+	kindPod          = "pod"
+	servingLabel     = "{.metadata.labels.amphora\\.amphora\\.sh/serving}"
+	code200          = "200"
+)
+
+func run(name string, args ...string) (string, error) {
+	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 -- test helper, fixed binaries
+	return strings.TrimSpace(string(out)), err
+}
+
+func kubectl(args ...string) string {
+	GinkgoHelper()
+	out, err := run("kubectl", args...)
+	Expect(err).NotTo(HaveOccurred(), "kubectl %s:\n%s", strings.Join(args, " "), out)
+	return out
+}
+
+func kubectlTry(args ...string) (string, error) { return run("kubectl", args...) }
+
+// apply applies manifest, in namespace ns if set.
+func apply(ns, manifest string) error {
+	args := []string{"apply", "-f", "-"}
+	if ns != "" {
+		args = append(args, "-n", ns)
+	}
+	cmd := exec.Command("kubectl", args...) // #nosec G204 -- test helper
+	cmd.Stdin = strings.NewReader(manifest)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%w: %s", err, out)
+	}
+	return nil
+}
+
+// shipped reads a file under config/ with its placeholders replaced, in the
+// order given (as the file's own instructions say).
+func shipped(path string, replace ...string) string {
+	GinkgoHelper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "config", path)) // #nosec G304 -- in-repo path
+	Expect(err).NotTo(HaveOccurred())
+	s := string(raw)
+	for i := 0; i+1 < len(replace); i += 2 {
+		s = strings.ReplaceAll(s, replace[i], replace[i+1])
+	}
+	return s
+}
+
+func testdata(name string) string {
+	GinkgoHelper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name)) // #nosec G304 -- in-repo path
+	Expect(err).NotTo(HaveOccurred())
+	return string(raw)
+}
+
+func field(kind, name, ns, path string) string {
+	out, err := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+func mdField(path string) string { return field(kindMD, model, tenantNS, path) }
+
+// overlay renders config/samples/gateway (what an installer applies) with
+// the locally built images.
+func overlay() string {
+	GinkgoHelper()
+	// kustomize rejects absolute paths in resources: the overlay lives in the
+	// repo tree and refers to the shipped config relatively.
+	dir, err := os.MkdirTemp(".", "overlay-")
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { _ = os.RemoveAll(dir) })
+	rel, err := filepath.Rel(dir, filepath.Join(repoRoot, "config", "samples", "gateway"))
+	Expect(err).NotTo(HaveOccurred())
+	kustomization := fmt.Sprintf(`resources:
+- %s
+images:
+- {name: controller, newName: amphora-manager, newTag: gateway}
+- {name: proxy, newName: amphora-proxy, newTag: gateway}
+patches:
+# A later --pod-tls-sidecar-image wins over the component's placeholder image.
+- target: {kind: Deployment, labelSelector: control-plane=controller-manager}
+  patch: |-
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --pod-tls-sidecar-image=amphora-podtls:gateway}
+`, rel)
+	Expect(os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(kustomization), 0o600)).To(Succeed())
+	kustomize := os.Getenv("KUSTOMIZE")
+	if kustomize == "" {
+		kustomize = "kustomize"
+	}
+	out, err := run(kustomize, "build", dir)
+	Expect(err).NotTo(HaveOccurred(), "kustomize build:\n%s", out)
+	return out
+}
+
+// request sends n requests for model through the gateway, as the caller
+// whose client certificate is in Secret caller (in the gateway's
+// namespace), and returns how many got each status code.
+func request(name, caller, model string, n int) map[string]int {
+	GinkgoHelper()
+	body, _ := json.Marshal(map[string]string{"model": model, "prompt": "hi"})
+	args := make([]string, 0, 14+3*n)
+	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "--cert", "/c/tls.crt", "--key", "/c/tls.key",
+		"-H", "content-type: application/json", "-d", string(body), "-w", "%{http_code}\n")
+	for range n {
+		args = append(args, "-o", "/dev/null", "https://gateway-istio."+gatewayNS+".svc/") // -o is per URL
+	}
+	const key = "name"
+	overrides, err := json.Marshal(map[string]any{"spec": map[string]any{
+		"restartPolicy": "Never",
+		"volumes":       []any{map[string]any{key: "c", "secret": map[string]any{"secretName": caller}}},
+		"containers": []any{map[string]any{
+			key: name, "image": "curlimages/curl:8.10.1", "command": []string{"curl"}, "args": args,
+			"volumeMounts": []any{map[string]any{key: "c", "mountPath": "/c"}},
+		}},
+	}})
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _, _ = kubectlTry("delete", "pod", name, "-n", gatewayNS, "--ignore-not-found", "--now") }()
+	kubectl("run", name, "-n", gatewayNS, "--restart=Never", "--image=curlimages/curl:8.10.1",
+		"--overrides="+string(overrides))
+	Eventually(func() string { return field(kindPod, name, gatewayNS, "{.status.phase}") },
+		3*time.Minute, 2*time.Second).Should(BeElementOf("Succeeded", "Failed"))
+	logs := kubectl("logs", name, "-n", gatewayNS)
+	codes := map[string]int{}
+	for _, line := range strings.Split(logs, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			codes[line]++
+		}
+	}
+	return codes
+}
+
+var _ = BeforeSuite(func() {
+	cluster := os.Getenv("GATEWAY_KIND_CLUSTER")
+	Expect(cluster).NotTo(BeEmpty(), "GATEWAY_KIND_CLUSTER unset: run via `make test-gateway`, which owns the cluster")
+	Expect(os.Getenv("KUBECONFIG")).NotTo(BeEmpty(), "KUBECONFIG must point at the gateway cluster's own kubeconfig")
+	Expect(os.Getenv("ISTIOCTL")).NotTo(BeEmpty(), "ISTIOCTL unset: run via `make test-gateway`")
+	ctxName, err := run("kubectl", "config", "current-context")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(ctxName).To(Equal("kind-"+cluster), "refusing to run against context %q", ctxName)
+
+	kind := os.Getenv("KIND")
+	if kind == "" {
+		kind = "kind"
+	}
+	images := map[string][]string{
+		"amphora-manager:gateway": {"-f", "Dockerfile"},
+		"amphora-proxy:gateway":   {"-f", "Dockerfile.proxy"},
+		"amphora-podtls:gateway":  {"-f", "Dockerfile.podtls"},
+		stubImage:                 {"-f", "test/e2e/stubmodel/Dockerfile"},
+		stubFailingImage:          {"--build-arg", "FAIL_REQUESTS=1", "-f", "test/e2e/stubmodel/Dockerfile"},
+	}
+	for tag, args := range images {
+		cmd := exec.Command("docker", append(append([]string{"build", "-q", "-t", tag}, args...), ".")...) // #nosec G204
+		cmd.Dir = repoRoot
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "docker build %s:\n%s", tag, out)
+		out2, err := run(kind, "load", "docker-image", tag, "--name", cluster)
+		Expect(err).NotTo(HaveOccurred(), "kind load %s:\n%s", tag, out2)
+	}
+})
+
+var _ = Describe("amphora behind an Istio inference gateway, installed from the shipped manifests", Ordered, func() {
+	AfterEach(func() {
+		if CurrentSpecReport().Failed() {
+			for _, ns := range []string{systemNS, gatewayNS, tenantNS} {
+				pods, _ := kubectlTry("get", "pods", "-n", ns, "-o", "wide", "--show-labels")
+				_, _ = fmt.Fprintf(GinkgoWriter, "--- pods in %s ---\n%s\n", ns, pods)
+			}
+			for _, d := range []string{"deploy/amphora-controller-manager", "deploy/amphora-gatekeeper"} {
+				logs, _ := kubectlTry("logs", d, "-n", systemNS, "--tail=60")
+				_, _ = fmt.Fprintf(GinkgoWriter, "--- %s ---\n%s\n", d, logs)
+			}
+			gw, _ := kubectlTry("logs", "deploy/gateway-istio", "-n", gatewayNS, "--tail=40")
+			md, _ := kubectlTry("get", kindMD, model, "-n", tenantNS, "-o", "yaml")
+			_, _ = fmt.Fprintf(GinkgoWriter, "--- gateway ---\n%s\n--- %s ---\n%s\n", gw, model, md)
+		}
+	})
+
+	It("installs cert-manager, Istio with the shipped mesh settings, and amphora in gateway mode", func() {
+		By("cert-manager")
+		kubectl("apply", "-f", certManagerManifest)
+		kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "cert-manager", "--timeout=300s")
+
+		By("the Gateway API and InferencePool definitions, and Istio")
+		kubectl("apply", "--server-side", "-f", gatewayAPIManifest)
+		kubectl("apply", "--server-side", "-k", inferenceCRDs)
+		out, err := run(os.Getenv("ISTIOCTL"), "install", "-y", "--set", "profile=minimal",
+			"--set", "values.pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true",
+			"--set", "values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true",
+			"-f", filepath.Join(repoRoot, "config", "gateway", "istio", "mesh-config.yaml"))
+		Expect(err).NotTo(HaveOccurred(), out)
+
+		By("amphora, rendered from config/samples/gateway")
+		manifest := overlay()
+		Eventually(func() error { return apply("", manifest) }, 2*time.Minute, 5*time.Second).Should(Succeed())
+		for _, d := range []string{"amphora-controller-manager", "amphora-proxy", "amphora-gatekeeper"} {
+			kubectl("wait", "--for=condition=Available", "deployment/"+d, "-n", systemNS, "--timeout=300s")
+		}
+		Expect(field("deployment", "amphora-gatekeeper", systemNS, "{.status.readyReplicas}")).To(Equal("2"))
+
+		By("the gateway, set up with config/gateway/istio/gateway-namespace.yaml")
+		Eventually(func() error { return apply("", testdata("gateway.yaml")) }, time.Minute, 5*time.Second).
+			Should(Succeed())
+		Expect(apply(gatewayNS, shipped("gateway/istio/gateway-namespace.yaml", "GATEWAY_NAME", "gateway"))).
+			To(Succeed())
+
+		By("a tenant, set up with config/podtls/tenant and config/gateway/istio/tenant.yaml")
+		kubectl("label", "node", "--all", "--overwrite", "amphora.amphora.sh/gpu-vram-mb=80000")
+		// kind has no NVIDIA runtime; map the class the controller requests to runc.
+		Expect(apply("", "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: runc\n")).
+			To(Succeed())
+		kubectl("create", "namespace", tenantNS)
+		for _, f := range []string{"podtls/tenant/serving-certificate.yaml", "podtls/tenant/model-pod-ingress-tls.yaml"} {
+			Expect(apply(tenantNS, shipped(f, "NAMESPACE", tenantNS))).To(Succeed())
+		}
+		Expect(apply(tenantNS, shipped("gateway/istio/tenant.yaml", "GATEWAY_NAMESPACE", gatewayNS,
+			"NAMESPACE", tenantNS))).To(Succeed())
+		kubectl("wait", "--for=condition=Ready", "certificate", "--all", "-A", "--timeout=180s")
+		Expect(apply("", testdata("tenant.yaml"))).To(Succeed())
+		kubectl("rollout", "status", "deployment/gateway-istio", "-n", gatewayNS, "--timeout=300s")
+		Eventually(func() string { return mdField("{.status.phase}") }, 4*time.Minute, 3*time.Second).
+			Should(Equal("Serving"))
+		Expect(field(kindPod, model+"-serve", tenantNS, servingLabel)).To(Equal("true"))
+	})
+
+	It("lets a tenant reach its own model through the gateway, and refuses everything else", func() {
+		Eventually(func() map[string]int { return request("own", "caller-team-a", model, 5) },
+			2*time.Minute, 5*time.Second).Should(Equal(map[string]int{code200: 5}))
+		Expect(request("unknown", "caller-team-a", "no-such-model", 2)).To(Equal(map[string]int{"403": 2}))
+		Expect(request("other-tenant", "caller-team-b", model, 2)).To(Equal(map[string]int{"403": 2}),
+			"team-b's certificate for team-a's model")
+	})
+
+	It("refuses every request while the access check is down", func() {
+		kubectl("scale", "deployment/amphora-gatekeeper", "-n", systemNS, "--replicas=0")
+		kubectl("wait", "--for=delete", "pod", "-l", "app.kubernetes.io/component=gatekeeper", "-n", systemNS,
+			"--timeout=120s")
+		codes := request("check-down", "caller-team-a", model, 5)
+		Expect(codes).NotTo(HaveKey(code200), "a request went through with no access check: %v", codes)
+
+		kubectl("scale", "deployment/amphora-gatekeeper", "-n", systemNS, "--replicas=2")
+		kubectl("rollout", "status", "deployment/amphora-gatekeeper", "-n", systemNS, "--timeout=180s")
+		Eventually(func() map[string]int { return request("check-back", "caller-team-a", model, 3) },
+			2*time.Minute, 5*time.Second).Should(Equal(map[string]int{code200: 3}))
+	})
+
+	It("rolls back a new version whose requests fail, judged on what reached it through the gateway", func() {
+		kubectl("patch", kindMD, model, "-n", tenantNS, "--type=merge", "-p",
+			fmt.Sprintf(`{"spec":{"image":%q}}`, stubFailingImage))
+		gen := mdField("{.metadata.generation}")
+		next := fmt.Sprintf("%s-serve-%s", model, gen)
+		Eventually(func() string { return mdField("{.status.rollout.pod}") }, 4*time.Minute, 2*time.Second).
+			Should(Equal(next))
+		Expect(field(kindPod, next, tenantNS, servingLabel)).To(Equal("next"))
+		Expect(field(kindPod, model+"-serve", tenantNS, servingLabel)).To(Equal("true"))
+
+		codes := request("rollout-bad", "caller-team-a", model, 20)
+		Expect(codes["500"]).To(BeNumerically(">", 0), "the access check sent some requests to the new version: %v",
+			codes)
+		Expect(codes[code200]).To(BeNumerically(">", 0), "and the rest to the one that serves: %v", codes)
+		Eventually(func() string { return mdField("{.status.evalFailures}") }, time.Minute, 2*time.Second).
+			ShouldNot(BeElementOf("", "0"), "rolled back on the new version's sidecar counts")
+		Expect(mdField("{.status.activePod}")).To(Equal(model + "-serve"))
+		Expect(mdField("{.status.conditions[?(@.type=='Released')].message}")).
+			To(ContainSubstring("requests to the new version failed"))
+	})
+
+	It("moves all traffic to a new version that answers, through the second pool", func() {
+		kubectl("patch", kindMD, model, "-n", tenantNS, "--type=merge", "-p",
+			fmt.Sprintf(`{"spec":{"image":%q}}`, stubImage))
+		gen := mdField("{.metadata.generation}")
+		next := fmt.Sprintf("%s-serve-%s", model, gen)
+		Eventually(func() string { return mdField("{.status.rollout.pod}") }, 4*time.Minute, 2*time.Second).
+			Should(Equal(next))
+		// minRequests (10) must reach the new version through the gateway
+		// before the rollout can finish.
+		Expect(request("rollout-good", "caller-team-a", model, 40)).To(Equal(map[string]int{code200: 40}))
+		Eventually(func() string { return mdField("{.status.activePod}") }, 2*time.Minute, 2*time.Second).
+			Should(Equal(next))
+		Expect(mdField("{.status.rollout}")).To(BeEmpty())
+		Expect(field(kindPod, next, tenantNS, servingLabel)).To(Equal("true"))
+		Expect(request("after", "caller-team-a", model, 5)).To(Equal(map[string]int{code200: 5}))
+	})
+})

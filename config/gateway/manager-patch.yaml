@@ -1,0 +1,6 @@
+# The gateway's certificate may call model pods under the same tenant check
+# as the proxy, and a rollout is then judged on the new version's sidecar
+# counts.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: --pod-tls-gateway-clients=amphora-gateway

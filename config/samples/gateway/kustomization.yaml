@@ -1,0 +1,7 @@
+# Example overlay: config/default with model-pod TLS and gateway mode. Built
+# in CI by `make kustomize-check` and installed by `make test-gateway`.
+resources:
+- ../../default
+components:
+- ../../podtls
+- ../../gateway
