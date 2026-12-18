@@ -1,0 +1,18 @@
+# Istio mesh settings for gateway mode: amphora-gatekeeper as an external
+# authorization provider. Merge into your IstioOperator (or the istiod
+# Helm values' meshConfig). failOpen must stay false: an unreachable check
+# then refuses the request.
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  meshConfig:
+    extensionProviders:
+    - name: amphora
+      envoyExtAuthzHttp:
+        service: amphora-gatekeeper.amphora-system.svc.cluster.local
+        port: 8443
+        timeout: 2s
+        failOpen: false
+        includeRequestHeadersInCheck: [x-forwarded-client-cert, content-type]
+        includeRequestBodyInCheck: {maxRequestBytes: 1048576, allowPartialMessage: false}
+        headersToUpstreamOnAllow: [x-amphora-tenant, x-amphora-model, x-amphora-version]

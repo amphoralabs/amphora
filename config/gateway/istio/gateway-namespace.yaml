@@ -1,0 +1,75 @@
+# Apply in the namespace of your Gateway (a Gateway API Gateway with
+# gatewayClassName istio), after replacing GATEWAY_NAME with its name:
+#
+#   sed 's/GATEWAY_NAME/<gateway>/g' gateway-namespace.yaml | kubectl apply -n <namespace> -f -
+#
+# The Gateway must verify client certificates (an HTTPS listener with
+# tls.options gateway.istio.io/tls-terminate-mode: MUTUAL) and pass on only
+# the one it verified: annotate it with
+#   proxy.istio.io/config: '{"gatewayTopology":{"forwardClientCertDetails":"SANITIZE_SET"}}'
+---
+# The gateway's client certificate: amphora-gatekeeper believes the tenant it
+# passes on only from this name, and model pods' sidecars admit it.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-gateway-client
+spec:
+  commonName: amphora-gateway
+  secretName: amphora-gateway-client
+  usages: [client auth, digital signature]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: amphora-ca
+    kind: ClusterIssuer
+---
+# Istio reads the certificate (credentialName below) as the gateway's
+# service account, which needs to read Secrets in this namespace. Istio
+# checks the whole namespace, so resourceNames cannot narrow this.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: amphora-gateway-credentials
+rules:
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: amphora-gateway-credentials
+subjects:
+- kind: ServiceAccount
+  name: GATEWAY_NAME-istio
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: amphora-gateway-credentials
+---
+# Mutual TLS from the gateway to amphora-gatekeeper.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: amphora-gatekeeper
+spec:
+  host: amphora-gatekeeper.amphora-system.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: MUTUAL
+      credentialName: amphora-gateway-client
+      sni: amphora-gatekeeper.amphora-system.svc
+---
+# Every request through the gateway is checked, whatever route it matches.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: amphora
+spec:
+  targetRefs:
+  - {kind: Gateway, group: gateway.networking.k8s.io, name: GATEWAY_NAME}
+  action: CUSTOM
+  provider: {name: amphora}
+  rules: [{}]

@@ -114,7 +114,7 @@ vet: ## Run go vet against code.
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy) -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway) -coverprofile cover.out
 
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
 # MinIO server for the audit Object Lock tests. MinIO no longer publishes community images; this is
@@ -156,6 +156,22 @@ test-deploy: kind kustomize
 	KUBECONFIG=$(DEPLOY_KUBECONFIG) DEPLOY_KIND_CLUSTER=$(DEPLOY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
 		go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
+
+# Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
+# config/gateway/istio) onto a throwaway kind cluster with a real cert-manager and Istio as the
+# inference gateway, and checks the access check, the serving labels and a gradual rollout
+# through the gateway. Needs network access; uses its own kubeconfig and refuses any other context.
+GATEWAY_CLUSTER ?= amphora-gateway
+GATEWAY_KUBECONFIG ?= $(LOCALBIN)/gateway-kubeconfig
+
+.PHONY: test-gateway
+test-gateway: kind kustomize istioctl
+	$(KIND) delete cluster --name $(GATEWAY_CLUSTER) || true
+	$(KIND) create cluster --name $(GATEWAY_CLUSTER) --kubeconfig $(GATEWAY_KUBECONFIG) --wait 120s
+	rc=0; \
+	KUBECONFIG=$(GATEWAY_KUBECONFIG) GATEWAY_KIND_CLUSTER=$(GATEWAY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
+		ISTIOCTL=$(ISTIOCTL) go test ./test/gateway/ -v -ginkgo.v -timeout 40m || rc=$$?; \
+	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(GATEWAY_CLUSTER); fi; exit $$rc
 
 # A local Amphora to try out, no GPU needed: its own kind cluster, a published release, a
 # stand-in model server. Walk-through: docs/try-it-locally.md. DEMO_TAG picks the release.
@@ -220,6 +236,7 @@ bench-coldstart: fmt vet ## Run the concurrent cold-start benchmark (see benchma
 kustomize-check: kustomize ## Fail if the deployable config (config/default) does not build.
 	$(KUSTOMIZE) build config/default | python3 hack/check-rendered.py
 	$(KUSTOMIZE) build config/samples/podtls | python3 hack/check-rendered.py
+	$(KUSTOMIZE) build config/samples/gateway | python3 hack/check-rendered.py
 
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
@@ -297,6 +314,7 @@ CONTROLLER_GEN ?= $(LOCALBIN)/controller-gen-$(CONTROLLER_TOOLS_VERSION)
 ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 KIND ?= $(LOCALBIN)/kind-$(KIND_VERSION)
+ISTIOCTL ?= $(LOCALBIN)/istio-$(ISTIO_VERSION)/bin/istioctl
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.3.0
@@ -304,6 +322,15 @@ CONTROLLER_TOOLS_VERSION ?= v0.22.0
 ENVTEST_VERSION ?= v0.25.0
 GOLANGCI_LINT_VERSION ?= v2.13.2
 KIND_VERSION ?= v0.33.0
+ISTIO_VERSION ?= 1.32.2
+
+.PHONY: istioctl
+istioctl: $(ISTIOCTL) ## Download istioctl (test-gateway only) locally if necessary, checking its published checksum.
+$(ISTIOCTL): $(LOCALBIN)
+	@set -e; f=istio-$(ISTIO_VERSION)-linux-amd64.tar.gz; \
+	url=https://github.com/istio/istio/releases/download/$(ISTIO_VERSION)/$$f; \
+	cd $(LOCALBIN); curl -fsSL -o "$$f" "$$url"; curl -fsSL -o "$$f.sha256" "$$url.sha256"; \
+	sha256sum -c "$$f.sha256"; tar -xzf "$$f"; rm -f "$$f" "$$f.sha256"
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.

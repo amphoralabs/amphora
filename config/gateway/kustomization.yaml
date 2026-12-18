@@ -1,0 +1,20 @@
+# Gateway mode: Amphora's access check behind an Envoy-based inference
+# gateway. Use together with the config/podtls component (the gateway calls
+# model pods through their TLS sidecar):
+#
+#   components: [../../podtls, ../../gateway]
+#
+# It adds amphora-gatekeeper, the proxy in -ext-authz mode, which answers the
+# gateway's external authorization checks over mutual TLS, and lets the
+# gateway's certificate (common name amphora-gateway, issued from the same
+# amphora-ca) call model pods under the tenant check. The gateway side for
+# Istio is in istio/. See docs/install.md and docs/security-controls.md.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+- gatekeeper.yaml
+patches:
+- target:
+    kind: Deployment
+    labelSelector: control-plane=controller-manager
+  path: manager-patch.yaml

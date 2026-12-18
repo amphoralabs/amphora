@@ -161,3 +161,20 @@ jobs:
       - name: deploy
         run: make test-deploy
 
+
+  gateway:
+    # Installs gateway mode from the manifests that ship in config/ onto a throwaway kind cluster
+    # with a real cert-manager and Istio (both fetched from the network) and sends requests through
+    # the gateway: the access check, the serving labels and a gradual rollout with a rollback.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gateway
+        run: make test-gateway

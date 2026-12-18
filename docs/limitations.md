@@ -55,14 +55,13 @@ What Amphora does not do, or does only partly, today.
 - **Gateway mode (`-ext-authz`) checks access only.** Behind an inference gateway the gateway does the
   routing: there is no connection deferral (a model that is not serving is `403`), a gradual rollout
   reaches the new version only through a route rule on `X-Amphora-Version` and a second pool (without
-  them it gets nothing and is judged on what its sidecar counted, so set `minRequests`; the split
-  through a gateway's route is covered by unit tests only), and the audit record has the decision to
+  them it gets nothing and is judged on what its sidecar counted, so set `minRequests`), and the audit record has the decision to
   let a request through, not where it went. The serving label keeps only a gateway that selects on it away from
   unchecked pods: anyone allowed to edit pods in the tenant's namespace can set it too. Without
   the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
   request to another tenant's pod. Pool pods created before `--pod-tls-gateway-clients` was set keep
-  their old sidecar until they are replaced. It has been tried by hand with Istio 1.32 in a kind
-  cluster; it is not covered by the automated tests.
+  their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it with
+  Istio 1.32 and a stub model on a single-node kind cluster only; other gateways and real GPUs are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
@@ -117,3 +116,5 @@ What Amphora does not do, or does only partly, today.
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
   with no real GPU. Every tagged release repeats that install against its published images. The GPU
   validation suite installs the same manifests, with test settings, on k3s with a real GPU.
+  Gateway mode (`config/samples/gateway` and `config/gateway/istio`) is deployed and checked the same
+  way by `make test-gateway` (another CI job), with Istio as the gateway; releases do not repeat it.

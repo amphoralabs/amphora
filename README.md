@@ -142,11 +142,12 @@ make test-e2e         # builds the images and runs the full path on a throwaway 
 make lint             # golangci-lint (the version CI uses)
 make shellcheck       # every shell script
 make test-deploy      # installs the shipped manifests with a real cert-manager
+make test-gateway     # installs gateway mode with a real cert-manager and Istio, sends requests through it
 make test-objectlock  # audit store tests against a throwaway MinIO server
 make build-audit      # the amphora-audit CLI
 ```
 
-The end-to-end and deploy tests create their own clusters and refuse to run against any other.
+The end-to-end, deploy and gateway tests create their own clusters and refuse to run against any other.
 [test/gpu](test/gpu/README.md) is the validation suite for a real GPU machine; it can also rent one on AWS or Azure.
 
 ## Feedback

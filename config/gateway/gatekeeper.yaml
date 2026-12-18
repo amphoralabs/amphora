@@ -1,0 +1,99 @@
+# The access check for an inference gateway: the proxy image in -ext-authz
+# mode. It forwards nothing. Two replicas, because the gateway refuses every
+# request while none is ready (it must fail closed).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-gatekeeper-tls
+  namespace: amphora-system
+spec:
+  secretName: amphora-gatekeeper-tls
+  dnsNames:
+  - amphora-gatekeeper.amphora-system.svc
+  - amphora-gatekeeper.amphora-system.svc.cluster.local
+  usages: [server auth, digital signature]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: amphora-ca
+    kind: ClusterIssuer
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amphora-gatekeeper
+  namespace: amphora-system
+  labels:
+    app.kubernetes.io/name: amphora
+    app.kubernetes.io/component: gatekeeper
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: amphora
+      app.kubernetes.io/component: gatekeeper
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: amphora
+        app.kubernetes.io/component: gatekeeper
+    spec:
+      # The proxy's read-only role: it watches ModelDeployment status.
+      serviceAccountName: amphora-proxy
+      securityContext:
+        runAsNonRoot: true
+      containers:
+      - name: gatekeeper
+        image: proxy:latest
+        args:
+        - -ext-authz
+        - -sync-from-cluster
+        - -addr=:8443
+        - -tls-cert=/tls/tls.crt
+        - -tls-key=/tls/tls.key
+        # The gateway's client certificate is issued from the same CA.
+        - -tls-client-ca=/tls/ca.crt
+        - -ext-authz-gateways=amphora-gateway
+        ports:
+        - name: http
+          containerPort: 8443
+        # Ready only once the model list is loaded; until then every check is 503.
+        readinessProbe:
+          httpGet: {path: /readyz, port: http, scheme: HTTPS}
+          periodSeconds: 5
+        livenessProbe:
+          httpGet: {path: /healthz, port: http, scheme: HTTPS}
+          initialDelaySeconds: 5
+          periodSeconds: 20
+        volumeMounts:
+        - {name: tls, mountPath: /tls, readOnly: true}
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {cpu: "1", memory: 256Mi}
+      volumes:
+      - name: tls
+        secret:
+          secretName: amphora-gatekeeper-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: amphora-gatekeeper
+  namespace: amphora-system
+  labels:
+    app.kubernetes.io/name: amphora
+    app.kubernetes.io/component: gatekeeper
+spec:
+  selector:
+    app.kubernetes.io/name: amphora
+    app.kubernetes.io/component: gatekeeper
+  ports:
+  - name: http
+    port: 8443
+    targetPort: http
