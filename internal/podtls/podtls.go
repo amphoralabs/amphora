@@ -28,6 +28,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -36,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 )
@@ -101,11 +103,30 @@ type TenantCheck struct {
 	Clients   []string
 }
 
+// CountsPath is where the sidecar answers how many requests it forwarded
+// and how many failed (Counts, as JSON). Only Readers may ask; to anyone
+// else it is refused, never forwarded.
+const CountsPath = "/.amphora/counts"
+
+// Counts are the requests the sidecar forwarded to the model server since it
+// started, and those that failed: a 5xx answer, or no answer.
+type Counts struct {
+	Requests int64 `json:"requests"`
+	Errors   int64 `json:"errors"`
+}
+
+// CountsAccess names the clients that may read Counts. Their own requests
+// (the controller's checks) are not counted.
+type CountsAccess struct {
+	Readers []string
+}
+
 // NewHandler forwards requests from allowed clients to upstream (the model
 // server on loopback). The client identity is the verified certificate's
 // common name; only VerifiedChains is consulted, never a merely presented
 // certificate.
-func NewHandler(upstream *url.URL, allowed []string, tenant TenantCheck, logger *slog.Logger) http.Handler {
+func NewHandler(upstream *url.URL, allowed []string, tenant TenantCheck, counts CountsAccess,
+	logger *slog.Logger) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -113,6 +134,11 @@ func NewHandler(upstream *url.URL, allowed []string, tenant TenantCheck, logger 
 	for _, a := range allowed {
 		allow[a] = struct{}{}
 	}
+	readers := make(map[string]struct{}, len(counts.Readers))
+	for _, c := range counts.Readers {
+		readers[c] = struct{}{}
+	}
+	var requests, failures atomic.Int64
 	checked := make(map[string]struct{}, len(tenant.Clients))
 	if tenant.Namespace != "" {
 		for _, c := range tenant.Clients {
@@ -136,15 +162,58 @@ func NewHandler(upstream *url.URL, allowed []string, tenant TenantCheck, logger 
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		_, reader := readers[id]
+		if r.URL.Path == CountsPath {
+			if !reader || r.Method != http.MethodGet {
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(Counts{Requests: requests.Load(), Errors: failures.Load()})
+			return
+		}
 		if _, ok := checked[id]; ok && !forNamespace(r, tenant.Namespace) {
 			logger.Warn("denied request for another tenant's model", "identity", id,
 				"model", r.Header.Values(ModelHeader), "namespace", tenant.Namespace)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		rp.ServeHTTP(w, r)
+		if reader {
+			rp.ServeHTTP(w, r)
+			return
+		}
+		sw := &statusWriter{ResponseWriter: w}
+		rp.ServeHTTP(sw, r)
+		requests.Add(1)
+		if sw.status >= http.StatusInternalServerError {
+			failures.Add(1)
+		}
 	})
 }
+
+// statusWriter records the status of a response. A response the proxy could
+// not get from the model server is a 502 from its ErrorHandler.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+// Unwrap lets the reverse proxy flush streamed responses through it.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 // forNamespace reports whether r names exactly one model, and that model is in
 // namespace.

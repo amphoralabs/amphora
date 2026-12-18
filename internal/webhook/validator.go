@@ -79,9 +79,9 @@ type ModelDeploymentValidator struct {
 	// Checkers are the names of the checkers registered with the manager;
 	// spec.evalGate.checker must name one of them.
 	Checkers []string
-	// MeasuresTraffic is set when the manager can read the Proxy's request
-	// counts; without them a rollout could never be judged, so
-	// spec.rollout is refused.
+	// MeasuresTraffic is set when the manager can read a rollout's request
+	// counts (from the Proxy, or from model pods' TLS sidecars); without them
+	// a rollout could never be judged, so spec.rollout is refused.
 	MeasuresTraffic bool
 }
 
@@ -236,8 +236,8 @@ func (v *ModelDeploymentValidator) validateRollout(ro *amphorav1alpha1.RolloutSp
 	}
 	var errs []error
 	if !v.MeasuresTraffic {
-		errs = append(errs, errors.New("spec.rollout: the manager cannot read the proxy's request counts "+
-			"(--proxy-metrics-port), so a rollout could not be judged"))
+		errs = append(errs, errors.New("spec.rollout: the manager cannot read request counts "+
+			"(--proxy-metrics-port, or --pod-tls-gateway-clients), so a rollout could not be judged"))
 	}
 	for i := 1; i < len(ro.Steps); i++ {
 		if ro.Steps[i] <= ro.Steps[i-1] {

@@ -31,10 +31,14 @@ import (
 // and is published as status.endpoint. Anything that routes by pod label,
 // such as an inference gateway's pool selector, can select on it to reach
 // only tested versions: a pod that is starting, being checked, a release
-// candidate or rolled back never carries it.
+// candidate or rolled back never carries it. During a gradual rollout the new
+// version, which passed the checks too, carries ServingLabelNext instead, so
+// a second pool can select it for its share of traffic.
 const (
 	ServingLabel      = "amphora.amphora.sh/serving"
 	servingLabelValue = labelValueTrue
+	// ServingLabelNext is ServingLabel's value on the version being rolled out.
+	ServingLabelNext = "next"
 )
 
 // servingPodName is the pod of md that may carry ServingLabel, or "".
@@ -45,28 +49,42 @@ func servingPodName(md *amphorav1alpha1.ModelDeployment) string {
 	return md.Status.ActivePod
 }
 
-// syncServingLabel puts ServingLabel on md's serving pod and removes it from
-// every other pod of md. Removals come first, so an error never leaves an
-// extra pod labelled.
+// servingLabels is the ServingLabel value each of md's pods should carry;
+// pods not listed carry none.
+func servingLabels(md *amphorav1alpha1.ModelDeployment) map[string]string {
+	want := map[string]string{}
+	serving := servingPodName(md)
+	if serving == "" {
+		return want
+	}
+	want[serving] = servingLabelValue
+	if ro := md.Status.Rollout; ro != nil && ro.Pod != "" && ro.Pod != serving {
+		want[ro.Pod] = ServingLabelNext
+	}
+	return want
+}
+
+// syncServingLabel sets ServingLabel on md's pods as servingLabels says.
+// Removals come first, so an error never leaves an extra pod labelled.
 func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(md.Namespace),
 		client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
 		return fmt.Errorf("listing pods for the serving label: %w", err)
 	}
-	want := servingPodName(md)
+	want := servingLabels(md)
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if _, has := p.Labels[ServingLabel]; has && p.Name != want {
-			if err := r.patchServingLabel(ctx, p, false); err != nil {
+		if _, has := p.Labels[ServingLabel]; has && want[p.Name] == "" {
+			if err := r.patchServingLabel(ctx, p, ""); err != nil {
 				return err
 			}
 		}
 	}
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if p.Name == want && p.Labels[ServingLabel] != servingLabelValue && p.DeletionTimestamp.IsZero() {
-			if err := r.patchServingLabel(ctx, p, true); err != nil {
+		if v := want[p.Name]; v != "" && p.Labels[ServingLabel] != v && p.DeletionTimestamp.IsZero() {
+			if err := r.patchServingLabel(ctx, p, v); err != nil {
 				return err
 			}
 		}
@@ -74,18 +92,19 @@ func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *am
 	return nil
 }
 
-func (r *ModelDeploymentReconciler) patchServingLabel(ctx context.Context, pod *corev1.Pod, on bool) error {
+// patchServingLabel sets ServingLabel on pod to value; "" removes it.
+func (r *ModelDeploymentReconciler) patchServingLabel(ctx context.Context, pod *corev1.Pod, value string) error {
 	patch := client.MergeFrom(pod.DeepCopy())
-	if on {
+	if value != "" {
 		if pod.Labels == nil {
 			pod.Labels = map[string]string{}
 		}
-		pod.Labels[ServingLabel] = servingLabelValue
+		pod.Labels[ServingLabel] = value
 	} else {
 		delete(pod.Labels, ServingLabel)
 	}
 	if err := r.Patch(ctx, pod, patch); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("setting the serving label on pod %s to %t: %w", pod.Name, on, err)
+		return fmt.Errorf("setting the serving label on pod %s to %q: %w", pod.Name, value, err)
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
@@ -130,7 +131,8 @@ func newTenantFixture(t *testing.T, tenant TenantCheck, upstreamHandler http.Han
 		t.Fatal(err)
 	}
 	up, _ := url.Parse(f.upstream.URL)
-	srv := httptest.NewUnstartedServer(NewHandler(up, []string{cnProxy, cnController}, tenant, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	srv := httptest.NewUnstartedServer(NewHandler(up, []string{cnProxy, cnController}, tenant,
+		CountsAccess{Readers: []string{cnController}}, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	srv.TLS = cfg
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -316,5 +318,71 @@ func TestConfigurationIsValidated(t *testing.T) {
 	_ = os.WriteFile(key, kp, 0o600)
 	if _, err := ServerTLSConfig(ctx, cert, key, junk); err == nil {
 		t.Error("a CA bundle with no certificates was accepted")
+	}
+}
+
+// readCounts asks the sidecar for its counts as cn.
+func (f *fixture) readCounts(t *testing.T, cn string) (int, Counts) {
+	t.Helper()
+	resp, err := f.client(t, f.ca, cn).Get(f.url + CountsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var c Counts
+	if resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(&c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, c
+}
+
+func TestCountsForwardedRequestsAndFailures(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/fail":
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case "/missing":
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			_, _ = io.WriteString(w, "ok")
+		}
+	})
+	get := func(cn, path string) {
+		resp, err := f.client(t, f.ca, cn).Get(f.url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	get(cnProxy, "/ok")
+	get(cnProxy, "/ok")
+	get(cnProxy, "/missing") // a 4xx is the caller's mistake, not a failure
+	get(cnProxy, "/fail")
+	get(cnController, "/fail") // the controller's own checks are not traffic
+
+	if code, c := f.readCounts(t, cnController); code != http.StatusOK || c != (Counts{Requests: 4, Errors: 1}) {
+		t.Fatalf("got %d %+v, want 200 {4 1}", code, c)
+	}
+	hits := f.hits.Load()
+	if code, _ := f.readCounts(t, cnProxy); code != http.StatusForbidden {
+		t.Fatalf("a caller that may not read the counts got %d, want 403", code)
+	}
+	if f.hits.Load() != hits {
+		t.Fatal("a refused counts request was forwarded to the model server")
+	}
+}
+
+func TestCountsAnUnreachableModelServerAsAFailure(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") })
+	f.upstream.Close()
+	resp, err := f.client(t, f.ca, cnProxy).Get(f.url + "/v1/completions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if code, c := f.readCounts(t, cnController); code != http.StatusOK || c != (Counts{Requests: 1, Errors: 1}) {
+		t.Fatalf("got %d %+v, want 200 {1 1}", code, c)
 	}
 }

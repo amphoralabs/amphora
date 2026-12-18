@@ -112,18 +112,18 @@ func TestProxyMetricsReader(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	got, err := reader(pod("p1", true), pod("p2", true), pod("starting", false)).ReadNext(ctx, metricsModel)
+	got, err := reader(pod("p1", true), pod("p2", true), pod("starting", false)).ReadNext(ctx, metricsModel, "")
 	if err != nil || len(got) != 2 || got["p1"] != (TrafficCounts{Requests: 5, Errors: 1}) {
 		t.Fatalf("read %+v err %v, want both Ready replicas", got, err)
 	}
 	// Fail closed: no replica to read means nothing was measured.
-	if _, err := reader(pod("starting", false)).ReadNext(ctx, metricsModel); err == nil {
+	if _, err := reader(pod("starting", false)).ReadNext(ctx, metricsModel, ""); err == nil {
 		t.Error("no Ready proxy pod read as zero traffic")
 	}
 	// Fail closed: one unreadable replica makes the whole reading incomplete.
 	broken := pod("broken", true)
 	broken.Status.PodIP = "127.0.0.2"
-	if _, err := reader(pod("p1", true), broken).ReadNext(ctx, metricsModel); err == nil {
+	if _, err := reader(pod("p1", true), broken).ReadNext(ctx, metricsModel, ""); err == nil {
 		t.Error("an unreadable replica was skipped")
 	}
 }

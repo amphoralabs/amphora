@@ -112,8 +112,9 @@ func main() {
 			"spec.evalGate.checker")
 	flag.StringVar(&checkerCA, "checker-ca", "", "PEM CA bundle for https checkers (default: system roots)")
 	flag.IntVar(&proxyMetricsPort, "proxy-metrics-port", 0,
-		"Port of the proxy's plain-HTTP metrics listener (its -metrics-addr). Required for spec.rollout: a rollout "+
-			"is judged on the request counts read there from every Ready proxy pod. 0 turns rollouts off")
+		"Port of the proxy's plain-HTTP metrics listener (its -metrics-addr). Required for spec.rollout unless "+
+			"-pod-tls-gateway-clients is set: a rollout is judged on the request counts read there from every Ready "+
+			"proxy pod. With gateway clients the counts come from the new version's TLS sidecar instead")
 	flag.StringVar(&proxyNamespace, "proxy-namespace", "",
 		"Namespace of the proxy pods (default: the manager's own namespace)")
 	flag.StringVar(&proxySelector, "proxy-selector", "app.kubernetes.io/component=proxy",
@@ -275,7 +276,7 @@ func main() {
 			RequireImageDigest: imageVerifier != nil,
 			VerifyModelFiles:   modelVerify != nil,
 			Checkers:           checkerFlags.names(),
-			MeasuresTraffic:    proxyMetricsPort != 0, // a bad setting stopped setupControllers
+			MeasuresTraffic:    measuresTraffic(proxyMetricsPort, podTLS), // a bad setting stopped setupControllers
 		}); err != nil {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
@@ -428,6 +429,12 @@ func (f *modelSigningFlags) signers() []string {
 	return out
 }
 
+// measuresTraffic reports whether rollouts can read request counts: from
+// the proxy, or from model pods' sidecars when gateways call them.
+func measuresTraffic(proxyMetricsPort int, podTLS *controller.PodTLSConfig) bool {
+	return proxyMetricsPort != 0 || podTLS.GatewayMode()
+}
+
 func proxyTraffic(mgr ctrl.Manager, port int, namespace, selector string) (controller.TrafficReader, error) {
 	if port == 0 {
 		return nil, nil
@@ -458,6 +465,12 @@ func setupControllers(mgr ctrl.Manager, c controllers) error {
 	traffic, err := proxyTraffic(mgr, c.proxyMetricsPort, c.proxyNamespace, c.proxySelector)
 	if err != nil {
 		return fmt.Errorf("configuring the proxy's request counts: %w", err)
+	}
+	if c.podTLS.GatewayMode() {
+		// Gateways call model pods directly, so the proxy does not see all of
+		// a new version's traffic; its own sidecar does.
+		setupLog.Info("rollouts read the new version's request counts from its TLS sidecar")
+		traffic = &controller.SidecarTrafficReader{Client: mgr.GetClient(), TLS: c.podClientTLS}
 	}
 	canaries := &controller.HTTPCanaryRunner{TLS: c.podClientTLS}
 	if err := (&controller.ModelDeploymentReconciler{

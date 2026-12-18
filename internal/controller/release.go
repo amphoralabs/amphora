@@ -185,6 +185,10 @@ func (r *ModelDeploymentReconciler) holdRelease(ctx context.Context, md *amphora
 	if err := r.Status().Update(ctx, md); err != nil {
 		return ctrl.Result{}, err
 	}
+	// A rollout that started or ended changes which pod is labelled "next".
+	if err := r.syncServingLabel(ctx, md); err != nil {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 

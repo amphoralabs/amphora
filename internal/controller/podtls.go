@@ -109,6 +109,12 @@ func ParseGatewayClients(csv string) ([]string, error) {
 	return out, nil
 }
 
+// GatewayMode reports whether inference gateways may call serving pods
+// directly: a rollout's counts then come from the new version's sidecar.
+func (c *PodTLSConfig) GatewayMode() bool {
+	return c.Enabled() && len(c.GatewayClients) > 0
+}
+
 // Enabled reports whether serving pods get the TLS sidecar.
 func (c *PodTLSConfig) Enabled() bool {
 	return c != nil && c.SidecarImage != ""

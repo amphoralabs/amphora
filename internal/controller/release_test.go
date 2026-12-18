@@ -92,12 +92,15 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		return md.Generation
 	}
 	newImageSpec := func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage }
-	// labelled reports whether pod name carries the serving label.
-	labelled := func(name string) bool {
+	// servingLabelOf is pod name's serving label ("" if none).
+	servingLabelOf := func(name string) string {
 		var pod corev1.Pod
 		Expect(k8sClient.Get(ctx, podKey(name), &pod)).To(Succeed())
-		return pod.Labels[ServingLabel] == servingLabelValue
+		return pod.Labels[ServingLabel]
 	}
+	// labelled reports whether pod name carries the serving label for the
+	// version that serves.
+	labelled := func(name string) bool { return servingLabelOf(name) == servingLabelValue }
 
 	// serve creates a deployment and promotes its first pod on a node with
 	// vramMB of VRAM.
@@ -443,7 +446,8 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(md.Status.Endpoint).To(Equal(servingURL), "the current version keeps the rest")
 			Expect(md.Status.ActivePod).To(Equal(old))
 			Expect(released().Reason).To(Equal(reasonRolloutInProgress))
-			Expect(labelled(candidate)).To(BeFalse(), "a candidate in a rollout is not labelled until it takes over")
+			Expect(servingLabelOf(candidate)).To(Equal(ServingLabelNext),
+				"a candidate in a rollout is labelled for the next pool only until it takes over")
 			Expect(labelled(old)).To(BeTrue())
 
 			By("failures counted before the rollout do not count against it")
@@ -480,6 +484,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 
 		It("rolls back when too many of the new version's requests fail", func() {
 			candidate := startRollout("roll-errors", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			Expect(servingLabelOf(candidate)).To(Equal(ServingLabelNext))
 			count(20, 2) // 10% > the default 5%
 			reconcileOnce()
 			md := get()
@@ -490,6 +495,19 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(released().Reason).To(Equal(reasonReleaseFailed))
 			Expect(released().Message).To(ContainSubstring("2 of 20 requests"))
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, podKey(candidate), &corev1.Pod{}))).To(BeTrue())
+		})
+
+		It("stops the new version's share of traffic before taking its label away", func() {
+			candidate := startRollout("roll-label-order", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			count(20, 2)
+			reconciler.Client = patchFailingClient{k8sClient}
+			_, _ = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+			Expect(get().Status.Rollout).To(BeNil(), "no share of traffic is sent to the new version any more")
+			Expect(gone(candidate)).To(BeTrue(), "a label that cannot be removed does not stop the rollback")
+			Expect(get().Status.EvalFailures).To(Equal(int32(1)))
+			reconciler.Client = k8sClient
+			reconcileOnce()
+			Expect(get().Status.Rollout).To(BeNil(), "the rolled-back version is not tried again at once")
 		})
 
 		It("rolls back when the proxy's counts cannot be read", func() {
@@ -559,7 +577,7 @@ type fakeTraffic struct {
 	err    error
 }
 
-func (f *fakeTraffic) ReadNext(context.Context, string) (map[string]TrafficCounts, error) {
+func (f *fakeTraffic) ReadNext(context.Context, string, string) (map[string]TrafficCounts, error) {
 	if f.err != nil {
 		return nil, f.err
 	}

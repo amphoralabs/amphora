@@ -63,7 +63,7 @@ func tallyKey(model, pod string) string { return model + "|" + pod }
 // startRollout sends the first step's share of traffic to the candidate.
 func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
 	model string, pod *corev1.Pod, res releaseResult) (ctrl.Result, error) {
-	counts, err := r.Traffic.ReadNext(ctx, model)
+	counts, err := r.Traffic.ReadNext(ctx, model, pod.Name)
 	if err != nil {
 		return r.failRelease(ctx, md, model, pod, reasonRolloutUnmeasured, err)
 	}
@@ -98,7 +98,7 @@ func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amph
 		return r.failRelease(ctx, md, model, pod, reasonRolloutNotConfigured,
 			errors.New("the manager cannot read the proxy's request counts"))
 	}
-	counts, err := r.Traffic.ReadNext(ctx, model)
+	counts, err := r.Traffic.ReadNext(ctx, model, pod.Name)
 	if err != nil {
 		return r.failRelease(ctx, md, model, pod, reasonRolloutUnmeasured, err)
 	}
@@ -161,6 +161,14 @@ func (r *ModelDeploymentReconciler) stopRollout(ctx context.Context, md *amphora
 	md.Status.Rollout = nil
 	if err := r.Status().Update(ctx, md); err != nil {
 		return fmt.Errorf("moving traffic back to the current version: %w", err)
+	}
+	// Only now, with no share of traffic sent to it, does the new version
+	// leave a pool that selects it by label. Every caller then removes the
+	// pod, which takes it out of any pool anyway, so a failure here must not
+	// stop the rollback.
+	if err := r.syncServingLabel(ctx, md); err != nil {
+		log.FromContext(ctx).Error(err, "the new version's label could not be removed; it is being removed",
+			"model", model, "pod", ro.Pod)
 	}
 	return nil
 }

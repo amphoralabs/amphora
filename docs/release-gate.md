@@ -83,4 +83,8 @@ Ready proxy pod, over the proxy's plain-HTTP metrics listener (`-metrics-addr` o
 is rolled back: traffic leaves it before it is removed, and the release counts as failed (retried,
 then paused after 3 failures). It **fails closed**: counts that cannot be read from every Ready
 proxy pod, or a new version that stops being ready, roll it back too. After a manager restart the
-current step starts over, because the counts are kept in memory.
+current step starts over, because the counts are kept in memory. With `--pod-tls-gateway-clients`
+(inference gateways call model pods), the counts come from the new version's TLS sidecar instead,
+which sees the proxy's and the gateways' requests alike; see
+[Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in). The new
+version carries the label `amphora.amphora.sh/serving: "next"` while it is rolled out.
