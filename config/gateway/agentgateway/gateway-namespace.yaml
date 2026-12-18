@@ -1,0 +1,85 @@
+# Apply in the namespace of your Gateway (a Gateway API Gateway with
+# gatewayClassName agentgateway), after replacing GATEWAY_NAME with its name:
+#
+#   sed 's/GATEWAY_NAME/<gateway>/g' gateway-namespace.yaml | kubectl apply -n <namespace> -f -
+#
+# The Gateway must verify client certificates and use the parameters below:
+#
+#   spec:
+#     infrastructure:
+#       parametersRef: {group: agentgateway.dev, kind: AgentgatewayParameters, name: amphora-gateway}
+#     tls:
+#       frontend:
+#         default:
+#           validation:
+#             mode: AllowValidOnly
+#             caCertificateRefs: [{group: "", kind: ConfigMap, name: <your callers' CA bundle>}]
+---
+# The gateway's client certificate: amphora-gatekeeper believes the tenant it
+# passes on only from this name, and model pods' sidecars admit it.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-gateway-client
+spec:
+  commonName: amphora-gateway
+  secretName: amphora-gateway-client
+  usages: [client auth, digital signature]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: amphora-ca
+    kind: ClusterIssuer
+---
+# The gateway pod reads that certificate from files, so policies in other
+# namespaces (the gatekeeper's, each tenant's) can use it without a copy of
+# the Secret there. Only this directory is readable by file references. If
+# your Gateway already has parameters, merge these into them.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: amphora-gateway
+spec:
+  rawConfig:
+    config:
+      fileAccess:
+        allow: [/var/run/amphora-gateway-client]
+  deployment:
+    spec:
+      template:
+        spec:
+          volumes:
+          - name: amphora-gateway-client
+            secret: {secretName: amphora-gateway-client}
+          containers:
+          - name: agentgateway
+            volumeMounts:
+            - {name: amphora-gateway-client, mountPath: /var/run/amphora-gateway-client, readOnly: true}
+---
+# Every request through the gateway is checked before a route is chosen
+# (PreRouting), so the route can match the X-Amphora-Version the check
+# returns. The check refuses the request when it cannot be reached.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: amphora-check
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: Gateway, name: GATEWAY_NAME}
+  traffic:
+    phase: PreRouting
+    extAuth:
+      backendRef: {name: amphora-gatekeeper, namespace: amphora-system, port: 8443}
+      failureMode: FailClosed
+      forwardBody: {maxSize: 1048576}
+      http:
+        allowedRequestHeaders: [content-type]
+        # agentgateway passes on no X-Forwarded-Client-Cert: build one from the
+        # common name of the client certificate the listener verified, only
+        # for a name that can be a namespace (so no quote or comma in it).
+        addRequestHeaders:
+          x-forwarded-client-cert: >-
+            source.subjectCn.matches("^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
+            ? "Subject=\"CN=" + source.subjectCn + "\"" : "none"
+        allowedResponseHeaders: [x-amphora-tenant, x-amphora-model, x-amphora-version]

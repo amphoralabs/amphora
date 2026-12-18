@@ -17,6 +17,7 @@ limitations under the License.
 package gateway
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -37,7 +38,7 @@ const (
 
 	repoRoot  = "../.."
 	systemNS  = "amphora-system"
-	gatewayNS = "istio-ingress"
+	gatewayNS = "ingress"
 	tenantNS  = "team-a"
 	model     = "llm"
 
@@ -47,7 +48,30 @@ const (
 	kindPod          = "pod"
 	servingLabel     = "{.metadata.labels.amphora\\.amphora\\.sh/serving}"
 	code200          = "200"
+
+	istio        = "istio"
+	agentgateway = "agentgateway"
+	// Pinned: the charts are fetched over the network on every run.
+	agentgatewayChart   = "oci://cr.agentgateway.dev/charts/agentgateway"
+	agentgatewayVersion = "v1.8.1"
 )
+
+// gatewayKind is the inference gateway under test: $GATEWAY, istio by default.
+func gatewayKind() string {
+	if g := os.Getenv("GATEWAY"); g != "" {
+		return g
+	}
+	return istio
+}
+
+// gatewayService is the Service the gateway controller creates for the
+// Gateway named "gateway" (and the name of its Deployment).
+func gatewayService() string {
+	if gatewayKind() == istio {
+		return "gateway-istio"
+	}
+	return "gateway"
+}
 
 func run(name string, args ...string) (string, error) {
 	out, err := exec.Command(name, args...).CombinedOutput() // #nosec G204 -- test helper, fixed binaries
@@ -150,7 +174,7 @@ func request(name, caller, model string, n int) map[string]int {
 	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "--cert", "/c/tls.crt", "--key", "/c/tls.key",
 		"-H", "content-type: application/json", "-d", string(body), "-w", "%{http_code}\n")
 	for range n {
-		args = append(args, "-o", "/dev/null", "https://gateway-istio."+gatewayNS+".svc/") // -o is per URL
+		args = append(args, "-o", "/dev/null", "https://"+gatewayService()+"."+gatewayNS+".svc/") // -o is per URL
 	}
 	const key = "name"
 	overrides, err := json.Marshal(map[string]any{"spec": map[string]any{
@@ -181,7 +205,14 @@ var _ = BeforeSuite(func() {
 	cluster := os.Getenv("GATEWAY_KIND_CLUSTER")
 	Expect(cluster).NotTo(BeEmpty(), "GATEWAY_KIND_CLUSTER unset: run via `make test-gateway`, which owns the cluster")
 	Expect(os.Getenv("KUBECONFIG")).NotTo(BeEmpty(), "KUBECONFIG must point at the gateway cluster's own kubeconfig")
-	Expect(os.Getenv("ISTIOCTL")).NotTo(BeEmpty(), "ISTIOCTL unset: run via `make test-gateway`")
+	switch gatewayKind() {
+	case istio:
+		Expect(os.Getenv("ISTIOCTL")).NotTo(BeEmpty(), "ISTIOCTL unset: run via `make test-gateway`")
+	case agentgateway:
+		Expect(os.Getenv("HELM")).NotTo(BeEmpty(), "HELM unset: run via `make test-gateway GATEWAY=agentgateway`")
+	default:
+		Fail("GATEWAY must be istio or agentgateway, not " + gatewayKind())
+	}
 	ctxName, err := run("kubectl", "config", "current-context")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(ctxName).To(Equal("kind-"+cluster), "refusing to run against context %q", ctxName)
@@ -207,7 +238,65 @@ var _ = BeforeSuite(func() {
 	}
 })
 
-var _ = Describe("amphora behind an Istio inference gateway, installed from the shipped manifests", Ordered, func() {
+// installGateway installs the gateway controller with the shipped settings
+// for it, the test Gateway, and the shipped files for the gateway's side.
+func installGateway() {
+	GinkgoHelper()
+	switch gatewayKind() {
+	case istio:
+		out, err := run(os.Getenv("ISTIOCTL"), "install", "-y", "--set", "profile=minimal",
+			"--set", "values.pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true",
+			"--set", "values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true",
+			"-f", filepath.Join(repoRoot, "config", "gateway", "istio", "mesh-config.yaml"))
+		Expect(err).NotTo(HaveOccurred(), out)
+	case agentgateway:
+		helm := os.Getenv("HELM")
+		for _, c := range [][]string{
+			{"agentgateway-crds", agentgatewayChart + "-crds"},
+			{agentgateway, agentgatewayChart, "--set", "inferenceExtension.enabled=true"},
+		} {
+			args := append([]string{"upgrade", "-i", c[0], c[1], "--version", agentgatewayVersion,
+				"-n", "agentgateway-system", "--create-namespace", "--wait"}, c[2:]...)
+			out, err := run(helm, args...)
+			Expect(err).NotTo(HaveOccurred(), "helm %s:\n%s", c[0], out)
+		}
+	}
+}
+
+// setUpGateway applies the test Gateway and the shipped files for the
+// gateway's side, once the callers' certificates exist.
+func setUpGateway() {
+	GinkgoHelper()
+	switch gatewayKind() {
+	case istio:
+		Expect(apply(gatewayNS, shipped("gateway/istio/gateway-namespace.yaml", "GATEWAY_NAME", "gateway"))).
+			To(Succeed())
+	case agentgateway:
+		Expect(apply(systemNS, shipped("gateway/agentgateway/system.yaml", "GATEWAY_NAMESPACE", gatewayNS))).
+			To(Succeed())
+		Expect(apply(gatewayNS, shipped("gateway/agentgateway/gateway-namespace.yaml", "GATEWAY_NAME", "gateway"))).
+			To(Succeed())
+		// The listener verifies callers against a CA bundle in a ConfigMap.
+		ca := kubectl("get", "secret", "callers-ca", "-n", gatewayNS, "-o", "jsonpath={.data.tls\\.crt}")
+		pem, err := base64.StdEncoding.DecodeString(ca)
+		Expect(err).NotTo(HaveOccurred())
+		kubectl("create", "configmap", "callers-ca-bundle", "-n", gatewayNS, "--from-literal=ca.crt="+string(pem))
+	}
+	kubectl("wait", "--for=condition=Ready", "certificate", "--all", "-n", gatewayNS, "--timeout=180s")
+	Expect(apply("", testdata("gateway-"+gatewayKind()+".yaml"))).To(Succeed())
+}
+
+// setUpTenant applies the shipped per-tenant files for the gateway.
+func setUpTenant() {
+	GinkgoHelper()
+	Expect(apply(tenantNS, shipped("gateway/"+gatewayKind()+"/tenant.yaml", "GATEWAY_NAMESPACE", gatewayNS,
+		"NAMESPACE", tenantNS))).To(Succeed())
+	if gatewayKind() == istio {
+		Expect(apply("", testdata("tenant-istio.yaml"))).To(Succeed())
+	}
+}
+
+var _ = Describe("amphora behind an inference gateway, installed from the shipped manifests", Ordered, func() {
 	AfterEach(func() {
 		if CurrentSpecReport().Failed() {
 			for _, ns := range []string{systemNS, gatewayNS, tenantNS} {
@@ -218,25 +307,21 @@ var _ = Describe("amphora behind an Istio inference gateway, installed from the 
 				logs, _ := kubectlTry("logs", d, "-n", systemNS, "--tail=60")
 				_, _ = fmt.Fprintf(GinkgoWriter, "--- %s ---\n%s\n", d, logs)
 			}
-			gw, _ := kubectlTry("logs", "deploy/gateway-istio", "-n", gatewayNS, "--tail=40")
+			gw, _ := kubectlTry("logs", "deploy/"+gatewayService(), "-n", gatewayNS, "--tail=40")
 			md, _ := kubectlTry("get", kindMD, model, "-n", tenantNS, "-o", "yaml")
 			_, _ = fmt.Fprintf(GinkgoWriter, "--- gateway ---\n%s\n--- %s ---\n%s\n", gw, model, md)
 		}
 	})
 
-	It("installs cert-manager, Istio with the shipped mesh settings, and amphora in gateway mode", func() {
+	It("installs cert-manager, the gateway with the shipped settings, and amphora in gateway mode", func() {
 		By("cert-manager")
 		kubectl("apply", "-f", certManagerManifest)
 		kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "cert-manager", "--timeout=300s")
 
-		By("the Gateway API and InferencePool definitions, and Istio")
+		By("the Gateway API and InferencePool definitions, and " + gatewayKind())
 		kubectl("apply", "--server-side", "-f", gatewayAPIManifest)
 		kubectl("apply", "--server-side", "-k", inferenceCRDs)
-		out, err := run(os.Getenv("ISTIOCTL"), "install", "-y", "--set", "profile=minimal",
-			"--set", "values.pilot.env.SUPPORT_GATEWAY_API_INFERENCE_EXTENSION=true",
-			"--set", "values.pilot.env.ENABLE_GATEWAY_API_INFERENCE_EXTENSION=true",
-			"-f", filepath.Join(repoRoot, "config", "gateway", "istio", "mesh-config.yaml"))
-		Expect(err).NotTo(HaveOccurred(), out)
+		installGateway()
 
 		By("amphora, rendered from config/samples/gateway")
 		manifest := overlay()
@@ -246,11 +331,11 @@ var _ = Describe("amphora behind an Istio inference gateway, installed from the 
 		}
 		Expect(field("deployment", "amphora-gatekeeper", systemNS, "{.status.readyReplicas}")).To(Equal("2"))
 
-		By("the gateway, set up with config/gateway/istio/gateway-namespace.yaml")
-		Eventually(func() error { return apply("", testdata("gateway.yaml")) }, time.Minute, 5*time.Second).
+		By("the gateway, set up with config/gateway/" + gatewayKind())
+		Eventually(func() error { return apply("", testdata("callers.yaml")) }, time.Minute, 5*time.Second).
 			Should(Succeed())
-		Expect(apply(gatewayNS, shipped("gateway/istio/gateway-namespace.yaml", "GATEWAY_NAME", "gateway"))).
-			To(Succeed())
+		kubectl("wait", "--for=condition=Ready", "certificate", "--all", "-n", gatewayNS, "--timeout=180s")
+		setUpGateway()
 
 		By("a tenant, set up with config/podtls/tenant and config/gateway/istio/tenant.yaml")
 		kubectl("label", "node", "--all", "--overwrite", "amphora.amphora.sh/gpu-vram-mb=80000")
@@ -261,11 +346,14 @@ var _ = Describe("amphora behind an Istio inference gateway, installed from the 
 		for _, f := range []string{"podtls/tenant/serving-certificate.yaml", "podtls/tenant/model-pod-ingress-tls.yaml"} {
 			Expect(apply(tenantNS, shipped(f, "NAMESPACE", tenantNS))).To(Succeed())
 		}
-		Expect(apply(tenantNS, shipped("gateway/istio/tenant.yaml", "GATEWAY_NAMESPACE", gatewayNS,
-			"NAMESPACE", tenantNS))).To(Succeed())
+		setUpTenant()
 		kubectl("wait", "--for=condition=Ready", "certificate", "--all", "-A", "--timeout=180s")
 		Expect(apply("", testdata("tenant.yaml"))).To(Succeed())
-		kubectl("rollout", "status", "deployment/gateway-istio", "-n", gatewayNS, "--timeout=300s")
+		Eventually(func() error {
+			_, err := kubectlTry("get", "deployment/"+gatewayService(), "-n", gatewayNS)
+			return err
+		}, 2*time.Minute, 3*time.Second).Should(Succeed())
+		kubectl("rollout", "status", "deployment/"+gatewayService(), "-n", gatewayNS, "--timeout=300s")
 		Eventually(func() string { return mdField("{.status.phase}") }, 4*time.Minute, 3*time.Second).
 			Should(Equal("Serving"))
 		Expect(field(kindPod, model+"-serve", tenantNS, servingLabel)).To(Equal("true"))
@@ -277,6 +365,8 @@ var _ = Describe("amphora behind an Istio inference gateway, installed from the 
 		Expect(request("unknown", "caller-team-a", "no-such-model", 2)).To(Equal(map[string]int{"403": 2}))
 		Expect(request("other-tenant", "caller-team-b", model, 2)).To(Equal(map[string]int{"403": 2}),
 			"team-b's certificate for team-a's model")
+		Expect(request("odd-name", "caller-odd", model, 2)).NotTo(HaveKey(code200),
+			"a certificate named team-a\",x is not team-a")
 	})
 
 	It("refuses every request while the access check is down", func() {

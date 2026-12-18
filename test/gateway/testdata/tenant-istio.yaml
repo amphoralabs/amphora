@@ -1,0 +1,16 @@
+# Istio only: the endpoint pickers serve TLS with a self-signed certificate.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: llm-epp, namespace: team-a}
+spec:
+  host: llm-epp.team-a.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: SIMPLE, insecureSkipVerify: true}
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: llm-next-epp, namespace: team-a}
+spec:
+  host: llm-next-epp.team-a.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: SIMPLE, insecureSkipVerify: true}

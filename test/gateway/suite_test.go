@@ -15,10 +15,11 @@ limitations under the License.
 */
 
 // Package gateway installs amphora in gateway mode from the manifests that
-// ship in config/ (config/samples/gateway and config/gateway/istio) on a
-// throwaway kind cluster with a real cert-manager and Istio as the inference
-// gateway, and checks the whole path: the access check, the serving labels,
-// and a gradual rollout through the gateway.
+// ship in config/ (config/samples/gateway and config/gateway/<gateway>) on a
+// throwaway kind cluster with a real cert-manager and an inference gateway
+// ($GATEWAY: istio, the default, or agentgateway), and checks the whole path:
+// the access check, the serving labels, and a gradual rollout through the
+// gateway.
 package gateway
 
 import (
@@ -30,5 +31,5 @@ import (
 
 func TestGateway(t *testing.T) {
 	RegisterFailHandler(Fail)
-	RunSpecs(t, "gateway suite (shipped manifests + Istio inference gateway)")
+	RunSpecs(t, "gateway suite (shipped manifests + "+gatewayKind()+" inference gateway)")
 }

@@ -1,0 +1,49 @@
+# Apply in each tenant namespace whose models the gateway serves, after
+# replacing NAMESPACE with it and GATEWAY_NAMESPACE with the gateway's:
+#
+#   sed -e 's/GATEWAY_NAMESPACE/<gw-ns>/g' -e 's/NAMESPACE/<ns>/g' tenant.yaml | kubectl apply -n <ns> -f -
+#
+# (GATEWAY_NAMESPACE first: it contains NAMESPACE.) Together with
+# config/podtls/tenant/ (the serving certificate and the TLS-only policy).
+#
+# Mutual TLS from the gateway to the model pods' sidecars, for every
+# InferencePool in this namespace: the gateway's certificate, and the name
+# the tenant's pods must present, NAMESPACE.model.amphora.internal.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: amphora-model-tls
+spec:
+  targetSelectors:
+  - {group: inference.networking.k8s.io, kind: InferencePool, matchLabels: {}}
+  backend:
+    tls:
+      sni: NAMESPACE.model.amphora.internal
+      verifySubjectAltNames: [NAMESPACE.model.amphora.internal]
+      mtlsCertificateRef:
+      - kind: File
+        file:
+          cert: /var/run/amphora-gateway-client/tls.crt
+          key: /var/run/amphora-gateway-client/tls.key
+          root: /var/run/amphora-gateway-client/ca.crt
+---
+# Lets the gateway reach the sidecar port (next to the TLS-only policy,
+# which admits only amphora-system).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: amphora-model-pod-ingress-gateway
+spec:
+  podSelector:
+    matchExpressions:
+    - key: amphora.amphora.sh/hijacked-by
+      operator: Exists
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: GATEWAY_NAMESPACE
+    ports:
+    - port: 8443
+      protocol: TCP

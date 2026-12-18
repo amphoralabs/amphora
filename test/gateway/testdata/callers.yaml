@@ -1,19 +1,20 @@
-# The test gateway: an Istio Gateway API gateway that verifies callers' client
-# certificates (their own CA, separate from amphora-ca) and passes on only the
-# one it verified. Callers team-a and team-b get certificates from that CA.
+# The gateway's namespace, its serving certificate, and the callers' client
+# certificates (their own CA, separate from amphora-ca): team-a, team-b, and
+# one whose name is not a namespace name and would read as team-a if a quote
+# in it ended the subject early.
 apiVersion: v1
 kind: Namespace
-metadata: {name: istio-ingress}
+metadata: {name: ingress}
 ---
 # Callers' CA (the tenants' client certificates), separate from amphora-ca.
 apiVersion: cert-manager.io/v1
 kind: Issuer
-metadata: {name: selfsigned, namespace: istio-ingress}
+metadata: {name: selfsigned, namespace: ingress}
 spec: {selfSigned: {}}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: callers-ca, namespace: istio-ingress}
+metadata: {name: callers-ca, namespace: ingress}
 spec:
   isCA: true
   commonName: callers-ca
@@ -23,22 +24,22 @@ spec:
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
-metadata: {name: callers, namespace: istio-ingress}
+metadata: {name: callers, namespace: ingress}
 spec: {ca: {secretName: callers-ca}}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: gateway-tls, namespace: istio-ingress}
+metadata: {name: gateway-tls, namespace: ingress}
 spec:
   secretName: gateway-tls
-  dnsNames: [gateway-istio.istio-ingress.svc]
+  dnsNames: [gateway-istio.ingress.svc, gateway.ingress.svc]
   usages: [server auth, digital signature]
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: callers, kind: Issuer}
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: caller-team-a, namespace: istio-ingress}
+metadata: {name: caller-team-a, namespace: ingress}
 spec:
   commonName: team-a
   secretName: caller-team-a
@@ -48,7 +49,7 @@ spec:
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
-metadata: {name: caller-team-b, namespace: istio-ingress}
+metadata: {name: caller-team-b, namespace: ingress}
 spec:
   commonName: team-b
   secretName: caller-team-b
@@ -56,21 +57,13 @@ spec:
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: callers, kind: Issuer}
 ---
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: gateway
-  namespace: istio-ingress
-  annotations:
-    proxy.istio.io/config: '{"gatewayTopology":{"forwardClientCertDetails":"SANITIZE_SET"}}'
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: caller-odd, namespace: ingress}
 spec:
-  gatewayClassName: istio
-  listeners:
-  - name: https
-    port: 443
-    protocol: HTTPS
-    allowedRoutes: {namespaces: {from: All}}
-    tls:
-      mode: Terminate
-      certificateRefs: [{name: gateway-tls}]
-      options: {gateway.istio.io/tls-terminate-mode: MUTUAL}
+  commonName: 'team-a",x'
+  secretName: caller-odd
+  usages: [client auth, digital signature]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: callers, kind: Issuer}

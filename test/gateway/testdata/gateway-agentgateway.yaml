@@ -1,0 +1,24 @@
+# agentgateway: verifies callers' client certificates against their CA bundle
+# (callers-ca-bundle, made by the test from the callers' CA) and runs with the
+# shipped parameters (the gateway's certificate as files).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: {name: gateway, namespace: ingress}
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef: {group: agentgateway.dev, kind: AgentgatewayParameters, name: amphora-gateway}
+  listeners:
+  - name: https
+    port: 443
+    protocol: HTTPS
+    allowedRoutes: {namespaces: {from: All}}
+    tls:
+      mode: Terminate
+      certificateRefs: [{name: gateway-tls}]
+  tls:
+    frontend:
+      default:
+        validation:
+          mode: AllowValidOnly
+          caCertificateRefs: [{group: "", kind: ConfigMap, name: callers-ca-bundle}]
