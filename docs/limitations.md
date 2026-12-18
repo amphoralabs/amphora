@@ -54,7 +54,10 @@ What Amphora does not do, or does only partly, today.
   no further internal hop to secure.
 - **Gateway mode (`-ext-authz`) checks access only.** Behind an inference gateway the gateway does the
   routing: there is no connection deferral (a model that is not serving is `403`), no gradual rollout
-  split, and the audit record has the decision to let a request through, not where it went. Without
+  split (a new version in a rollout carries no serving label, so a gateway routing by that label sends
+  it nothing until it takes all traffic), and the audit record has the decision to let a request
+  through, not where it went. The serving label keeps only a gateway that selects on it away from
+  unchecked pods: anyone allowed to edit pods in the tenant's namespace can set it too. Without
   the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
   request to another tenant's pod. Pool pods created before `--pod-tls-gateway-clients` was set keep
   their old sidecar until they are replaced. It has been tried by hand with Istio 1.32 in a kind

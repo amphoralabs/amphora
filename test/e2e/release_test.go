@@ -17,7 +17,9 @@ limitations under the License.
 package e2e
 
 import (
+	"bytes"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -31,6 +33,18 @@ const (
 	releaseGoodCM = "release-good"
 	releasedCond  = "{.status.conditions[?(@.type=='Released')]"
 )
+
+// labelRouted is what a gateway routing by pod label reaches for releaseMD:
+// the names of its pods that carry the serving label.
+func labelRouted() string {
+	out, err := kubectlTry(verbGet, "pods", "-n", nsDefault, "-l",
+		"amphora.amphora.sh/hijacked-by="+releaseMD+",amphora.amphora.sh/serving=true",
+		"-o", "jsonpath={.items[*].metadata.name}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
 
 // gateWithCanaries patches releaseMD's eval gate to use the canary
 // ConfigMap cm, which changes its spec (a new release).
@@ -60,14 +74,37 @@ var _ = Describe("releasing a changed spec of a Serving deployment", Ordered, fu
 		Eventually(func() string { return field(kindMD, releaseMD, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
 			Should(Equal("Serving"))
 		Expect(field(kindMD, releaseMD, "{.status.activePod}")).To(Equal(releaseMD + "-serve"))
+		Eventually(labelRouted, time.Minute, 2*time.Second).Should(Equal(releaseMD + "-serve"))
 	})
 
 	It("keeps the old version serving while a failing new version is tried and removed", func() {
 		endpoint := field(kindMD, releaseMD, "{.status.endpoint}")
+		// Watch every change to the deployment's pods while the candidate
+		// runs and is checked: none but the serving pod may carry the label.
+		var watched bytes.Buffer
+		watch := exec.Command(kubectlBin, verbGet, "pods", "-n", nsDefault, "--watch", "-l", // #nosec G204 -- test
+			"amphora.amphora.sh/hijacked-by="+releaseMD, "-o",
+			`jsonpath={.metadata.name}{" "}{.metadata.labels.amphora\.amphora\.sh/serving}{"\n"}`)
+		watch.Stdout = &watched
+		Expect(watch.Start()).To(Succeed())
+		time.Sleep(2 * time.Second) // the watch lists the current pods first
 		gateWithCanaries(releaseBadCM)
 		// Failed, or paused after repeated failures: either way refused.
 		Eventually(func() string { return field(kindMD, releaseMD, releasedCond+".reason}") },
 			4*time.Minute, 2*time.Second).Should(BeElementOf("ReleaseFailed", "ReleasePaused"))
+		_ = watch.Process.Kill()
+		_ = watch.Wait()
+		candidates := 0
+		for _, line := range strings.Split(strings.TrimSpace(watched.String()), "\n") {
+			name, serving, _ := strings.Cut(line, " ")
+			if name == releaseMD+"-serve" {
+				continue
+			}
+			candidates++
+			Expect(serving).To(BeEmpty(), "a gateway routing by label never reaches candidate %s", name)
+		}
+		Expect(candidates).To(BeNumerically(">", 0), "the watch saw the candidate:\n%s", watched.String())
+		Expect(labelRouted()).To(Equal(releaseMD + "-serve"))
 		Expect(field(kindMD, releaseMD, "{.status.candidatePod}")).To(BeEmpty())
 		Expect(field(kindMD, releaseMD, "{.status.phase}")).To(Equal("Serving"))
 		Expect(field(kindMD, releaseMD, "{.status.endpoint}")).To(Equal(endpoint))
@@ -91,6 +128,7 @@ var _ = Describe("releasing a changed spec of a Serving deployment", Ordered, fu
 				"-o", "jsonpath={.items[*].metadata.name}")
 			return strings.TrimSpace(out)
 		}, 2*time.Minute, 2*time.Second).Should(Equal(releaseMD + "-serve-" + gen))
+		Expect(labelRouted()).To(Equal(releaseMD+"-serve-"+gen), "the label moved with the endpoint")
 		out, err := viaProxy("curl-release-after", modelKeyPrefix+releaseMD, 10)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(out).To(ContainSubstring("model=" + releaseMD))

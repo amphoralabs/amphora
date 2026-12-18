@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
@@ -91,6 +92,12 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		return md.Generation
 	}
 	newImageSpec := func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage }
+	// labelled reports whether pod name carries the serving label.
+	labelled := func(name string) bool {
+		var pod corev1.Pod
+		Expect(k8sClient.Get(ctx, podKey(name), &pod)).To(Succeed())
+		return pod.Labels[ServingLabel] == servingLabelValue
+	}
 
 	// serve creates a deployment and promotes its first pod on a node with
 	// vramMB of VRAM.
@@ -153,10 +160,14 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		Expect(pod.Spec.NodeName).To(Equal(releaseNode), "a SingleTenant deployment's candidate may share its own node")
 		Expect(pod.Labels[roleLabel]).To(Equal(roleCandidate))
 		Expect(pod.Annotations[generationAnnotation]).To(Equal(fmt.Sprint(gen)))
+		Expect(labelled(old)).To(BeTrue(), "the serving pod carries the serving label")
+		Expect(labelled(candidate)).To(BeFalse(), "an unchecked candidate never does")
 
 		By("the candidate passes the gate: traffic moves to it and the old pod goes")
 		candidateReady(candidate)
 		reconcileOnce()
+		Expect(labelled(candidate)).To(BeTrue())
+		Expect(gone(old) || !labelled(old)).To(BeTrue(), "the replaced pod loses the label")
 		md = get()
 		Expect(md.Status.Phase).To(Equal(PhaseServing))
 		Expect(md.Status.ActivePod).To(Equal(candidate))
@@ -189,6 +200,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(md.Status.Endpoint).To(Equal(servingURL))
 			Expect(md.Status.EvalFailures).To(Equal(int32(i)))
 			Expect(released().Reason).To(Equal(reasonReleaseFailed))
+			Expect(labelled(old)).To(BeTrue(), "the old version keeps the serving label")
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, podKey(candidate), &corev1.Pod{}))).To(BeTrue())
 			if i == 1 {
 				reconcileOnce()
@@ -228,6 +240,49 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		candidateReady(candidate)
 		reconcileOnce()
 		Expect(get().Status.ActivePod).To(Equal(candidate))
+	})
+
+	It("keeps the serving label on the serving pod only, and removes it when that pod stops being ready", func() {
+		serve("rel-label", 80000)
+		name := mdKey.Name + "-serve"
+		Expect(labelled(name)).To(BeTrue())
+
+		By("a label removed by hand comes back on the next reconcile")
+		var pod corev1.Pod
+		Expect(k8sClient.Get(ctx, podKey(name), &pod)).To(Succeed())
+		delete(pod.Labels, ServingLabel)
+		Expect(k8sClient.Update(ctx, &pod)).To(Succeed())
+		reconcileOnce()
+		Expect(labelled(name)).To(BeTrue())
+
+		By("the serving pod stops being ready: the label goes with the endpoint")
+		setPodReady(ctx, podKey(name), corev1.ConditionFalse)
+		reconcileOnce()
+		md := get()
+		Expect(md.Status.Phase).NotTo(Equal(PhaseServing))
+		Expect(md.Status.Endpoint).To(BeEmpty())
+		Expect(labelled(name)).To(BeFalse())
+
+		By("it passes the gate again: the label returns")
+		markPodReady(ctx, podKey(name))
+		reconcileOnce()
+		Expect(get().Status.Phase).To(Equal(PhaseServing))
+		Expect(labelled(name)).To(BeTrue())
+	})
+
+	It("clears the endpoint even when the serving label cannot be removed, and retries the removal", func() {
+		serve("rel-label-fail", 80000)
+		name := mdKey.Name + "-serve"
+		reconciler.Client = patchFailingClient{k8sClient}
+		setPodReady(ctx, podKey(name), corev1.ConditionFalse)
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).To(HaveOccurred(), "a label that could not be removed is retried")
+		Expect(get().Status.Endpoint).To(BeEmpty(), "the proxy stops routing all the same")
+		Expect(labelled(name)).To(BeTrue())
+
+		reconciler.Client = k8sClient
+		reconcileOnce()
+		Expect(labelled(name)).To(BeFalse())
 	})
 
 	It("holds a release with no room beside the serving pod", func() {
@@ -388,6 +443,8 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(md.Status.Endpoint).To(Equal(servingURL), "the current version keeps the rest")
 			Expect(md.Status.ActivePod).To(Equal(old))
 			Expect(released().Reason).To(Equal(reasonRolloutInProgress))
+			Expect(labelled(candidate)).To(BeFalse(), "a candidate in a rollout is not labelled until it takes over")
+			Expect(labelled(old)).To(BeTrue())
 
 			By("failures counted before the rollout do not count against it")
 			count(10, 1)
@@ -418,6 +475,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(md.Status.Endpoint).To(Equal(candidateURL))
 			Expect(released().Status).To(Equal(metav1.ConditionTrue))
 			Expect(gone(old)).To(BeTrue())
+			Expect(labelled(candidate)).To(BeTrue())
 		})
 
 		It("rolls back when too many of the new version's requests fail", func() {
@@ -521,4 +579,12 @@ func mustAuditKey() (ed25519.PublicKey, ed25519.PrivateKey) {
 	pub, err := audit.ParsePublicKey(pubPEM)
 	Expect(err).NotTo(HaveOccurred())
 	return pub, priv
+}
+
+// patchFailingClient refuses every patch, as an API server that rejects
+// label changes would.
+type patchFailingClient struct{ client.Client }
+
+func (patchFailingClient) Patch(context.Context, client.Object, client.Patch, ...client.PatchOption) error {
+	return errors.New("patch refused")
 }

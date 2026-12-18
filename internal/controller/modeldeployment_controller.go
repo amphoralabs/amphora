@@ -288,6 +288,11 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 		if healthy {
 			// Already promoted: don't re-gate it. A changed spec is released
 			// beside it (reconcileRelease), never applied to it in place.
+			// The serving label is re-checked, so it follows the status
+			// after a manager restart or a failed patch.
+			if err := r.syncServingLabel(ctx, md); err != nil {
+				return ctrl.Result{}, err
+			}
 			return r.reconcileRelease(ctx, md, model, placementReq)
 		}
 		// The pod crashed, stopped passing readiness, finished, or is being
@@ -339,11 +344,28 @@ func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *ampho
 	md.Status.EffectivePackingMode = packingMode
 	md.Status.ObservedGeneration = md.Generation
 	setReadyCondition(md, phase, placeErr)
+	// Label-based routing (an inference gateway) stops before the status
+	// says so. If the label cannot be removed the status is still written,
+	// so the proxy stops routing, and the error retries the removal.
+	var labelErr error
+	if phase != PhaseServing {
+		labelErr = r.syncServingLabel(ctx, md)
+	}
 	if err := r.Status().Update(ctx, md); err != nil {
 		return ctrl.Result{}, err
 	}
 	if from != phase && phase != PhaseServing {
 		r.recordPhaseChange(ctx, md, from, packingMode, placeErr)
+	}
+	if labelErr != nil {
+		return ctrl.Result{}, labelErr
+	}
+	if phase == PhaseServing {
+		// A missing label only withholds label-routed traffic; retry soon.
+		if err := r.syncServingLabel(ctx, md); err != nil {
+			log.FromContext(ctx).Error(err, "the serving pod could not be labelled; retrying", "pod", md.Status.ActivePod)
+			return ctrl.Result{RequeueAfter: requeueShortly}, nil
+		}
 	}
 	return ctrl.Result{}, nil
 }
