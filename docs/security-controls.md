@@ -69,6 +69,13 @@ tenant's pod is refused there. The sidecar takes that header from the gateway, s
 certificate only to gateways that send every request through this check, and allow the gateway's
 namespace to reach the sidecar port in the model-pod ingress policy.
 
+The controller labels the one pod of a deployment that is published as `status.endpoint` with
+`amphora.amphora.sh/serving: "true"`; a pod that is starting, being checked, a release candidate,
+rolled back or no longer ready never carries it. Select on it, together with
+`amphora.amphora.sh/hijacked-by: <deployment name>`, in the gateway's pool, so the gateway reaches only
+the version that passed the release checks. The label comes off before `status.endpoint` is cleared;
+if it cannot be removed, the endpoint is still cleared and the removal is retried.
+
 ## Network policies
 
 `config/networkpolicy/model-pod-ingress.yaml` restricts connections
