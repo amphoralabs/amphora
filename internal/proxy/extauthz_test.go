@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/ramin-fazli/amphora/internal/controller"
 )
 
 const (
@@ -45,7 +46,8 @@ func verifiedAs(r *http.Request, cn string) {
 	r.TLS = &tls.ConnectionState{VerifiedChains: [][]*x509.Certificate{{cert}}}
 }
 
-func newExtAuthz(cfg Config) (*Registry, http.Handler) {
+func newExtAuthz() (*Registry, http.Handler) {
+	var cfg Config
 	reg := NewRegistry()
 	reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: "http://10.0.0.1:8000"})
 	reg.MarkWarm(Target{Model: "team-b/other", Tenant: tenantB, Upstream: "http://10.0.0.2:8000"})
@@ -54,7 +56,7 @@ func newExtAuthz(cfg Config) (*Registry, http.Handler) {
 }
 
 func TestExtAuthzLetsThroughOnlyAGatewaysTenantToItsOwnServingModel(t *testing.T) {
-	_, h := newExtAuthz(Config{})
+	_, h := newExtAuthz()
 	cases := []struct {
 		name, caller string
 		xfcc         []string
@@ -115,7 +117,7 @@ func TestExtAuthzLetsThroughOnlyAGatewaysTenantToItsOwnServingModel(t *testing.T
 }
 
 func TestExtAuthzRefusesUntilTheModelListIsLoaded(t *testing.T) {
-	reg, h := newExtAuthz(Config{})
+	reg, h := newExtAuthz()
 	reg.EnableKnownTracking()
 	check := func() int {
 		req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(bodyLlama))
@@ -138,7 +140,7 @@ func TestExtAuthzRefusesUntilTheModelListIsLoaded(t *testing.T) {
 // a tenant's certificate from the same CA cannot pass off a header of its own.
 func TestExtAuthzBelievesTheTenantHeaderOnlyFromTheGatewayCertificate(t *testing.T) {
 	f := newIdentityFixture(t)
-	_, h := newExtAuthz(Config{})
+	_, h := newExtAuthz()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	cfg, err := ServerTLSConfig(ctx, f.cert, f.key, f.dir+"/ca.crt")
@@ -198,5 +200,63 @@ func TestExtAuthzRecordsTheGatewayAndTenantSource(t *testing.T) {
 			e.Details[audit.DetailGateway] != gatewayCN {
 			t.Errorf("entry %d = %+v", i, e)
 		}
+	}
+}
+
+func TestExtAuthzPicksTheVersionByTheRolloutWeight(t *testing.T) {
+	reg, h := newExtAuthz()
+	check := func() string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(bodyLlama))
+		verifiedAs(req, gatewayCN)
+		req.Header.Set(XFCCHeader, xfccA)
+		// A client that names a version itself gets the check's choice.
+		req.Header.Set(VersionHeader, controller.ProxyVersionNext)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d, want 200", rec.Code)
+		}
+		return rec.Header().Get(VersionHeader)
+	}
+	count := func(n int) map[string]int {
+		got := map[string]int{}
+		for range n {
+			got[check()]++
+		}
+		return got
+	}
+	if got := count(50); got[controller.ProxyVersionCurrent] != 50 {
+		t.Fatalf("no rollout: %v, want every request on the current version", got)
+	}
+
+	next := Target{Model: modelA, Tenant: tenantA, Upstream: "http://10.0.0.3:8000"}
+	rollout := func(weight int) {
+		reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: "http://10.0.0.1:8000", Next: &next,
+			NextWeight: weight})
+	}
+	rollout(0)
+	if got := count(50); got[controller.ProxyVersionCurrent] != 50 {
+		t.Fatalf("weight 0: %v, want none on the new version", got)
+	}
+	rollout(100)
+	if got := count(50); got[controller.ProxyVersionNext] != 50 {
+		t.Fatalf("weight 100: %v, want every request on the new version", got)
+	}
+	rollout(30)
+	if got := count(1000); got[controller.ProxyVersionNext] < 200 || got[controller.ProxyVersionNext] > 400 {
+		t.Fatalf("weight 30: %v, want about 300 of 1000 on the new version", got)
+	}
+}
+
+func TestExtAuthzOffersNoVersionOnARefusal(t *testing.T) {
+	_, h := newExtAuthz()
+	req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(`{"model":"other"}`))
+	verifiedAs(req, gatewayCN)
+	req.Header.Set(XFCCHeader, xfccA)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || rec.Header().Get(VersionHeader) != "" {
+		t.Fatalf("status %d version %q, want 403 and none", rec.Code, rec.Header().Get(VersionHeader))
 	}
 }

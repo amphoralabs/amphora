@@ -78,6 +78,25 @@ if it cannot be removed, the endpoint is still cleared and the removal is retrie
 rollout the new version, which passed the same checks, carries `amphora.amphora.sh/serving: "next"`
 until it takes all traffic; it loses the label only after `status.rollout` is cleared.
 
+The check also splits a rollout's traffic: on every `200` it returns `X-Amphora-Version`, `next` for
+the rollout's share of requests (picked at random, as the proxy splits) and `current` otherwise, and
+it sets it on every answer, so a value the client sent is replaced. Have the gateway set it on the
+forwarded request too, and route it with a second pool that selects the new version, for example:
+
+```yaml
+# InferencePool "llm-next" selects amphora.amphora.sh/serving: "next" (and hijacked-by: llm).
+rules:
+- matches: [{path: {type: PathPrefix, value: /v1/}, headers: [{name: X-Amphora-Version, value: next}]}]
+  backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: llm-next}]
+- matches: [{path: {type: PathPrefix, value: /v1/}}]
+  backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: llm}]
+```
+
+The gateway must choose the route after the check has added the header. A route
+without the first rule sends the new version nothing; its rollout is then judged on no traffic, so
+set `minRequests`. When a rollout ends, `status.rollout` is cleared and the check stops answering
+`next` before the new version loses its label or is removed.
+
 With `--pod-tls-gateway-clients` set, a rollout is judged on the counts of the new version's own
 sidecar, which sees every request that reaches it from the proxy or a gateway (not on the proxy's
 counts, which miss a gateway's requests), and `spec.rollout` is admitted without

@@ -32,6 +32,12 @@ import (
 // model headers to add upstream, and anything else is returned to the client.
 // Nothing is forwarded.
 //
+// During a gradual rollout the check also picks the version a request goes
+// to, by the rollout's weight, as the proxy's own split does, and returns it
+// in VersionHeader: the gateway's route sends "next" to a second pool that
+// selects the new version's pods. The header is set on every answer, so a
+// value the client sent is always replaced.
+//
 // The tenant is the client certificate the gateway verified, passed on in
 // X-Forwarded-Client-Cert. That header is believed only from a caller that
 // itself presents one of the gateway certificates (Config.ExtAuthzGateways)
@@ -41,6 +47,9 @@ const (
 	// XFCCHeader carries the client certificate the gateway verified. The
 	// gateway must replace any value the client sent (Envoy: SANITIZE_SET).
 	XFCCHeader = "X-Forwarded-Client-Cert"
+	// VersionHeader names the version a request goes to: "current", or "next"
+	// for the version being rolled out.
+	VersionHeader = "X-Amphora-Version"
 	// extAuthzMaxBody bounds how much of a request body is read for the model name.
 	extAuthzMaxBody = 1 << 20
 
@@ -91,7 +100,8 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		h.deny(w, r, model, tenant, "starting", http.StatusServiceUnavailable, "still loading the model list")
 		return
 	}
-	if _, warm := h.registry.Warm(model); !warm {
+	target, warm := h.registry.Warm(model)
+	if !warm {
 		// Cold and unknown look alike: the gateway cannot wait for a model
 		// that is not serving, and telling them apart would reveal names.
 		h.requestsTotal.WithLabelValues(deniedModelLabel, pathForbidden).Inc()
@@ -102,8 +112,10 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.requestsTotal.WithLabelValues(model, "gateway").Inc()
+	_, version := choose(target)
 	w.Header().Set(TenantHeader, tenant)
 	w.Header().Set(ModelHeader, model)
+	w.Header().Set(VersionHeader, version)
 	w.WriteHeader(http.StatusOK)
 }
 
