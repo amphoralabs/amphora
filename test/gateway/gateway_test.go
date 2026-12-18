@@ -146,11 +146,11 @@ patches:
 func request(name, caller, model string, n int) map[string]int {
 	GinkgoHelper()
 	body, _ := json.Marshal(map[string]string{"model": model, "prompt": "hi"})
-	args := make([]string, 0, 16+n)
+	args := make([]string, 0, 14+3*n)
 	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "--cert", "/c/tls.crt", "--key", "/c/tls.key",
-		"-H", "content-type: application/json", "-d", string(body), "-o", "/dev/null", "-w", "%{http_code}\n")
+		"-H", "content-type: application/json", "-d", string(body), "-w", "%{http_code}\n")
 	for range n {
-		args = append(args, "https://gateway-istio."+gatewayNS+".svc/")
+		args = append(args, "-o", "/dev/null", "https://gateway-istio."+gatewayNS+".svc/") // -o is per URL
 	}
 	const key = "name"
 	overrides, err := json.Marshal(map[string]any{"spec": map[string]any{
