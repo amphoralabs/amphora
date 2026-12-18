@@ -106,9 +106,17 @@ controller, and a `5xx` answer or none as a failure, and serves the totals at `/
 the controller's certificate only (`-counts-readers`). Counts that cannot be read roll the new version
 back. A failure between the gateway and the pod, which never reaches the sidecar, is not counted.
 
-`config/samples/gateway` and `config/gateway/istio` set all of this up with Istio as the gateway
-([install](install.md)); `make test-gateway` installs them on a kind cluster and checks the access
-check, the labels and a rollout and a rollback through the gateway.
+`config/samples/gateway` with `config/gateway/istio` or `config/gateway/agentgateway` set all of this
+up with Istio or agentgateway as the gateway ([install](install.md)); `make test-gateway` installs them
+on a kind cluster (`GATEWAY=agentgateway` for agentgateway) and checks the access check, the labels and
+a rollout and a rollback through the gateway. agentgateway passes on no `X-Forwarded-Client-Cert`: the
+shipped policy builds one, `Subject="CN=<name>"`, from the client certificate its listener verified,
+only when the name can be a namespace name, and sends no other client header to the check but
+`Content-Type`. It runs the check before choosing a route, so the route can match `X-Amphora-Version`.
+Its client certificate is mounted into the gateway pod and read from files, because a policy can only
+name a Secret in its own namespace: a tenant allowed to write agentgateway policies could make the
+gateway present that certificate to its own backends, where another tenant's sidecar still refuses the
+request.
 
 ## Network policies
 

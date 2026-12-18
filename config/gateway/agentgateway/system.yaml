@@ -1,0 +1,39 @@
+# Apply in amphora-system, after replacing GATEWAY_NAMESPACE with the
+# namespace of your agentgateway Gateway:
+#
+#   sed 's/GATEWAY_NAMESPACE/<namespace>/g' system.yaml | kubectl apply -n amphora-system -f -
+#
+# Lets the access check policy in the gateway's namespace (see
+# gateway-namespace.yaml) call amphora-gatekeeper.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: amphora-gatekeeper-from-GATEWAY_NAMESPACE
+spec:
+  from:
+  - group: agentgateway.dev
+    kind: AgentgatewayPolicy
+    namespace: GATEWAY_NAMESPACE
+  to:
+  - group: ""
+    kind: Service
+    name: amphora-gatekeeper
+---
+# Mutual TLS from the gateway to amphora-gatekeeper, with the gateway's
+# certificate (read from files on the gateway pod: gateway-namespace.yaml).
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: amphora-gatekeeper-tls
+spec:
+  targetRefs:
+  - {group: "", kind: Service, name: amphora-gatekeeper}
+  backend:
+    tls:
+      verifySubjectAltNames: [amphora-gatekeeper.amphora-system.svc]
+      mtlsCertificateRef:
+      - kind: File
+        file:
+          cert: /var/run/amphora-gateway-client/tls.crt
+          key: /var/run/amphora-gateway-client/tls.key
+          root: /var/run/amphora-gateway-client/ca.crt

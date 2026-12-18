@@ -61,7 +61,8 @@ What Amphora does not do, or does only partly, today.
   the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
   request to another tenant's pod. Pool pods created before `--pod-tls-gateway-clients` was set keep
   their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it with
-  Istio 1.32 and a stub model on a single-node kind cluster only; other gateways and real GPUs are untested.
+  Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster only; other gateways and
+  real GPUs are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
@@ -116,5 +117,6 @@ What Amphora does not do, or does only partly, today.
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
   with no real GPU. Every tagged release repeats that install against its published images. The GPU
   validation suite installs the same manifests, with test settings, on k3s with a real GPU.
-  Gateway mode (`config/samples/gateway` and `config/gateway/istio`) is deployed and checked the same
-  way by `make test-gateway` (another CI job), with Istio as the gateway; releases do not repeat it.
+  Gateway mode (`config/samples/gateway`, `config/gateway/istio` and `config/gateway/agentgateway`) is
+  deployed and checked the same way by `make test-gateway` (another CI job, once with Istio and once with
+  agentgateway as the gateway); releases do not repeat it.

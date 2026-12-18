@@ -164,12 +164,18 @@ jobs:
 
   gateway:
     # Installs gateway mode from the manifests that ship in config/ onto a throwaway kind cluster
-    # with a real cert-manager and Istio (both fetched from the network) and sends requests through
-    # the gateway: the access check, the serving labels and a gradual rollout with a rollback.
+    # with a real cert-manager and the inference gateway (all fetched from the network) and sends
+    # requests through the gateway: the access check, the serving labels and a gradual rollout
+    # with a rollback.
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        gateway: [istio, agentgateway]
+    name: gateway (${{ matrix.gateway }})
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -177,4 +183,4 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: gateway
-        run: make test-gateway
+        run: make test-gateway GATEWAY=${{ matrix.gateway }}

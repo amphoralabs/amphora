@@ -68,35 +68,56 @@ certificate's common name.
 of the `amphora-proxy` Service, Amphora answers the gateway's external authorization checks and the
 gateway routes to the pods that passed the release checks; how it works and what the gateway must do
 is in [Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in). The
-manifests below are for Istio as the gateway (tested by `make test-gateway` with Istio 1.32.2, Gateway
-API v1.7.0 and Gateway API Inference Extension v1.6.2 on a single-node kind cluster):
+manifests below are for Istio or agentgateway as the gateway (tested by `make test-gateway` with Istio
+1.32.2 and by `make test-gateway GATEWAY=agentgateway` with agentgateway v1.8.1, both with Gateway API
+v1.7.0 and Gateway API Inference Extension v1.6.2 on a single-node kind cluster):
 
 1. In step 1, use `config/samples/gateway` instead of `config/samples/podtls`. It adds
    `amphora-gatekeeper` (the proxy image in `-ext-authz` mode, over mutual TLS) to `amphora-system`,
    and gives the manager `--pod-tls-gateway-clients=amphora-gateway`.
-2. Install Istio with the settings in `config/gateway/istio/mesh-config.yaml`, which register
-   `amphora-gatekeeper` as an external authorization provider that fails closed, for example
-   `istioctl install -f config/gateway/istio/mesh-config.yaml`.
-3. Create a Gateway with `gatewayClassName: istio`, an HTTPS listener that verifies your callers'
-   client certificates (`gateway.istio.io/tls-terminate-mode: MUTUAL`) and the annotation
-   `proxy.istio.io/config: '{"gatewayTopology":{"forwardClientCertDetails":"SANITIZE_SET"}}'`. The
-   common name of a caller's certificate is its tenant namespace. In the Gateway's namespace:
+2. Set up the gateway (the common name of a caller's client certificate is its tenant namespace).
+
+   With **Istio**:
+   - Install it with the settings in `config/gateway/istio/mesh-config.yaml`, which register
+     `amphora-gatekeeper` as an external authorization provider that fails closed, for example
+     `istioctl install -f config/gateway/istio/mesh-config.yaml`.
+   - Create a Gateway with `gatewayClassName: istio`, an HTTPS listener that verifies your callers'
+     client certificates (`gateway.istio.io/tls-terminate-mode: MUTUAL`) and the annotation
+     `proxy.istio.io/config: '{"gatewayTopology":{"forwardClientCertDetails":"SANITIZE_SET"}}'`. In
+     the Gateway's namespace:
+
+     ```bash
+     sed 's/GATEWAY_NAME/<gateway>/g' config/gateway/istio/gateway-namespace.yaml | kubectl apply -n <gateway-namespace> -f -
+     ```
+
+     This issues the gateway's client certificate (`amphora-gateway`, from `amphora-ca`), lets the
+     gateway read it, and sends every request through the check.
+
+   With **agentgateway** (installed with its `inferenceExtension.enabled=true` Helm value):
+   - In the Gateway's namespace and in `amphora-system`:
+
+     ```bash
+     sed 's/GATEWAY_NAME/<gateway>/g' config/gateway/agentgateway/gateway-namespace.yaml | kubectl apply -n <gateway-namespace> -f -
+     sed 's/GATEWAY_NAMESPACE/<gateway-namespace>/g' config/gateway/agentgateway/system.yaml | kubectl apply -n amphora-system -f -
+     ```
+
+     This issues the gateway's client certificate (`amphora-gateway`, from `amphora-ca`), mounts it
+     into the gateway pod (parameters `amphora-gateway`), sends every request through the check before
+     a route is chosen, and lets that check call `amphora-gatekeeper`.
+   - Create a Gateway with `gatewayClassName: agentgateway` that uses those parameters
+     (`spec.infrastructure.parametersRef`) and verifies your callers' client certificates
+     (`spec.tls.frontend.default.validation` with `mode: AllowValidOnly` and your callers' CA bundle);
+     the head of `gateway-namespace.yaml` shows the fields.
+3. In each tenant namespace, after step 2 of the install, with `<gateway>` being `istio` or
+   `agentgateway`:
 
    ```bash
-   sed 's/GATEWAY_NAME/<gateway>/g' config/gateway/istio/gateway-namespace.yaml | kubectl apply -n <gateway-namespace> -f -
+   sed -e 's/GATEWAY_NAMESPACE/<gateway-namespace>/g' -e "s/NAMESPACE/$NS/g" config/gateway/<gateway>/tenant.yaml | kubectl apply -n "$NS" -f -
    ```
 
-   This issues the gateway's client certificate (`amphora-gateway`, from `amphora-ca`), lets the
-   gateway read it, and sends every request through the check.
-4. In each tenant namespace, after step 2:
-
-   ```bash
-   sed -e 's/GATEWAY_NAMESPACE/<gateway-namespace>/g' -e "s/NAMESPACE/$NS/g" config/gateway/istio/tenant.yaml | kubectl apply -n "$NS" -f -
-   ```
-
-   This makes the gateway call model pods over mutual TLS and lets the gateway's namespace reach
-   their sidecar port.
-5. For each deployment, create an `InferencePool` that selects `amphora.amphora.sh/hijacked-by: <name>`
+   This makes the gateway call model pods over mutual TLS, checking that they present the tenant's
+   certificate, and lets the gateway's namespace reach their sidecar port.
+4. For each deployment, create an `InferencePool` that selects `amphora.amphora.sh/hijacked-by: <name>`
    and `amphora.amphora.sh/serving: "true"` on target port `8443`, with its endpoint picker, and an
    `HTTPRoute` from the Gateway to it. For gradual rollouts, add a second pool on
    `amphora.amphora.sh/serving: "next"` and a route rule that sends `X-Amphora-Version: next` to it

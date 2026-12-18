@@ -7,8 +7,9 @@
 # It adds amphora-gatekeeper, the proxy in -ext-authz mode, which answers the
 # gateway's external authorization checks over mutual TLS, and lets the
 # gateway's certificate (common name amphora-gateway, issued from the same
-# amphora-ca) call model pods under the tenant check. The gateway side for
-# Istio is in istio/. See docs/install.md and docs/security-controls.md.
+# amphora-ca) call model pods under the tenant check. The gateway side is in
+# istio/ for Istio and agentgateway/ for agentgateway. See docs/install.md and
+# docs/security-controls.md.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:

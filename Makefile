@@ -158,19 +158,21 @@ test-deploy: kind kustomize
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
 
 # Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
-# config/gateway/istio) onto a throwaway kind cluster with a real cert-manager and Istio as the
-# inference gateway, and checks the access check, the serving labels and a gradual rollout
-# through the gateway. Needs network access; uses its own kubeconfig and refuses any other context.
+# config/gateway/$(GATEWAY)) onto a throwaway kind cluster with a real cert-manager and an inference
+# gateway (GATEWAY=istio, the default, or GATEWAY=agentgateway), and checks the access check, the
+# serving labels and a gradual rollout through the gateway. Needs network access; uses its own
+# kubeconfig and refuses any other context.
+GATEWAY ?= istio
 GATEWAY_CLUSTER ?= amphora-gateway
 GATEWAY_KUBECONFIG ?= $(LOCALBIN)/gateway-kubeconfig
 
 .PHONY: test-gateway
-test-gateway: kind kustomize istioctl
+test-gateway: kind kustomize $(if $(filter agentgateway,$(GATEWAY)),helm,istioctl)
 	$(KIND) delete cluster --name $(GATEWAY_CLUSTER) || true
 	$(KIND) create cluster --name $(GATEWAY_CLUSTER) --kubeconfig $(GATEWAY_KUBECONFIG) --wait 120s
 	rc=0; \
 	KUBECONFIG=$(GATEWAY_KUBECONFIG) GATEWAY_KIND_CLUSTER=$(GATEWAY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		ISTIOCTL=$(ISTIOCTL) go test ./test/gateway/ -v -ginkgo.v -timeout 40m || rc=$$?; \
+		GATEWAY=$(GATEWAY) ISTIOCTL=$(ISTIOCTL) HELM=$(HELM) go test ./test/gateway/ -v -ginkgo.v -timeout 40m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(GATEWAY_CLUSTER); fi; exit $$rc
 
 # A local Amphora to try out, no GPU needed: its own kind cluster, a published release, a
@@ -315,6 +317,7 @@ ENVTEST ?= $(LOCALBIN)/setup-envtest-$(ENVTEST_VERSION)
 GOLANGCI_LINT = $(LOCALBIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 KIND ?= $(LOCALBIN)/kind-$(KIND_VERSION)
 ISTIOCTL ?= $(LOCALBIN)/istio-$(ISTIO_VERSION)/bin/istioctl
+HELM ?= $(LOCALBIN)/helm-$(HELM_VERSION)
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.3.0
@@ -323,6 +326,7 @@ ENVTEST_VERSION ?= v0.25.0
 GOLANGCI_LINT_VERSION ?= v2.13.2
 KIND_VERSION ?= v0.33.0
 ISTIO_VERSION ?= 1.32.2
+HELM_VERSION ?= v4.3.3
 
 .PHONY: istioctl
 istioctl: $(ISTIOCTL) ## Download istioctl (test-gateway only) locally if necessary, checking its published checksum.
@@ -331,6 +335,14 @@ $(ISTIOCTL): $(LOCALBIN)
 	url=https://github.com/istio/istio/releases/download/$(ISTIO_VERSION)/$$f; \
 	cd $(LOCALBIN); curl -fsSL -o "$$f" "$$url"; curl -fsSL -o "$$f.sha256" "$$url.sha256"; \
 	sha256sum -c "$$f.sha256"; tar -xzf "$$f"; rm -f "$$f" "$$f.sha256"
+
+.PHONY: helm
+helm: $(HELM) ## Download helm (test-gateway GATEWAY=agentgateway only) locally if necessary, checking its published checksum.
+$(HELM): $(LOCALBIN)
+	@set -e; f=helm-$(HELM_VERSION)-linux-amd64.tar.gz; d=$(LOCALBIN)/helm-$(HELM_VERSION)-unpack; \
+	cd $(LOCALBIN); curl -fsSL -o "$$f" "https://get.helm.sh/$$f"; curl -fsSL -o "$$f.sha256sum" "https://get.helm.sh/$$f.sha256sum"; \
+	sha256sum -c "$$f.sha256sum"; mkdir -p "$$d"; tar -xzf "$$f" -C "$$d"; mv "$$d/linux-amd64/helm" $(HELM); \
+	rm -f "$$f" "$$f.sha256sum"; rm -r "$$d"
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
