@@ -80,6 +80,14 @@ func TestExtAuthzLetsThroughOnlyAGatewaysTenantToItsOwnServingModel(t *testing.T
 			http.StatusUnauthorized},
 		{"name that is not a namespace", gatewayCN, []string{`Hash=ab;Subject="CN=Team A"`}, bodyLlama,
 			http.StatusUnauthorized},
+		{"subject only", gatewayCN, []string{`Subject="CN=team-a"`}, bodyLlama, http.StatusOK},
+		// A gateway that does not escape the subject: a quote in the client's
+		// certificate name must not end the subject early.
+		{"quote in the name", gatewayCN, []string{`Subject="CN=team-a",x"`}, bodyLlama, http.StatusUnauthorized},
+		{"text after the subject", gatewayCN, []string{`Hash=ab;Subject="CN=team-a"x;URI=`}, bodyLlama,
+			http.StatusUnauthorized},
+		{"subject inside another field", gatewayCN, []string{`URI=xSubject="CN=team-a"`}, bodyLlama,
+			http.StatusUnauthorized},
 		// The namespace comes from the certificate, never from the body.
 		{"another tenant's model", gatewayCN, []string{xfccA}, `{"model":"other"}`, http.StatusForbidden},
 		{"another tenant's model by path", gatewayCN, []string{xfccA}, `{"model":"team-b/other"}`,

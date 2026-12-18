@@ -53,7 +53,8 @@ gateway verified and passed on in `X-Forwarded-Client-Cert`; the model is the re
 field, always looked up in the tenant's own namespace. The proxy believes that header only from a
 caller presenting a certificate signed by `-tls-client-ca` whose common name is listed in
 `-ext-authz-gateways` (both are required): any other caller gets `403`, one without a certificate
-`401`. A header that does not name exactly one tenant is `401`; a missing or invalid model is `400`;
+`401`. A header that does not name exactly one tenant is `401`, and so is one whose `Subject` is not a
+whole field (for example a quote in the certificate's name that a gateway did not escape); a missing or invalid model is `400`;
 another tenant's model, an unknown one and one that is not serving all get the same `403`; and
 until the model list is loaded every check is `503` and `/readyz` reports not ready. On `200` it
 returns `X-Amphora-Tenant` and `X-Amphora-Model` for the gateway to set on the forwarded request.

@@ -138,8 +138,12 @@ func bodyModel(body io.Reader) (string, bool) {
 //	By=spiffe://...;Hash=...;Subject="CN=team-a,O=example";URI=
 //
 // Anything else is refused rather than guessed at: more than one header or
-// element, no subject, escaped characters in the subject, more than one
-// common name, or a name that is not a namespace name.
+// element, no subject, a subject that is not a whole field (it must start the
+// value or follow a ";", and its closing quote must end the value or come
+// before a ";"), escaped characters in the subject, more than one common name,
+// or a name that is not a namespace name. A gateway that writes the subject
+// without escaping it cannot then pass a quote in a name off as the end of
+// the subject.
 func xfccTenant(values []string) (string, bool) {
 	if len(values) != 1 {
 		return "", false
@@ -148,12 +152,13 @@ func xfccTenant(values []string) (string, bool) {
 	if strings.Contains(xfcc, ",By=") || strings.Contains(xfcc, ",Hash=") {
 		return "", false // several elements: forwarded through several proxies
 	}
-	_, rest, ok := strings.Cut(xfcc, `Subject="`)
-	if !ok {
+	const key = `Subject="`
+	i := strings.Index(xfcc, key)
+	if i < 0 || (i > 0 && xfcc[i-1] != ';') {
 		return "", false
 	}
-	subject, _, ok := strings.Cut(rest, `"`)
-	if !ok || strings.Contains(subject, `\`) {
+	subject, after, ok := strings.Cut(xfcc[i+len(key):], `"`)
+	if !ok || strings.Contains(subject, `\`) || (after != "" && after[0] != ';') {
 		return "", false
 	}
 	var cn string
