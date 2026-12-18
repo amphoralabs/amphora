@@ -43,6 +43,7 @@ func main() {
 		allowedClients  string
 		tenantNamespace string
 		tenantClients   string
+		countsReaders   string
 		shutdownTimeout time.Duration
 	)
 	flag.StringVar(&listen, "listen", ":8443", "address to serve TLS on")
@@ -57,6 +58,9 @@ func main() {
 			podtls.ModelHeader+" header (<namespace>/<name>), or are refused. Empty turns the check off")
 	flag.StringVar(&tenantClients, "tenant-checked-clients", "amphora-proxy",
 		"comma-separated certificate common names whose requests -tenant-namespace applies to")
+	flag.StringVar(&countsReaders, "counts-readers", "amphora-controller",
+		"comma-separated certificate common names that may read "+podtls.CountsPath+
+			" (requests forwarded and failed); their own requests are not counted")
 	flag.DurationVar(&shutdownTimeout, "shutdown-timeout", 10*time.Second, "graceful shutdown deadline")
 	flag.Parse()
 
@@ -84,6 +88,11 @@ func main() {
 		logger.Warn("no -tenant-namespace: requests are not checked against the pod's namespace")
 	}
 
+	readers, err := podtls.ParseAllowedClients(countsReaders)
+	if err != nil {
+		fatal("invalid -counts-readers", err)
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tlsCfg, err := podtls.ServerTLSConfig(ctx, certFile, keyFile, clientCA)
@@ -93,7 +102,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              listen,
-		Handler:           podtls.NewHandler(up, allowed, tenant, logger),
+		Handler:           podtls.NewHandler(up, allowed, tenant, podtls.CountsAccess{Readers: readers}, logger),
 		TLSConfig:         tlsCfg,
 		ReadHeaderTimeout: 10 * time.Second,
 	}

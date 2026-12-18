@@ -74,7 +74,17 @@ The controller labels the one pod of a deployment that is published as `status.e
 rolled back or no longer ready never carries it. Select on it, together with
 `amphora.amphora.sh/hijacked-by: <deployment name>`, in the gateway's pool, so the gateway reaches only
 the version that passed the release checks. The label comes off before `status.endpoint` is cleared;
-if it cannot be removed, the endpoint is still cleared and the removal is retried.
+if it cannot be removed, the endpoint is still cleared and the removal is retried. During a gradual
+rollout the new version, which passed the same checks, carries `amphora.amphora.sh/serving: "next"`
+until it takes all traffic; it loses the label only after `status.rollout` is cleared.
+
+With `--pod-tls-gateway-clients` set, a rollout is judged on the counts of the new version's own
+sidecar, which sees every request that reaches it from the proxy or a gateway (not on the proxy's
+counts, which miss a gateway's requests), and `spec.rollout` is admitted without
+`--proxy-metrics-port`. The sidecar counts each request it forwards from a client other than the
+controller, and a `5xx` answer or none as a failure, and serves the totals at `/.amphora/counts` to
+the controller's certificate only (`-counts-readers`). Counts that cannot be read roll the new version
+back. A failure between the gateway and the pod, which never reaches the sidecar, is not counted.
 
 ## Network policies
 

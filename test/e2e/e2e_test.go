@@ -48,6 +48,8 @@ const (
 	kindMD         = "modeldeployment"
 	modelKeyPrefix = "default/"
 	curlStatusOnly = "%{http_code}"
+	curlCACert     = "--cacert"
+	curlCert       = "--cert"
 	devNull        = "/dev/null"
 	systemNS       = "amphora-system"
 	// Reaches the proxy from inside the cluster; the model header uses the
@@ -964,7 +966,9 @@ spec:
 		const (
 			md        = "e2e-podtls"
 			podServer = "default.model.amphora.internal"
-			proxyHost = "http://proxy-podtls.amphora-system.svc:8080/"
+			// podtlsGateway is the certificate name of a gateway that calls model pods.
+			podtlsGateway = "e2e-gateway"
+			proxyHost     = "http://proxy-podtls.amphora-system.svc:8080/"
 		)
 		curlPodDirect := func(pod, secret, ip string, curlArgs ...string) (string, error) {
 			args := append([]string{"-sS", "-m", "10", "--cacert", "/c/ca.crt",
@@ -991,6 +995,8 @@ spec:
 				// connecting to a pod directly.
 				secretManifest("podtls-caller-proxy", nsDefault, client("amphora-proxy")) + "---\n" +
 				secretManifest("podtls-caller-stranger", nsDefault, client("some-other-workload")) + "---\n" +
+				// An inference gateway calling model pods directly.
+				secretManifest("podtls-caller-gateway", nsDefault, client(podtlsGateway)) + "---\n" +
 				secretManifest("podtls-caller-none", nsDefault, map[string][]byte{keyCACrt: ca.PEM}))
 
 			By("turning on the sidecar in the manager")
@@ -999,6 +1005,7 @@ spec:
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--pod-client-cert=/pod-tls/tls.crt"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--pod-client-key=/pod-tls/tls.key"},
  {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--pod-ca=/pod-tls/ca.crt"},
+ {"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--pod-tls-gateway-clients=`+podtlsGateway+`"},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts/-",
   "value":{"name":"pod-tls","mountPath":"/pod-tls","readOnly":true}},
  {"op":"add","path":"/spec/template/spec/volumes/-",
@@ -1052,7 +1059,7 @@ spec:
 			_, _ = kubectlTry(verbDelete, "secret", "e2e-controller-client", "e2e-proxy-client",
 				"-n", systemNS, "--ignore-not-found")
 			_, _ = kubectlTry(verbDelete, "secret", "amphora-model-tls", "podtls-caller-proxy", "podtls-caller-stranger",
-				"podtls-caller-none", "-n", nsDefault, "--ignore-not-found")
+				"podtls-caller-none", "podtls-caller-gateway", "-n", nsDefault, "--ignore-not-found")
 		})
 
 		It("serves traffic through the sidecar, and the endpoint is https on the sidecar port only", func() {
@@ -1109,6 +1116,49 @@ spec:
 			Expect(err).NotTo(HaveOccurred(), out)
 			Expect(out).To(ContainSubstring("model=" + md))
 			deleteAndWait(kindMD, md)
+		})
+
+		It("judges a rollout on the counts at the new version's sidecar, where a gateway's requests land", func() {
+			const roll = "e2e-podtls-roll"
+			DeferCleanup(func() { deleteAndWait(kindMD, roll) })
+			// The gateway's test caller runs in this namespace, which the TLS-only
+			// policy (previous spec) does not admit.
+			kubectl(verbDelete, "networkpolicy", "amphora-model-pod-ingress", "-n", nsDefault, "--ignore-not-found")
+			apply(modelDeployment(roll) + `  rollout:
+    steps: [50]
+    stepSeconds: 20
+`)
+			Eventually(func() string { return field(kindMD, roll, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+				Should(Equal("Serving"))
+			kubectl("patch", kindMD, roll, "-n", nsDefault, "--type=merge", "-p",
+				fmt.Sprintf(`{"spec":{"image":%q}}`, stubFailingImage))
+			gen := field(kindMD, roll, "{.metadata.generation}")
+			next := roll + "-serve-" + gen
+			Eventually(func() string { return field(kindMD, roll, "{.status.rollout.pod}") },
+				4*time.Minute, 2*time.Second).Should(Equal(next))
+			label := "{.metadata.labels.amphora\\.amphora\\.sh/serving}"
+			Expect(field(kindPod, next, label)).To(Equal("next"), "the new version is labelled for a second pool")
+			Expect(field(kindPod, roll+"-serve", label)).To(Equal("true"))
+
+			By("the gateway sends the new version requests that fail; only its sidecar sees them")
+			ip := field(kindPod, next, "{.status.podIP}")
+			const calls = 10
+			args := make([]string, 0, 17+calls)
+			args = append(args, "-s", "-m", "5", curlCACert, "/c/ca.crt", curlCert, "/c/tls.crt", "--key",
+				"/c/tls.key", "--resolve", fmt.Sprintf("%s:8443:%s", podServer, ip), "-H", "X-Amphora-Model: "+modelKeyPrefix+roll,
+				"-o", devNull, "-w", curlStatusOnly+"\n")
+			for range calls {
+				args = append(args, "https://"+podServer+":8443/generate")
+			}
+			out, err := curlTLS("podtls-gateway-calls", "podtls-caller-gateway", args...)
+			Expect(err).NotTo(HaveOccurred(), out)
+			Expect(out).To(ContainSubstring("500"))
+
+			Eventually(func() string { return field(kindMD, roll, "{.status.evalFailures}") },
+				time.Minute, time.Second).Should(Equal("1"), "rolled back on the sidecar's counts")
+			Expect(field(kindMD, roll, "{.status.rollout}")).To(BeEmpty())
+			Expect(field(kindMD, roll, "{.status.activePod}")).To(Equal(roll + "-serve"))
+			Expect(field(kindMD, roll, releasedCond+".message}")).To(ContainSubstring("requests to the new version failed"))
 		})
 
 		It("fails closed in a namespace with no serving certificate: the pod never starts, so nothing is served", func() {

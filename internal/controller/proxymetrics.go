@@ -55,11 +55,11 @@ type TrafficCounts struct {
 	Errors   int64
 }
 
-// TrafficReader reads the Proxy's counts for the version of model being
-// rolled out, from every replica, keyed by replica. An error means the
-// counts are incomplete: a rollout is then never advanced on them.
+// TrafficReader reads the counts for the version of model being rolled out
+// (pod), keyed by where they were counted. An error means the counts are
+// incomplete: a rollout is then never advanced on them.
 type TrafficReader interface {
-	ReadNext(ctx context.Context, model string) (map[string]TrafficCounts, error)
+	ReadNext(ctx context.Context, model, pod string) (map[string]TrafficCounts, error)
 }
 
 // ProxyMetricsReader reads the counts from the /metrics of every Ready
@@ -76,8 +76,9 @@ type ProxyMetricsReader struct {
 // maxMetricsBytes bounds one replica's /metrics answer.
 const maxMetricsBytes = 8 << 20
 
-// ReadNext implements TrafficReader.
-func (p *ProxyMetricsReader) ReadNext(ctx context.Context, model string) (map[string]TrafficCounts, error) {
+// ReadNext implements TrafficReader, from every Ready proxy replica, keyed by
+// replica. The proxy counts by version, so pod is not needed.
+func (p *ProxyMetricsReader) ReadNext(ctx context.Context, model, _ string) (map[string]TrafficCounts, error) {
 	var pods corev1.PodList
 	if err := p.Client.List(ctx, &pods, client.InNamespace(p.Namespace),
 		client.MatchingLabelsSelector{Selector: p.Selector}); err != nil {
