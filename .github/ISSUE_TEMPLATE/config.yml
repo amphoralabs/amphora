@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/ramin-fazli/amphora/security/advisories/new
+    url: https://github.com/amphoralabs/amphora/security/advisories/new
     about: Do not report security vulnerabilities as public issues. Use private reporting, see SECURITY.md.
