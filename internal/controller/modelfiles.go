@@ -38,8 +38,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/modelverify"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 // ModelVerifyConfig turns on verification of spec.modelFiles: every serving

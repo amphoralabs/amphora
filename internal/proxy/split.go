@@ -20,7 +20,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 
-	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/controller"
 )
 
 // choose picks where one request for t goes: to t.Next for t.NextWeight

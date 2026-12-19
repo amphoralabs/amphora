@@ -24,7 +24,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/controller"
 )
 
 // Model files of pods in enforced namespaces. A pod declares the files its

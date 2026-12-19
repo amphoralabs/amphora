@@ -28,8 +28,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/ramin-fazli/amphora/internal/controller"
-	"github.com/ramin-fazli/amphora/internal/testpki"
+	"github.com/amphoralabs/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/testpki"
 )
 
 // acceptCounter counts TCP connections accepted by an upstream.

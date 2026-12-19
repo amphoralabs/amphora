@@ -29,8 +29,8 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/controller"
 )
 
 const (

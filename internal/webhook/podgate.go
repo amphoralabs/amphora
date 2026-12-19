@@ -37,9 +37,9 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/controller"
-	"github.com/ramin-fazli/amphora/internal/imageverify"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/imageverify"
 )
 
 // Opting a namespace in, and its policy. Only cluster administrators should

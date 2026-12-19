@@ -22,9 +22,9 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/imageverify"
-	"github.com/ramin-fazli/amphora/internal/scheduler"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/imageverify"
+	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
 // Reasons of a ModelDeployment's Ready condition (conditionReady). Ready says

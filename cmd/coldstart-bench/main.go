@@ -32,7 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ramin-fazli/amphora/benchmark/coldstart"
+	"github.com/amphoralabs/amphora/benchmark/coldstart"
 )
 
 // concurrencyResult is one row of the published f(N) table.

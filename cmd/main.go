@@ -49,13 +49,13 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/controller"
-	"github.com/ramin-fazli/amphora/internal/imageverify"
-	"github.com/ramin-fazli/amphora/internal/modelverify"
-	"github.com/ramin-fazli/amphora/internal/scheduler"
-	amphorawebhook "github.com/ramin-fazli/amphora/internal/webhook"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/imageverify"
+	"github.com/amphoralabs/amphora/internal/modelverify"
+	"github.com/amphoralabs/amphora/internal/scheduler"
+	amphorawebhook "github.com/amphoralabs/amphora/internal/webhook"
 	//+kubebuilder:scaffold:imports
 )
 

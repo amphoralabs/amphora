@@ -30,7 +30,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ramin-fazli/amphora/internal/podtls"
+	"github.com/amphoralabs/amphora/internal/podtls"
 )
 
 func main() {

@@ -41,9 +41,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/proxy"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/proxy"
 )
 
 func main() {

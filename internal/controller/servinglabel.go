@@ -24,7 +24,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
 )
 
 // ServingLabel marks the one pod of a ModelDeployment that passed every check

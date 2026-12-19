@@ -27,7 +27,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	ms "github.com/ramin-fazli/amphora/internal/modelverify/modelsigntest"
+	ms "github.com/amphoralabs/amphora/internal/modelverify/modelsigntest"
 )
 
 const (

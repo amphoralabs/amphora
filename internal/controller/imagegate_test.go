@@ -32,9 +32,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/imageverify"
-	"github.com/ramin-fazli/amphora/internal/scheduler"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/imageverify"
+	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
 // fakeImageVerifier returns err for every image and counts its calls.

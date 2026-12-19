@@ -31,7 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 // Names shared with the pod gate (internal/webhook), which adds the

@@ -24,7 +24,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 // AccessRecorder receives the proxy's access decisions for the audit record

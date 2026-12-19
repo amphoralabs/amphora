@@ -26,8 +26,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/ramin-fazli/amphora/internal/controller"
-	"github.com/ramin-fazli/amphora/internal/modelverify"
+	"github.com/amphoralabs/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 const (

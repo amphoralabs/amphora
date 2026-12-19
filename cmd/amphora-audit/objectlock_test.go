@@ -29,7 +29,7 @@ import (
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 // TestVerifyObjectLockBucket needs the MinIO server `make test-objectlock`
