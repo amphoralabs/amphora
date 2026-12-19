@@ -43,8 +43,10 @@ cluster_gpu() {
   sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"
   chmod 600 "$KUBECONFIG"
   wait_for 120 kubectl get nodes || die "k3s did not come up"
-  # k3s names the node after the host, lowercased.
-  kubectl label node "$(hostname | tr '[:upper:]' '[:lower:]')" --overwrite "$ROLE_LABEL=first" >/dev/null
+  # k3s names the node after the host, lowercased; its API answers before the node has registered.
+  local host; host="$(hostname | tr '[:upper:]' '[:lower:]')"
+  wait_for 180 kubectl get node "$host" || die "the node $host did not register"
+  kubectl label node "$host" --overwrite "$ROLE_LABEL=first" >/dev/null
   if multinode; then join_agent; fi
 
   command -v helm >/dev/null || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
