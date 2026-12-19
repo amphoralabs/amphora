@@ -26,7 +26,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 )
 
@@ -90,14 +90,14 @@ func TestApplyModelDeploymentRollout(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, tc := range []struct {
 		name     string
-		rollout  *amphorav1alpha1.RolloutStatus
+		rollout  *amphorav1beta1.RolloutStatus
 		wantNext string
 	}{
 		{"no rollout", nil, ""},
-		{"split", &amphorav1alpha1.RolloutStatus{Endpoint: splitNext, Weight: 25}, splitNext},
-		{"zero weight", &amphorav1alpha1.RolloutStatus{Endpoint: splitNext}, ""},
-		{"invalid endpoint", &amphorav1alpha1.RolloutStatus{Endpoint: "ftp://x", Weight: 25}, ""},
-		{"weight 100 is not a split", &amphorav1alpha1.RolloutStatus{Endpoint: splitNext, Weight: 100}, ""},
+		{"split", &amphorav1beta1.RolloutStatus{Endpoint: splitNext, Weight: 25}, splitNext},
+		{"zero weight", &amphorav1beta1.RolloutStatus{Endpoint: splitNext}, ""},
+		{"invalid endpoint", &amphorav1beta1.RolloutStatus{Endpoint: "ftp://x", Weight: 25}, ""},
+		{"weight 100 is not a split", &amphorav1beta1.RolloutStatus{Endpoint: splitNext, Weight: 100}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reg := NewRegistry()

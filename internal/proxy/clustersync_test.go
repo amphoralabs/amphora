@@ -24,14 +24,14 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 )
 
-func testMD(phase, endpoint string) *amphorav1alpha1.ModelDeployment {
-	return &amphorav1alpha1.ModelDeployment{
+func testMD(phase, endpoint string) *amphorav1beta1.ModelDeployment {
+	return &amphorav1beta1.ModelDeployment{
 		ObjectMeta: metav1.ObjectMeta{Name: modelName, Namespace: tenantA},
-		Status:     amphorav1alpha1.ModelDeploymentStatus{Phase: phase, Endpoint: endpoint},
+		Status:     amphorav1beta1.ModelDeploymentStatus{Phase: phase, Endpoint: endpoint},
 	}
 }
 
@@ -41,7 +41,7 @@ func TestApplyModelDeployment(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		md       *amphorav1alpha1.ModelDeployment
+		md       *amphorav1beta1.ModelDeployment
 		wantWarm bool
 	}{
 		{"serving with endpoint is warm", testMD(controller.PhaseServing, "http://10.0.0.5:8000"), true},

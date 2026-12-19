@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -82,7 +82,7 @@ type PausePoolReconciler struct {
 func (r *PausePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var pool amphorav1alpha1.PausePool
+	var pool amphorav1beta1.PausePool
 	if err := r.Get(ctx, req.NamespacedName, &pool); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -163,7 +163,7 @@ func activePods(pods []corev1.Pod) []corev1.Pod {
 // Scheduler's node discovery); and the tenancyClass/gpuSlice combination
 // must satisfy the isolation matrix, reusing the Packing Scheduler's own
 // rules (internal/scheduler.ValidatePackingMode) rather than duplicating them.
-func (r *PausePoolReconciler) validateSpec(ctx context.Context, pool *amphorav1alpha1.PausePool) error {
+func (r *PausePoolReconciler) validateSpec(ctx context.Context, pool *amphorav1beta1.PausePool) error {
 	requestedMode, err := GPUSliceToPackingMode(pool.Spec.GPUSlice)
 	if err != nil {
 		return err
@@ -212,7 +212,7 @@ func GPUSliceToPackingMode(gpuSlice string) (scheduler.PackingMode, error) {
 	}
 }
 
-func (r *PausePoolReconciler) listPoolPods(ctx context.Context, pool *amphorav1alpha1.PausePool) ([]corev1.Pod, error) {
+func (r *PausePoolReconciler) listPoolPods(ctx context.Context, pool *amphorav1beta1.PausePool) ([]corev1.Pod, error) {
 	var podList corev1.PodList
 	if err := r.List(ctx, &podList, client.InNamespace(pool.Namespace), client.MatchingLabels{poolNameLabel: pool.Name}); err != nil {
 		return nil, err
@@ -220,7 +220,7 @@ func (r *PausePoolReconciler) listPoolPods(ctx context.Context, pool *amphorav1a
 	return podList.Items, nil
 }
 
-func (r *PausePoolReconciler) growPool(ctx context.Context, pool *amphorav1alpha1.PausePool, count int) error {
+func (r *PausePoolReconciler) growPool(ctx context.Context, pool *amphorav1beta1.PausePool, count int) error {
 	var errs []error
 	for i := 0; i < count; i++ {
 		pod := newPausePod(pool, r.PodTLS)
@@ -258,7 +258,7 @@ func (r *PausePoolReconciler) shrinkPool(ctx context.Context, pods []corev1.Pod,
 // annotation — pod metadata is always mutable — then swaps the image, which
 // forces a container restart; the kubelet re-resolves the downward-API env
 // var against the pod's now-updated annotation at that restart.
-func newPausePod(pool *amphorav1alpha1.PausePool, podTLS *PodTLSConfig) *corev1.Pod {
+func newPausePod(pool *amphorav1beta1.PausePool, podTLS *PodTLSConfig) *corev1.Pod {
 	nvidiaRuntimeClass := nvidiaRuntimeClassName
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -313,7 +313,7 @@ func newPausePod(pool *amphorav1alpha1.PausePool, podTLS *PodTLSConfig) *corev1.
 // persist status itself — an invalid spec or a capacity shortfall is an
 // expected, observable outcome recorded via the condition, not a Reconcile
 // error (same convention as ModelDeploymentReconciler.recordOutcome).
-func (r *PausePoolReconciler) recordOutcome(ctx context.Context, pool *amphorav1alpha1.PausePool, pods []corev1.Pod, status metav1.ConditionStatus, reason, message string) (ctrl.Result, error) {
+func (r *PausePoolReconciler) recordOutcome(ctx context.Context, pool *amphorav1beta1.PausePool, pods []corev1.Pod, status metav1.ConditionStatus, reason, message string) (ctrl.Result, error) {
 	names := make([]string, 0, len(pods))
 	for _, p := range pods {
 		names = append(names, p.Name)
@@ -339,7 +339,7 @@ func (r *PausePoolReconciler) recordOutcome(ctx context.Context, pool *amphorav1
 // SetupWithManager sets up the controller with the Manager.
 func (r *PausePoolReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&amphorav1alpha1.PausePool{}).
+		For(&amphorav1beta1.PausePool{}).
 		Owns(&corev1.Pod{}).
 		Complete(r)
 }
@@ -365,7 +365,7 @@ func (r *PausePoolReconciler) handleFinishedPods(ctx context.Context, pods []cor
 }
 
 // recordOutcomeAfter records a not-Ready outcome and requeues after wait.
-func (r *PausePoolReconciler) recordOutcomeAfter(ctx context.Context, pool *amphorav1alpha1.PausePool, pods []corev1.Pod, reason, msg string, wait time.Duration) (ctrl.Result, error) {
+func (r *PausePoolReconciler) recordOutcomeAfter(ctx context.Context, pool *amphorav1beta1.PausePool, pods []corev1.Pod, reason, msg string, wait time.Duration) (ctrl.Result, error) {
 	if res, err := r.recordOutcome(ctx, pool, pods, metav1.ConditionFalse, reason, msg); err != nil {
 		return res, err
 	}

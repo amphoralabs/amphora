@@ -100,6 +100,7 @@ type PausePoolStatus struct {
 
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
+//+kubebuilder:deprecatedversion:warning="amphora.amphora.sh/v1alpha1 is deprecated; use amphora.amphora.sh/v1beta1 (same fields)"
 //+kubebuilder:printcolumn:name="Node",type=string,JSONPath=`.spec.nodeName`
 //+kubebuilder:printcolumn:name="Tenancy",type=string,JSONPath=`.spec.tenancyClass`
 //+kubebuilder:printcolumn:name="Slice",type=string,JSONPath=`.spec.gpuSlice`

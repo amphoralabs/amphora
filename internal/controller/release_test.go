@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/imageverify"
 	"github.com/amphoralabs/amphora/internal/scheduler"
@@ -59,8 +59,8 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 		Expect(err).NotTo(HaveOccurred())
 	}
-	get := func() amphorav1alpha1.ModelDeployment {
-		var md amphorav1alpha1.ModelDeployment
+	get := func() amphorav1beta1.ModelDeployment {
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		return md
 	}
@@ -85,13 +85,13 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
 		Expect(k8sClient.Status().Update(ctx, &pod)).To(Succeed())
 	}
-	changeSpec := func(edit func(*amphorav1alpha1.ModelDeployment)) int64 {
+	changeSpec := func(edit func(*amphorav1beta1.ModelDeployment)) int64 {
 		md := get()
 		edit(&md)
 		Expect(k8sClient.Update(ctx, &md)).To(Succeed())
 		return md.Generation
 	}
-	newImageSpec := func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage }
+	newImageSpec := func(md *amphorav1beta1.ModelDeployment) { md.Spec.Image = newImage }
 	// servingLabelOf is pod name's serving label ("" if none).
 	servingLabelOf := func(name string) string {
 		var pod corev1.Pod
@@ -113,11 +113,11 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		}
 		Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: releaseNode,
 			Labels: map[string]string{NodeVRAMLabel: fmt.Sprint(vramMB)}}})).To(Succeed())
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{Image: testImage,
-				TenancyClass: amphorav1alpha1.TenancySingleTenant,
-				EvalGate:     amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150}},
+			Spec: amphorav1beta1.ModelDeploymentSpec{Image: testImage,
+				TenancyClass: amphorav1beta1.TenancySingleTenant,
+				EvalGate:     amphorav1beta1.EvalGateSpec{TimeoutMillis: 150}},
 		})).To(Succeed())
 		reconcileOnce()
 		reconcileOnce()
@@ -219,7 +219,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			"a paused release starts no candidate")
 
 		By("a newer spec gets fresh attempts")
-		next := changeSpec(func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage + "-b" })
+		next := changeSpec(func(md *amphorav1beta1.ModelDeployment) { md.Spec.Image = newImage + "-b" })
 		reconcileOnce()
 		Expect(get().Status.EvalFailures).To(BeZero())
 		Expect(get().Status.CandidatePod).To(Equal(fmt.Sprintf("%s-serve-%d", mdKey.Name, next)))
@@ -321,7 +321,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		serve("rel-supersede", 80000)
 		first := changeSpec(newImageSpec)
 		reconcileOnce()
-		second := changeSpec(func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = testImage })
+		second := changeSpec(func(md *amphorav1beta1.ModelDeployment) { md.Spec.Image = testImage })
 		reconcileOnce()
 		Expect(gone(fmt.Sprintf("%s-serve-%d", mdKey.Name, first))).To(BeTrue())
 		Expect(get().Status.CandidatePod).To(Equal(fmt.Sprintf("%s-serve-%d", mdKey.Name, second)))
@@ -408,11 +408,11 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 
 		// startRollout serves the deployment, changes its spec to roll out
 		// with rollout, and gets the candidate through the gate.
-		startRollout := func(name string, rollout amphorav1alpha1.RolloutSpec) string {
+		startRollout := func(name string, rollout amphorav1beta1.RolloutSpec) string {
 			serve(name, 80000)
 			traffic = &fakeTraffic{counts: map[string]TrafficCounts{replica: {Requests: 7, Errors: 7}}}
 			reconciler.Traffic = traffic
-			gen := changeSpec(func(md *amphorav1alpha1.ModelDeployment) {
+			gen := changeSpec(func(md *amphorav1beta1.ModelDeployment) {
 				md.Spec.Image = newImage
 				md.Spec.Rollout = &rollout
 			})
@@ -435,7 +435,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 
 		It("moves traffic step by step, then gives the new version all of it", func() {
 			tenPercent := int32(10)
-			candidate := startRollout("roll-steps", amphorav1alpha1.RolloutSpec{Steps: []int32{10, 50},
+			candidate := startRollout("roll-steps", amphorav1beta1.RolloutSpec{Steps: []int32{10, 50},
 				StepSeconds: 30, MaxErrorPercent: &tenPercent, MinRequests: 20})
 			old := mdKey.Name + "-serve"
 			md := get()
@@ -483,7 +483,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("rolls back when too many of the new version's requests fail", func() {
-			candidate := startRollout("roll-errors", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			candidate := startRollout("roll-errors", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
 			Expect(servingLabelOf(candidate)).To(Equal(ServingLabelNext))
 			count(20, 2) // 10% > the default 5%
 			reconcileOnce()
@@ -498,7 +498,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("stops the new version's share of traffic before taking its label away", func() {
-			candidate := startRollout("roll-label-order", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			candidate := startRollout("roll-label-order", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
 			count(20, 2)
 			reconciler.Client = patchFailingClient{k8sClient}
 			_, _ = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
@@ -511,7 +511,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("rolls back when the proxy's counts cannot be read", func() {
-			startRollout("roll-unmeasured", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			startRollout("roll-unmeasured", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
 			traffic.err = errors.New("proxy pod proxy-1: connection refused")
 			reconcileOnce()
 			md := get()
@@ -521,7 +521,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("rolls back when the new version stops being ready", func() {
-			candidate := startRollout("roll-unready", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			candidate := startRollout("roll-unready", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
 			var pod corev1.Pod
 			Expect(k8sClient.Get(ctx, podKey(candidate), &pod)).To(Succeed())
 			pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
@@ -533,9 +533,9 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 
 		It("refuses to start a rollout it could not measure", func() {
 			serve("roll-unconfigured", 80000)
-			gen := changeSpec(func(md *amphorav1alpha1.ModelDeployment) {
+			gen := changeSpec(func(md *amphorav1beta1.ModelDeployment) {
 				md.Spec.Image = newImage
-				md.Spec.Rollout = &amphorav1alpha1.RolloutSpec{Steps: []int32{50}}
+				md.Spec.Rollout = &amphorav1beta1.RolloutSpec{Steps: []int32{50}}
 			})
 			reconcileOnce()
 			candidateReady(fmt.Sprintf("%s-serve-%d", mdKey.Name, gen))
@@ -547,8 +547,8 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("moves traffic back before removing a candidate a newer spec replaces", func() {
-			startRollout("roll-superseded", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
-			changeSpec(func(md *amphorav1alpha1.ModelDeployment) { md.Spec.Image = newImage + "-b" })
+			startRollout("roll-superseded", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
+			changeSpec(func(md *amphorav1beta1.ModelDeployment) { md.Spec.Image = newImage + "-b" })
 			reconcileOnce()
 			md := get()
 			Expect(md.Status.Rollout).To(BeNil())
@@ -556,7 +556,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})
 
 		It("starts the current step over after a controller restart", func() {
-			startRollout("roll-restart", amphorav1alpha1.RolloutSpec{Steps: []int32{50}})
+			startRollout("roll-restart", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
 			count(10, 0)
 			reconcileOnce()
 			Expect(get().Status.Rollout.Requests).To(Equal(int64(10)))

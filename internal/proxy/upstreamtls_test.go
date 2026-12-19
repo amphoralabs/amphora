@@ -28,7 +28,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 	"github.com/amphoralabs/amphora/internal/testpki"
 )
@@ -114,9 +114,9 @@ func TestHTTPSUpstreamRequiresCredentialsAndTheRightName(t *testing.T) {
 func TestApplyModelDeploymentSetsServerNameForHTTPSEndpoints(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	reg := NewRegistry()
-	md := &amphorav1alpha1.ModelDeployment{
+	md := &amphorav1beta1.ModelDeployment{
 		ObjectMeta: metav1.ObjectMeta{Name: modelName, Namespace: tenantA},
-		Status:     amphorav1alpha1.ModelDeploymentStatus{Phase: controller.PhaseServing, Endpoint: "https://10.0.0.5:8443"},
+		Status:     amphorav1beta1.ModelDeploymentStatus{Phase: controller.PhaseServing, Endpoint: "https://10.0.0.5:8443"},
 	}
 	ApplyModelDeployment(reg, md, logger)
 	got, ok := reg.Warm(modelA)

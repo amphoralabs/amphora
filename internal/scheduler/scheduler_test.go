@@ -24,7 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 const (
@@ -51,7 +51,7 @@ func TestPlaceSingleTenantDedicatesFullNode(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000})
+	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000})
 	if err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
@@ -61,7 +61,7 @@ func TestPlaceSingleTenantDedicatesFullNode(t *testing.T) {
 
 	// A second model, even a tiny one, must not co-locate on a node holding
 	// a SingleTenant placement.
-	_, err = s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 1_000})
+	_, err = s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 1_000})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("Place(m2) = %v, want ErrNoCapacity", err)
 	}
@@ -71,11 +71,11 @@ func TestPlaceSingleTenantRejectsNodeAlreadyOccupied(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 1_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 1_000}); err != nil {
 		t.Fatalf("Place(m1) = %v, want nil", err)
 	}
 
-	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000})
+	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 1_000})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("Place(m2) = %v, want ErrNoCapacity", err)
 	}
@@ -85,7 +85,7 @@ func TestPlaceRegulatedMultiTenantRequiresMIG(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
+	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
 	if err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
@@ -100,7 +100,7 @@ func TestPlaceRegulatedMultiTenantRejectsTimeSlice(t *testing.T) {
 
 	_, err := s.Place(PlacementRequest{
 		Model:         "m1",
-		TenancyClass:  amphorav1alpha1.TenancyRegulatedMultiTenant,
+		TenancyClass:  amphorav1beta1.TenancyRegulatedMultiTenant,
 		VRAMMB:        10_000,
 		RequestedMode: PackingModeTimeSlice,
 	})
@@ -108,7 +108,7 @@ func TestPlaceRegulatedMultiTenantRejectsTimeSlice(t *testing.T) {
 		t.Fatalf("Place() = %v, want ErrTenancyViolation", err)
 	}
 
-	if got := testCounterValue(t, s.violationsBlocked, string(amphorav1alpha1.TenancyRegulatedMultiTenant)); got != 1 {
+	if got := testCounterValue(t, s.violationsBlocked, string(amphorav1beta1.TenancyRegulatedMultiTenant)); got != 1 {
 		t.Errorf("violationsBlocked = %v, want 1", got)
 	}
 }
@@ -117,7 +117,7 @@ func TestPlaceRegulatedMultiTenantRejectsNonMIGCapableNode(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: false})
 
-	_, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
+	_, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("Place() = %v, want ErrNoCapacity", err)
 	}
@@ -129,7 +129,7 @@ func TestPlaceTrustedMultiTenantCanShareViaTimeSlice(t *testing.T) {
 
 	p, err := s.Place(PlacementRequest{
 		Model:         "m1",
-		TenancyClass:  amphorav1alpha1.TenancyTrustedMultiTenant,
+		TenancyClass:  amphorav1beta1.TenancyTrustedMultiTenant,
 		VRAMMB:        10_000,
 		RequestedMode: PackingModeTimeSlice,
 	})
@@ -142,7 +142,7 @@ func TestPlaceTrustedMultiTenantCanShareViaTimeSlice(t *testing.T) {
 
 	p2, err := s.Place(PlacementRequest{
 		Model:         "m2",
-		TenancyClass:  amphorav1alpha1.TenancyTrustedMultiTenant,
+		TenancyClass:  amphorav1beta1.TenancyTrustedMultiTenant,
 		VRAMMB:        10_000,
 		RequestedMode: PackingModeTimeSlice,
 	})
@@ -158,11 +158,11 @@ func TestPlaceRejectsMixingRegulatedAndTrustedOnSameNode(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 10_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 10_000}); err != nil {
 		t.Fatalf("Place(m1) = %v, want nil", err)
 	}
 
-	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG})
+	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("Place(m2) = %v, want ErrNoCapacity", err)
 	}
@@ -175,7 +175,7 @@ func TestPlaceEnforcesMaxColocatedModels(t *testing.T) {
 	req := func(model string) PlacementRequest {
 		return PlacementRequest{
 			Model:              model,
-			TenancyClass:       amphorav1alpha1.TenancyTrustedMultiTenant,
+			TenancyClass:       amphorav1beta1.TenancyTrustedMultiTenant,
 			VRAMMB:             1_000,
 			MaxColocatedModels: 1,
 		}
@@ -193,10 +193,10 @@ func TestPlaceEnforcesVRAMCapacity(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 10_000, MIGCapable: true})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
 		t.Fatalf("Place(m1) = %v, want nil", err)
 	}
-	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 2_000})
+	_, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 2_000})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Errorf("Place(m2) = %v, want ErrNoCapacity", err)
 	}
@@ -207,7 +207,7 @@ func TestPlaceBestFitPacksDenserNodeFirst(t *testing.T) {
 	mustRegisterNode(t, s, NodeSpec{ID: "roomy", TotalVRAMMB: 80_000, MIGCapable: true})
 	mustRegisterNode(t, s, NodeSpec{ID: "tight", TotalVRAMMB: 12_000, MIGCapable: true})
 
-	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG})
+	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG})
 	if err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
@@ -220,7 +220,7 @@ func TestPlaceIsIdempotentForSameTenancyClass(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	req := PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000}
+	req := PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000}
 	p1, err := s.Place(req)
 	if err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
@@ -238,10 +238,10 @@ func TestPlaceRejectsDifferentTenancyClassForAlreadyPlacedModel(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000}); err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
-	_, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
+	_, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 10_000})
 	if !errors.Is(err, ErrAlreadyPlaced) {
 		t.Errorf("Place() = %v, want ErrAlreadyPlaced", err)
 	}
@@ -251,7 +251,7 @@ func TestReleaseFreesCapacity(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 10_000, MIGCapable: true})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
 		t.Fatalf("Place(m1) = %v, want nil", err)
 	}
 	s.Release("m1")
@@ -259,7 +259,7 @@ func TestReleaseFreesCapacity(t *testing.T) {
 	if _, ok := s.Placement("m1"); ok {
 		t.Errorf("Placement(m1) found after Release, want not found")
 	}
-	if _, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 9_000}); err != nil {
 		t.Errorf("Place(m2) after Release = %v, want nil", err)
 	}
 }
@@ -270,7 +270,7 @@ func TestSyncNodeRegistersUnknownNode(t *testing.T) {
 	if err := s.SyncNode(NodeSpec{ID: testNodeID, TotalVRAMMB: 40_000, MIGCapable: true}); err != nil {
 		t.Fatalf("SyncNode() = %v, want nil", err)
 	}
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000}); err != nil {
 		t.Errorf("Place() after SyncNode = %v, want nil", err)
 	}
 }
@@ -279,7 +279,7 @@ func TestSyncNodeUpdatesCapacityWithoutEvictingPlacements(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 40_000, MIGCapable: false})
 
-	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeTimeSlice}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeTimeSlice}); err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
 
@@ -290,7 +290,7 @@ func TestSyncNodeUpdatesCapacityWithoutEvictingPlacements(t *testing.T) {
 	if _, ok := s.Placement("m1"); !ok {
 		t.Fatalf("Placement(m1) not found after SyncNode update, want preserved")
 	}
-	if _, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "m2", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG}); err != nil {
 		t.Errorf("Place(m2) after capacity/MIG update = %v, want nil (node is now MIG-capable with room)", err)
 	}
 }
@@ -305,20 +305,20 @@ func TestSyncNodeRejectsInvalidSpec(t *testing.T) {
 func TestResolvePackingModeMatchesResolveModeRules(t *testing.T) {
 	cases := []struct {
 		name     string
-		class    amphorav1alpha1.TenancyClass
+		class    amphorav1beta1.TenancyClass
 		mode     PackingMode
 		wantMode PackingMode
 		wantErr  error
 	}{
-		{"single tenant any mode dedicates", amphorav1alpha1.TenancySingleTenant, PackingModeTimeSlice, PackingModeDedicated, nil},
-		{"regulated requires mig", amphorav1alpha1.TenancyRegulatedMultiTenant, PackingModeMIG, PackingModeMIG, nil},
-		{"regulated rejects time-slice", amphorav1alpha1.TenancyRegulatedMultiTenant, PackingModeTimeSlice, "", ErrTenancyViolation},
-		{"regulated rejects dedicated", amphorav1alpha1.TenancyRegulatedMultiTenant, PackingModeDedicated, "", ErrTenancyViolation},
-		{"regulated unspecified resolves to mig", amphorav1alpha1.TenancyRegulatedMultiTenant, "", PackingModeMIG, nil},
-		{"trusted allows mig", amphorav1alpha1.TenancyTrustedMultiTenant, PackingModeMIG, PackingModeMIG, nil},
-		{"trusted rejects dedicated", amphorav1alpha1.TenancyTrustedMultiTenant, PackingModeDedicated, "", ErrTenancyViolation},
-		{"trusted unspecified defaults to mig", amphorav1alpha1.TenancyTrustedMultiTenant, "", PackingModeMIG, nil},
-		{"unknown tenancy class", amphorav1alpha1.TenancyClass("bogus"), "", "", ErrInvalidRequest},
+		{"single tenant any mode dedicates", amphorav1beta1.TenancySingleTenant, PackingModeTimeSlice, PackingModeDedicated, nil},
+		{"regulated requires mig", amphorav1beta1.TenancyRegulatedMultiTenant, PackingModeMIG, PackingModeMIG, nil},
+		{"regulated rejects time-slice", amphorav1beta1.TenancyRegulatedMultiTenant, PackingModeTimeSlice, "", ErrTenancyViolation},
+		{"regulated rejects dedicated", amphorav1beta1.TenancyRegulatedMultiTenant, PackingModeDedicated, "", ErrTenancyViolation},
+		{"regulated unspecified resolves to mig", amphorav1beta1.TenancyRegulatedMultiTenant, "", PackingModeMIG, nil},
+		{"trusted allows mig", amphorav1beta1.TenancyTrustedMultiTenant, PackingModeMIG, PackingModeMIG, nil},
+		{"trusted rejects dedicated", amphorav1beta1.TenancyTrustedMultiTenant, PackingModeDedicated, "", ErrTenancyViolation},
+		{"trusted unspecified defaults to mig", amphorav1beta1.TenancyTrustedMultiTenant, "", PackingModeMIG, nil},
+		{"unknown tenancy class", amphorav1beta1.TenancyClass("bogus"), "", "", ErrInvalidRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -344,10 +344,10 @@ func TestPlaceRejectsInvalidRequest(t *testing.T) {
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 80_000, MIGCapable: true})
 
 	cases := []PlacementRequest{
-		{Model: "", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000},
-		{Model: "m1", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 0},
+		{Model: "", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 1_000},
+		{Model: "m1", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 0},
 		{Model: "m1", TenancyClass: "NotARealClass", VRAMMB: 1_000},
-		{Model: "m1", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000, RequestedMode: "NotAMode"},
+		{Model: "m1", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 1_000, RequestedMode: "NotAMode"},
 	}
 	for _, req := range cases {
 		if _, err := s.Place(req); !errors.Is(err, ErrInvalidRequest) {
@@ -379,7 +379,7 @@ func TestRemoveNodeNotFound(t *testing.T) {
 func TestRemoveNodeForgetsItsPlacements(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: "gone", TotalVRAMMB: 80_000})
-	req := PlacementRequest{Model: "ns/m", Group: "ns/m", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 8192}
+	req := PlacementRequest{Model: "ns/m", Group: "ns/m", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 8192}
 	if _, err := s.Place(req); err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +421,7 @@ func TestPlaceRespectsAllowedRegions(t *testing.T) {
 	mustRegisterNode(t, s, NodeSpec{ID: "unlabeled", TotalVRAMMB: 80_000})
 
 	req := func(model string, regions ...string) PlacementRequest {
-		return PlacementRequest{Model: model, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+		return PlacementRequest{Model: model, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant,
 			VRAMMB: 10_000, RequestedMode: PackingModeTimeSlice, AllowedRegions: regions}
 	}
 
@@ -444,13 +444,13 @@ func TestPlaceRespectsAllowedRegions(t *testing.T) {
 func TestPlaceNeverUsesUnlabeledNodeForRegionConstrainedRequest(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: "unlabeled", TotalVRAMMB: 80_000})
-	_, err := s.Place(PlacementRequest{Model: "a", TenancyClass: amphorav1alpha1.TenancySingleTenant,
+	_, err := s.Place(PlacementRequest{Model: "a", TenancyClass: amphorav1beta1.TenancySingleTenant,
 		VRAMMB: 10_000, AllowedRegions: []string{regionEU}})
 	if !errors.Is(err, ErrNoCapacity) {
 		t.Fatalf("Place on an unlabeled node = %v, want ErrNoCapacity (fail closed)", err)
 	}
 	// With no constraint the same node is fine.
-	if _, err := s.Place(PlacementRequest{Model: "b", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000}); err != nil {
+	if _, err := s.Place(PlacementRequest{Model: "b", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000}); err != nil {
 		t.Fatalf("unconstrained Place on an unlabeled node = %v, want nil", err)
 	}
 }
@@ -458,7 +458,7 @@ func TestPlaceNeverUsesUnlabeledNodeForRegionConstrainedRequest(t *testing.T) {
 func TestPlaceDetectsExistingPlacementOutsideAllowedRegions(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: "us", TotalVRAMMB: 80_000, Region: regionUS})
-	req := PlacementRequest{Model: "a", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: []string{regionUS}}
+	req := PlacementRequest{Model: "a", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: []string{regionUS}}
 	if _, err := s.Place(req); err != nil {
 		t.Fatal(err)
 	}
@@ -488,7 +488,7 @@ func TestRelabeledNodeTriggersViolationOnNextPlace(t *testing.T) {
 	if err := s.SyncNode(NodeSpec{ID: "n", TotalVRAMMB: 80_000, Region: regionEU}); err != nil {
 		t.Fatal(err)
 	}
-	req := PlacementRequest{Model: "a", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: []string{regionEU}}
+	req := PlacementRequest{Model: "a", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: []string{regionEU}}
 	if _, err := s.Place(req); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,7 @@ func TestRestoreRecordsPlacementAtObservedNode(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: nodeBig, TotalVRAMMB: 80_000})
 	mustRegisterNode(t, s, NodeSpec{ID: nodeSmall, TotalVRAMMB: 40_000}) // best-fit would prefer this one
-	req := PlacementRequest{Model: "a", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000}
+	req := PlacementRequest{Model: "a", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000}
 
 	p, err := s.Restore(req, nodeBig)
 	if err != nil || p.NodeID != nodeBig {
@@ -530,10 +530,10 @@ func TestRestoredPlacementBlocksSharingASingleTenantNode(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: "a", TotalVRAMMB: 80_000})
 	mustRegisterNode(t, s, NodeSpec{ID: "b", TotalVRAMMB: 80_000})
-	if _, err := s.Restore(PlacementRequest{Model: "first", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000}, "a"); err != nil {
+	if _, err := s.Restore(PlacementRequest{Model: "first", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000}, "a"); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.Place(PlacementRequest{Model: "second", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000})
+	p, err := s.Place(PlacementRequest{Model: "second", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000})
 	if err != nil || p.NodeID != "b" {
 		t.Fatalf("second SingleTenant = %+v, %v; want node b, never the restored node a", p, err)
 	}
@@ -543,7 +543,7 @@ func TestRestoreRejectsPlacementsThatNoLongerSatisfyTheRules(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: "n", TotalVRAMMB: 20_000, Region: regionEU})
 	single := func(model string, regions ...string) PlacementRequest {
-		return PlacementRequest{Model: model, TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: regions}
+		return PlacementRequest{Model: model, TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 10_000, AllowedRegions: regions}
 	}
 
 	if _, err := s.Restore(single("a"), "missing"); !errors.Is(err, ErrNodeNotFound) {
@@ -552,10 +552,10 @@ func TestRestoreRejectsPlacementsThatNoLongerSatisfyTheRules(t *testing.T) {
 	if _, err := s.Restore(single("b", regionUS), "n"); !errors.Is(err, ErrResidencyViolation) {
 		t.Errorf("node outside allowed regions = %v, want ErrResidencyViolation", err)
 	}
-	if _, err := s.Restore(PlacementRequest{Model: "c", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 30_000}, "n"); !errors.Is(err, ErrRestoreConflict) {
+	if _, err := s.Restore(PlacementRequest{Model: "c", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 30_000}, "n"); !errors.Is(err, ErrRestoreConflict) {
 		t.Errorf("more VRAM than the node has = %v, want ErrRestoreConflict", err)
 	}
-	if _, err := s.Restore(PlacementRequest{Model: "d", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 5_000}, "n"); !errors.Is(err, ErrRestoreConflict) {
+	if _, err := s.Restore(PlacementRequest{Model: "d", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 5_000}, "n"); !errors.Is(err, ErrRestoreConflict) {
 		t.Errorf("MIG-requiring class on a non-MIG node = %v, want ErrRestoreConflict", err)
 	}
 	// Two SingleTenant claims on one node: the second cannot be restored.
@@ -576,7 +576,7 @@ func TestRestoreRejectsPlacementsThatNoLongerSatisfyTheRules(t *testing.T) {
 func TestGroupPlacementsDoNotExcludeEachOther(t *testing.T) {
 	s := newTestScheduler(t)
 	mustRegisterNode(t, s, NodeSpec{ID: testNodeID, TotalVRAMMB: 40_000})
-	serving := PlacementRequest{Model: "ns/a", Group: "ns/a", TenancyClass: amphorav1alpha1.TenancySingleTenant,
+	serving := PlacementRequest{Model: "ns/a", Group: "ns/a", TenancyClass: amphorav1beta1.TenancySingleTenant,
 		VRAMMB: 16_000, MaxColocatedModels: 1}
 	if _, err := s.Place(serving); err != nil {
 		t.Fatal(err)
@@ -586,7 +586,7 @@ func TestGroupPlacementsDoNotExcludeEachOther(t *testing.T) {
 	if p, err := s.Place(candidate); err != nil || p.NodeID != testNodeID {
 		t.Fatalf("candidate beside its own serving pod: %+v, %v", p, err)
 	}
-	other := PlacementRequest{Model: "ns/b", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000}
+	other := PlacementRequest{Model: "ns/b", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 1_000}
 	if _, err := s.Place(other); !errors.Is(err, ErrNoCapacity) {
 		t.Fatalf("another deployment joined a SingleTenant node: err=%v", err)
 	}

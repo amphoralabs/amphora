@@ -1,7 +1,7 @@
 # Tenant team-a: model llm with a gradual rollout, two InferencePools (the
 # version that serves, and the one being rolled out) with their endpoint
 # pickers, and a route that sends X-Amphora-Version: next to the second pool.
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: llm, namespace: team-a}
 spec:

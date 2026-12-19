@@ -22,7 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/imageverify"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
@@ -46,7 +46,7 @@ var errEvicted = errors.New("evicted from its node")
 
 // setReadyCondition records on md's Ready condition why it is, or is not,
 // serving after an outcome of phase caused by err (nil when there is none).
-func setReadyCondition(md *amphorav1alpha1.ModelDeployment, phase string, err error) {
+func setReadyCondition(md *amphorav1beta1.ModelDeployment, phase string, err error) {
 	status, reason, message := metav1.ConditionFalse, phase, ""
 	if err != nil {
 		message = err.Error()

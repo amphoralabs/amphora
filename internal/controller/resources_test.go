@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -112,7 +112,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 			_ = k8sClient.Delete(ctx, &pods.Items[i], client.GracePeriodSeconds(0))
 		}
 		if poolKey.Name != "" {
-			_ = k8sClient.Delete(ctx, &amphorav1alpha1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: poolKey.Name, Namespace: testNamespace}})
+			_ = k8sClient.Delete(ctx, &amphorav1beta1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: poolKey.Name, Namespace: testNamespace}})
 		}
 		_ = k8sClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}})
 		poolKey, mdKey = types.NamespacedName{}, types.NamespacedName{}
@@ -120,20 +120,20 @@ var _ = Describe("Pod resources and finished pods", func() {
 
 	newPool := func(name string, rr corev1.ResourceRequirements, target int32) {
 		poolKey = types.NamespacedName{Name: name, Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.PausePool{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.PausePool{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.PausePoolSpec{
-				NodeName: nodeName, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUSlice: "full",
+			Spec: amphorav1beta1.PausePoolSpec{
+				NodeName: nodeName, TenancyClass: amphorav1beta1.TenancySingleTenant, GPUSlice: "full",
 				TargetSize: target, PauseImage: testPauseImage, Resources: &rr,
 			},
 		})).To(Succeed())
 	}
 	newMD := func(name string, rr corev1.ResourceRequirements) {
 		mdKey = types.NamespacedName{Name: name, Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &rr,
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, Resources: &rr,
 			},
 		})).To(Succeed())
 	}
@@ -168,7 +168,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 
 	It("lets the controller update a deployment that sets no resources, but not change resources", func() {
 		newMD("res-md-imm", corev1.ResourceRequirements{})
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		md.Labels = map[string]string{"touched": "yes"}
 		Expect(k8sClient.Update(ctx, &md)).To(Succeed(), "a full-object update (as the controller does) must not trip the immutability rule")
@@ -196,7 +196,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 		By("a deployment asking for the same GPU takes the idle pod")
 		newMD("res-md-match", gpuRequirements("1"))
 		reconcileMD(2)
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.ActivePod).To(Equal(idle))
 		deleteAndFinalize(ctx, mds, mdKey)
@@ -218,25 +218,25 @@ var _ = Describe("Pod resources and finished pods", func() {
 		idle := poolPods()[0].Name
 		rr := gpuRequirements("1")
 		mdKey = types.NamespacedName{Name: "res-md-cfg", Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &rr,
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, Resources: &rr,
 				Args: []string{argModel, cfgMount + "/qwen", "--gpu-memory-utilization", "0.4"},
-				Env: []amphorav1alpha1.ModelEnvVar{
+				Env: []amphorav1beta1.ModelEnvVar{
 					{Name: cfgEnv, Value: "1"},
 					{Name: "HF_TOKEN", SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{Name: "hf"}, Key: "token"}},
 				},
-				Volumes: []amphorav1alpha1.ModelVolume{
+				Volumes: []amphorav1beta1.ModelVolume{
 					{Name: "weights", MountPath: cfgMount, ReadOnly: true, PersistentVolumeClaim: cfgClaim},
-					{Name: "shm", MountPath: "/dev/shm", EmptyDir: &amphorav1alpha1.ModelEmptyDir{
+					{Name: "shm", MountPath: "/dev/shm", EmptyDir: &amphorav1beta1.ModelEmptyDir{
 						Medium: corev1.StorageMediumMemory}},
 				},
 			},
 		})).To(Succeed())
 		reconcileMD(2)
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.ActivePod).To(Equal(mdKey.Name+"-serve"), "a running pool pod cannot gain these settings")
 		Expect(md.Status.ActivePod).NotTo(Equal(idle))
@@ -256,15 +256,15 @@ var _ = Describe("Pod resources and finished pods", func() {
 
 	It("rejects a deployment whose settings admission would refuse", func() {
 		mdKey = types.NamespacedName{Name: "res-md-badcfg", Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: mdKey.Name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
-				Env: []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "someone-else"}},
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant,
+				Env: []amphorav1beta1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "someone-else"}},
 			},
 		})).To(Succeed())
 		reconcileMD(2)
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhaseRejected))
 		Expect(md.Status.ActivePod).To(BeEmpty())
@@ -293,7 +293,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 		Expect(res.RequeueAfter).NotTo(BeZero(), "it must wait out the backoff, not retry at once")
 		Expect(poolPods()).To(HaveLen(1), "the failed pod is kept as evidence and nothing else is created meanwhile")
 
-		var pool amphorav1alpha1.PausePool
+		var pool amphorav1beta1.PausePool
 		Expect(k8sClient.Get(ctx, poolKey, &pool)).To(Succeed())
 		Expect(pool.Status.CurrentSize).To(BeZero(), "a Failed pod is not capacity")
 		ready := findReady(pool.Status.Conditions)
@@ -322,7 +322,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 
 		newMD("res-md-d", gpuRequirements("1"))
 		reconcileMD(2)
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.ActivePod).To(Equal("res-md-d-serve"), "it must fall back to a fresh pod rather than adopt a dead one")
 	})
@@ -339,7 +339,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 		res, err := mds.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).NotTo(BeZero())
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhasePending), "a capacity problem, not a model that is warming or serving")
 		Expect(meta.FindStatusCondition(md.Status.Conditions, conditionReady).Reason).To(Equal(reasonPodFailed))

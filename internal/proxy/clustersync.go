@@ -27,7 +27,7 @@ import (
 	toolscache "k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 )
 
@@ -40,7 +40,7 @@ const (
 // ModelKey is the registry key (and X-Amphora-Model value) for a
 // ModelDeployment: "<namespace>/<name>". Namespace-qualified so two tenants
 // deploying the same model name can never be cross-routed.
-func ModelKey(md *amphorav1alpha1.ModelDeployment) string {
+func ModelKey(md *amphorav1beta1.ModelDeployment) string {
 	return md.Namespace + "/" + md.Name
 }
 
@@ -48,7 +48,7 @@ func ModelKey(md *amphorav1alpha1.ModelDeployment) string {
 // deployment is warm only while the controller reports it Serving (i.e. its
 // pod passed the eval gate) with a valid http endpoint; anything else,
 // including deletion, marks it cold so no traffic reaches an ungated pod.
-func ApplyModelDeployment(reg *Registry, md *amphorav1alpha1.ModelDeployment, logger *slog.Logger) {
+func ApplyModelDeployment(reg *Registry, md *amphorav1beta1.ModelDeployment, logger *slog.Logger) {
 	key := ModelKey(md)
 	if !md.DeletionTimestamp.IsZero() {
 		reg.MarkUnknown(key)
@@ -103,12 +103,12 @@ func SyncFromCluster(ctx context.Context, cfg *rest.Config, scheme *runtime.Sche
 	if err != nil {
 		return fmt.Errorf("creating cache: %w", err)
 	}
-	informer, err := c.GetInformer(ctx, &amphorav1alpha1.ModelDeployment{})
+	informer, err := c.GetInformer(ctx, &amphorav1beta1.ModelDeployment{})
 	if err != nil {
 		return fmt.Errorf("getting ModelDeployment informer: %w", err)
 	}
 	apply := func(obj interface{}) {
-		if md, ok := obj.(*amphorav1alpha1.ModelDeployment); ok {
+		if md, ok := obj.(*amphorav1beta1.ModelDeployment); ok {
 			ApplyModelDeployment(reg, md, logger)
 		}
 	}
@@ -122,7 +122,7 @@ func SyncFromCluster(ctx context.Context, cfg *rest.Config, scheme *runtime.Sche
 			if tomb, ok := obj.(toolscache.DeletedFinalStateUnknown); ok {
 				obj = tomb.Obj
 			}
-			if md, ok := obj.(*amphorav1alpha1.ModelDeployment); ok {
+			if md, ok := obj.(*amphorav1beta1.ModelDeployment); ok {
 				reg.MarkUnknown(ModelKey(md))
 			}
 		},

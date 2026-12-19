@@ -29,7 +29,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -42,7 +42,7 @@ const (
 // path so the schedulerFinalizer is removed and envtest can actually
 // garbage-collect the object between specs.
 func deleteAndFinalize(ctx context.Context, reconciler *ModelDeploymentReconciler, key types.NamespacedName) {
-	var current amphorav1alpha1.ModelDeployment
+	var current amphorav1beta1.ModelDeployment
 	if err := k8sClient.Get(ctx, key, &current); errors.IsNotFound(err) {
 		return
 	}
@@ -82,11 +82,11 @@ var _ = Describe("ModelDeployment Controller", func() {
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
 			By("creating the ModelDeployment")
-			resource := &amphorav1alpha1.ModelDeployment{
+			resource := &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 				},
 			}
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
@@ -103,7 +103,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).NotTo(HaveOccurred())
 
-			var afterFinalizer amphorav1alpha1.ModelDeployment
+			var afterFinalizer amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, typeNamespacedName, &afterFinalizer)).To(Succeed())
 			Expect(afterFinalizer.Finalizers).To(ContainElement(schedulerFinalizer))
 
@@ -111,7 +111,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 			_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: typeNamespacedName})
 			Expect(err).NotTo(HaveOccurred())
 
-			var scheduled amphorav1alpha1.ModelDeployment
+			var scheduled amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, typeNamespacedName, &scheduled)).To(Succeed())
 			Expect(scheduled.Status.Phase).To(Equal(PhaseWarming))
 			Expect(scheduled.Status.EffectivePackingMode).To(Equal(string(scheduler.PackingModeDedicated)))
@@ -163,11 +163,11 @@ var _ = Describe("ModelDeployment Controller", func() {
 
 		create := func(name, gpuFraction string) types.NamespacedName {
 			key := types.NamespacedName{Name: name, Namespace: testNamespace}
-			Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+			Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant,
 					GPUFraction:  gpuFraction,
 				},
 			})).To(Succeed())
@@ -182,7 +182,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 		It("places a TrustedMultiTenant model that asks for a time-sliced share", func() {
 			key := create("trusted-timeslice", GPUFractionTimeSlice)
 
-			var md amphorav1alpha1.ModelDeployment
+			var md amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
 			Expect(md.Status.Phase).To(Equal(PhaseWarming))
 			Expect(md.Status.EffectivePackingMode).To(Equal(string(scheduler.PackingModeTimeSlice)))
@@ -194,7 +194,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 		It("keeps a TrustedMultiTenant model with no gpuFraction Pending, since it defaults to MIG", func() {
 			key := create("trusted-default", "")
 
-			var md amphorav1alpha1.ModelDeployment
+			var md amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
 			Expect(md.Status.Phase).To(Equal(PhasePending))
 			_, ok := reconciler.Scheduler.Placement(key.String())
@@ -215,11 +215,11 @@ var _ = Describe("ModelDeployment Controller", func() {
 				Scheme:    k8sClient.Scheme(),
 				Scheduler: scheduler.NewScheduler(nil),
 			}
-			resource := &amphorav1alpha1.ModelDeployment{
+			resource := &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 				},
 			}
 			Expect(k8sClient.Create(ctx, resource)).To(Succeed())
@@ -237,7 +237,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.RequeueAfter).To(Equal(pendingRequeueInterval))
 
-			var pending amphorav1alpha1.ModelDeployment
+			var pending amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, typeNamespacedName, &pending)).To(Succeed())
 			Expect(pending.Status.Phase).To(Equal(PhasePending))
 		})
@@ -256,11 +256,11 @@ var _ = Describe("ModelDeployment Controller", func() {
 				Scheme:    k8sClient.Scheme(),
 				Scheduler: scheduler.NewScheduler(nil),
 			}
-			resource := &amphorav1alpha1.ModelDeployment{
+			resource := &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 					GPUFraction:  "not-a-mig-profile",
 				},
 			}
@@ -279,7 +279,7 @@ var _ = Describe("ModelDeployment Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result).To(Equal(reconcile.Result{}))
 
-			var rejected amphorav1alpha1.ModelDeployment
+			var rejected amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, typeNamespacedName, &rejected)).To(Succeed())
 			Expect(rejected.Status.Phase).To(Equal(PhaseRejected))
 		})

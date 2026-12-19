@@ -21,7 +21,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -60,20 +60,20 @@ func TestGPUFractionToPackingMode(t *testing.T) {
 func TestPlacementRequestForCarriesTheRequestedMode(t *testing.T) {
 	tests := []struct {
 		name     string
-		class    amphorav1alpha1.TenancyClass
+		class    amphorav1beta1.TenancyClass
 		fraction string
 		wantMode scheduler.PackingMode
 		wantVRAM int64
 	}{
-		{"no preference", amphorav1alpha1.TenancyTrustedMultiTenant, "", "", defaultVRAMMB},
-		{"time-sliced share", amphorav1alpha1.TenancyTrustedMultiTenant, GPUFractionTimeSlice, scheduler.PackingModeTimeSlice, defaultVRAMMB},
-		{"MIG slice", amphorav1alpha1.TenancyRegulatedMultiTenant, testMIGProfile, scheduler.PackingModeMIG, 10 * 1024},
+		{"no preference", amphorav1beta1.TenancyTrustedMultiTenant, "", "", defaultVRAMMB},
+		{"time-sliced share", amphorav1beta1.TenancyTrustedMultiTenant, GPUFractionTimeSlice, scheduler.PackingModeTimeSlice, defaultVRAMMB},
+		{"MIG slice", amphorav1beta1.TenancyRegulatedMultiTenant, testMIGProfile, scheduler.PackingModeMIG, 10 * 1024},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := placementRequestFor(&amphorav1alpha1.ModelDeployment{
+			req, err := placementRequestFor(&amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "ns"},
-				Spec:       amphorav1alpha1.ModelDeploymentSpec{TenancyClass: tc.class, GPUFraction: tc.fraction},
+				Spec:       amphorav1beta1.ModelDeploymentSpec{TenancyClass: tc.class, GPUFraction: tc.fraction},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -83,17 +83,17 @@ func TestPlacementRequestForCarriesTheRequestedMode(t *testing.T) {
 			}
 		})
 	}
-	if _, err := placementRequestFor(&amphorav1alpha1.ModelDeployment{
-		Spec: amphorav1alpha1.ModelDeploymentSpec{TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "half"},
+	if _, err := placementRequestFor(&amphorav1beta1.ModelDeployment{
+		Spec: amphorav1beta1.ModelDeploymentSpec{TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "half"},
 	}); err == nil {
 		t.Error("a malformed gpuFraction was accepted")
 	}
 
 	// RegulatedMultiTenant asking for time-slicing fails closed at placement
 	// too, not only at admission.
-	req, err := placementRequestFor(&amphorav1alpha1.ModelDeployment{
+	req, err := placementRequestFor(&amphorav1beta1.ModelDeployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "r", Namespace: "ns"},
-		Spec:       amphorav1alpha1.ModelDeploymentSpec{TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, GPUFraction: GPUFractionTimeSlice},
+		Spec:       amphorav1beta1.ModelDeploymentSpec{TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, GPUFraction: GPUFractionTimeSlice},
 	})
 	if err != nil {
 		t.Fatal(err)

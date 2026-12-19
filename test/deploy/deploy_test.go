@@ -139,14 +139,27 @@ func applyStdin(manifest string) error {
 }
 
 func jsonpath(kind, name, ns, path string) string {
-	out, _ := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	out, _ := kubectlGet(kind, name, ns, path)
 	return out
 }
 
+// kubectlGet reads a jsonpath from stdout only: kubectl writes API warnings,
+// such as the deprecation of v1alpha1, to stderr.
+func kubectlGet(kind, name, ns, path string) (string, error) {
+	cmd := exec.Command("kubectl", "get", kind, name, "-n", ns, "-o", "jsonpath="+path) // #nosec G204 -- test helper
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return strings.TrimSpace(string(out) + stderr.String()), err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // jsonpathOrEmpty is jsonpath, but "" when kubectl fails (it prints its error
-// on stdout, which would otherwise compare as a value).
+// with the value, which would otherwise compare as one).
 func jsonpathOrEmpty(kind, name, ns, path string) string {
-	out, err := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	out, err := kubectlGet(kind, name, ns, path)
 	if err != nil {
 		return ""
 	}
@@ -419,6 +432,19 @@ spec: {image: x, tenancyClass: RegulatedMultiTenant}
 			return string(out)
 		}, 90*time.Second, 3*time.Second).Should(ContainSubstring("allowedRegions is required"),
 			"the webhook did not reject an invalid regulated spec")
+
+		if upgradeFrom == "" { // an older release has only v1alpha1, not deprecated there
+			By("the deprecated v1alpha1 is still accepted, with a deprecation warning")
+			cmd := exec.Command("kubectl", "apply", "--dry-run=server", "-f", "-")
+			cmd.Stdin = strings.NewReader(`apiVersion: amphora.amphora.sh/v1alpha1
+kind: ModelDeployment
+metadata: {name: old-version, namespace: default}
+spec: {image: x, tenancyClass: SingleTenant}
+`)
+			out, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+			Expect(string(out)).To(ContainSubstring("amphora.amphora.sh/v1alpha1 is deprecated"))
+		}
 	})
 
 	It("serves a model through the TLS sidecar using certificates issued by cert-manager", func() {
@@ -440,11 +466,15 @@ spec: {image: x, tenancyClass: RegulatedMultiTenant}
 		kubectl("wait", "--for=condition=Ready", "certificate/amphora-model-tls", "-n", tenantNS, "--timeout=120s")
 
 		By("a ModelDeployment becomes Serving over https")
-		Expect(applyStdin(fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
+		apiVersion := "v1beta1"
+		if upgradeFrom != "" { // created through the release being upgraded from, which has only v1alpha1
+			apiVersion = "v1alpha1"
+		}
+		Expect(applyStdin(fmt.Sprintf(`apiVersion: amphora.amphora.sh/%s
 kind: ModelDeployment
 metadata: {name: %s, namespace: %s}
 spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
-`, modelName, tenantNS))).To(Succeed())
+`, apiVersion, modelName, tenantNS))).To(Succeed())
 		Eventually(func() string { return jsonpath("modeldeployment", modelName, tenantNS, "{.status.phase}") },
 			4*time.Minute, 3*time.Second).Should(Equal("Serving"))
 		endpoint := jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")
@@ -514,6 +544,12 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 			To(MatchRegexp(`^[0 ]+$`))
 		Expect(jsonpath("modeldeployment", modelName, tenantNS, "{.status.phase}")).To(Equal("Serving"))
 		Expect(jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")).To(Equal(endpoint))
+
+		By("the model created as v1alpha1 reads as v1beta1, and as v1alpha1 still")
+		for _, v := range []string{"v1beta1", "v1alpha1"} {
+			Expect(jsonpath("modeldeployments."+v+".amphora.amphora.sh", modelName, tenantNS, "{.apiVersion}")).
+				To(Equal("amphora.amphora.sh/" + v))
+		}
 	})
 
 	It("restarts the proxy under traffic without failing a request", func() {

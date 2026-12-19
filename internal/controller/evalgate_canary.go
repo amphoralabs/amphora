@@ -30,7 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 const (
@@ -136,7 +136,7 @@ func parseCanaries(cm *corev1.ConfigMap) (CanarySet, error) {
 // loadCanaries reads md's canary ConfigMap, in md's own namespace, through the
 // uncached reader so the controller needs only `get` on configmaps rather than
 // a cluster-wide ConfigMap informer.
-func (r *ModelDeploymentReconciler) loadCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment) (CanarySet, error) {
+func (r *ModelDeploymentReconciler) loadCanaries(ctx context.Context, md *amphorav1beta1.ModelDeployment) (CanarySet, error) {
 	if r.APIReader == nil {
 		return CanarySet{}, errors.New("no APIReader configured to read the canary ConfigMap")
 	}

@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -70,8 +70,8 @@ var _ = Describe("GPU node inventory: nodes that leave", func() {
 		Expect(reconciler.deploymentsForNode(ctx, node)).To(ContainElement(reconcile.Request{NamespacedName: mdKey}))
 		reconcileOnce()
 	}
-	get := func() amphorav1alpha1.ModelDeployment {
-		var md amphorav1alpha1.ModelDeployment
+	get := func() amphorav1beta1.ModelDeployment {
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		return md
 	}
@@ -92,9 +92,9 @@ var _ = Describe("GPU node inventory: nodes that leave", func() {
 		gpuNode(firstNode)
 		mdKey = types.NamespacedName{Name: name, Namespace: testNamespace}
 		reconciler = &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Scheduler: scheduler.NewScheduler(nil)}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec:       amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant},
+			Spec:       amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant},
 		})).To(Succeed())
 		reconcileOnce() // finalizer
 		reconcileOnce() // place + pod

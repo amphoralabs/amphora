@@ -420,6 +420,7 @@ type ModelDeploymentStatus struct {
 
 //+kubebuilder:object:root=true
 //+kubebuilder:subresource:status
+//+kubebuilder:deprecatedversion:warning="amphora.amphora.sh/v1alpha1 is deprecated; use amphora.amphora.sh/v1beta1 (same fields)"
 //+kubebuilder:printcolumn:name="Tenancy",type=string,JSONPath=`.spec.tenancyClass`
 //+kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
 //+kubebuilder:printcolumn:name="Packing",type=string,JSONPath=`.status.effectivePackingMode`

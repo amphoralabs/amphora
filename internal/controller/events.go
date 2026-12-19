@@ -23,7 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 )
 
@@ -57,7 +57,7 @@ var eventDetails = []string{
 // `kubectl describe` and `kubectl get events` show it. It is informational
 // only: Events are sent in the background, may be dropped, and never take
 // the place of the audit record. A nil recorder emits nothing.
-func emitEvent(rec record.EventRecorder, md *amphorav1alpha1.ModelDeployment, ev audit.Event) {
+func emitEvent(rec record.EventRecorder, md *amphorav1beta1.ModelDeployment, ev audit.Event) {
 	if rec == nil || md == nil {
 		return
 	}

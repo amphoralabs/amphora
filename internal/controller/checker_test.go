@@ -28,7 +28,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 const (
@@ -79,12 +79,12 @@ func (f *fakeSender) Send(_ context.Context, _ PodTarget, model, prompt string, 
 func passing() *bool  { t := true; return &t }
 func refusing() *bool { f := false; return &f }
 
-func checkerMD() *amphorav1alpha1.ModelDeployment {
-	return &amphorav1alpha1.ModelDeployment{
+func checkerMD() *amphorav1beta1.ModelDeployment {
+	return &amphorav1beta1.ModelDeployment{
 		ObjectMeta: metav1.ObjectMeta{Name: checkerMDName, Namespace: "team-a", Generation: 3},
-		Spec: amphorav1alpha1.ModelDeploymentSpec{Image: testImage, EvalGate: amphorav1alpha1.EvalGateSpec{
+		Spec: amphorav1beta1.ModelDeploymentSpec{Image: testImage, EvalGate: amphorav1beta1.EvalGateSpec{
 			Enabled: true, Checker: testChecker, ServedModelName: checkerServed}},
-		Status: amphorav1alpha1.ModelDeploymentStatus{ModelFilesDigest: checkerDigest},
+		Status: amphorav1beta1.ModelDeploymentStatus{ModelFilesDigest: checkerDigest},
 	}
 }
 

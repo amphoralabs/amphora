@@ -36,14 +36,14 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
-      path: /validate-amphora-amphora-sh-v1alpha1-modeldeployment
+      path: /validate-amphora-amphora-sh-v1beta1-modeldeployment
   failurePolicy: Fail
   name: vmodeldeployment.kb.io
   rules:
   - apiGroups:
     - amphora.amphora.sh
     apiVersions:
-    - v1alpha1
+    - v1beta1
     operations:
     - CREATE
     - UPDATE
@@ -56,14 +56,14 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
-      path: /validate-amphora-amphora-sh-v1alpha1-pausepool
+      path: /validate-amphora-amphora-sh-v1beta1-pausepool
   failurePolicy: Fail
   name: vpausepool.kb.io
   rules:
   - apiGroups:
     - amphora.amphora.sh
     apiVersions:
-    - v1alpha1
+    - v1beta1
     operations:
     - CREATE
     - UPDATE

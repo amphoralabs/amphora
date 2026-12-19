@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 // nodeLabelsChanged lets through only the Node events that can change a
@@ -68,7 +68,7 @@ func (r *ModelDeploymentReconciler) deploymentsForNode(ctx context.Context, obj 
 		}
 	}
 
-	var mds amphorav1alpha1.ModelDeploymentList
+	var mds amphorav1beta1.ModelDeploymentList
 	if err := r.List(ctx, &mds); err != nil {
 		logger.Error(err, "listing ModelDeployments for a node event", "node", obj.GetName())
 	} else {

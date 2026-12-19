@@ -32,7 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/imageverify"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
@@ -75,11 +75,11 @@ var _ = Describe("Model image signature gate", func() {
 
 	create := func(name string) types.NamespacedName {
 		key := types.NamespacedName{Name: name, Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
+			Spec: amphorav1beta1.ModelDeploymentSpec{
 				Image:        testImage,
-				TenancyClass: amphorav1alpha1.TenancySingleTenant,
+				TenancyClass: amphorav1beta1.TenancySingleTenant,
 			},
 		})).To(Succeed())
 		DeferCleanup(func() { deleteAndFinalize(ctx, reconciler, key) })
@@ -90,8 +90,8 @@ var _ = Describe("Model image signature gate", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	get := func(key types.NamespacedName) amphorav1alpha1.ModelDeployment {
-		var md amphorav1alpha1.ModelDeployment
+	get := func(key types.NamespacedName) amphorav1beta1.ModelDeployment {
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
 		return md
 	}
@@ -108,7 +108,7 @@ var _ = Describe("Model image signature gate", func() {
 		}
 		return n
 	}
-	expectCondition := func(md amphorav1alpha1.ModelDeployment, status metav1.ConditionStatus, reason string) {
+	expectCondition := func(md amphorav1beta1.ModelDeployment, status metav1.ConditionStatus, reason string) {
 		GinkgoHelper()
 		c := meta.FindStatusCondition(md.Status.Conditions, conditionImageVerified)
 		Expect(c).NotTo(BeNil())

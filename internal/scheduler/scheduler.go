@@ -35,7 +35,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 // PackingMode is the GPU-sharing mechanism a placement was assigned.
@@ -113,7 +113,7 @@ type PlacementRequest struct {
 	// Model is the model/deployment identifier; used as the placement key.
 	Model string
 	// TenancyClass gates which packing modes are permissible.
-	TenancyClass amphorav1alpha1.TenancyClass
+	TenancyClass amphorav1beta1.TenancyClass
 	// VRAMMB is the requested VRAM footprint in MiB.
 	VRAMMB int64
 	// RequestedMode optionally pins the packing mode (derived from GPUFraction:
@@ -169,7 +169,7 @@ type Scheduler struct {
 	// tenancyClass tracks the TenancyClass each currently-placed model was
 	// placed under, so re-derivation from placements alone doesn't require
 	// threading the CRD spec back through.
-	tenancyClass map[string]amphorav1alpha1.TenancyClass
+	tenancyClass map[string]amphorav1beta1.TenancyClass
 	// group tracks each placed model's PlacementRequest group.
 	group map[string]string
 
@@ -187,7 +187,7 @@ type Scheduler struct {
 func NewScheduler(reg prometheus.Registerer) *Scheduler {
 	s := &Scheduler{
 		nodes:        make(map[string]*nodeState),
-		tenancyClass: make(map[string]amphorav1alpha1.TenancyClass),
+		tenancyClass: make(map[string]amphorav1beta1.TenancyClass),
 		group:        make(map[string]string),
 		vramUsedRatio: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: metricsNamespace,
@@ -437,7 +437,7 @@ func (s *Scheduler) existingPlacementLocked(model string) (Placement, bool) {
 // requirements (e.g. RegulatedMultiTenant always resolves to MIG, even from
 // an empty request) — callers must use the returned mode, not their input
 // mode, for any subsequent capability checks (e.g. node MIG-capability).
-func ResolvePackingMode(tenancyClass amphorav1alpha1.TenancyClass, requestedMode PackingMode) (PackingMode, error) {
+func ResolvePackingMode(tenancyClass amphorav1beta1.TenancyClass, requestedMode PackingMode) (PackingMode, error) {
 	return resolveMode(PlacementRequest{TenancyClass: tenancyClass, RequestedMode: requestedMode})
 }
 
@@ -446,7 +446,7 @@ func validateRequest(req PlacementRequest) error {
 		return fmt.Errorf("%w: model and VRAMMB are required", ErrInvalidRequest)
 	}
 	switch req.TenancyClass {
-	case amphorav1alpha1.TenancySingleTenant, amphorav1alpha1.TenancyTrustedMultiTenant, amphorav1alpha1.TenancyRegulatedMultiTenant:
+	case amphorav1beta1.TenancySingleTenant, amphorav1beta1.TenancyTrustedMultiTenant, amphorav1beta1.TenancyRegulatedMultiTenant:
 	default:
 		return fmt.Errorf("%w: unknown tenancyClass %q", ErrInvalidRequest, req.TenancyClass)
 	}
@@ -464,7 +464,7 @@ func validateRequest(req PlacementRequest) error {
 // either MIG or TimeSlice.
 func resolveMode(req PlacementRequest) (PackingMode, error) {
 	switch req.TenancyClass {
-	case amphorav1alpha1.TenancySingleTenant:
+	case amphorav1beta1.TenancySingleTenant:
 		// SingleTenant may request MIG/time-slice per the matrix's "Either,
 		// or no packing" column, but this PoC's single-node scheduler always
 		// grants full exclusivity for SingleTenant rather than modeling
@@ -472,7 +472,7 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 		// ("full physical GPU, no sharing") doesn't require anyway.
 		return PackingModeDedicated, nil
 
-	case amphorav1alpha1.TenancyRegulatedMultiTenant:
+	case amphorav1beta1.TenancyRegulatedMultiTenant:
 		if req.RequestedMode == PackingModeTimeSlice {
 			return "", fmt.Errorf("%w: %s requires MIG, time-slicing has no fault/VRAM isolation", ErrTenancyViolation, req.TenancyClass)
 		}
@@ -481,7 +481,7 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 		}
 		return PackingModeMIG, nil
 
-	case amphorav1alpha1.TenancyTrustedMultiTenant:
+	case amphorav1beta1.TenancyTrustedMultiTenant:
 		if req.RequestedMode == PackingModeDedicated {
 			return "", fmt.Errorf("%w: %s must not claim a dedicated GPU (defeats multi-tenant packing intent)", ErrTenancyViolation, req.TenancyClass)
 		}
@@ -580,7 +580,7 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 
 	// Placements of the requester's own group are not "others".
 	// MaxColocatedModels counts distinct deployments.
-	existingClasses := make(map[amphorav1alpha1.TenancyClass]struct{})
+	existingClasses := make(map[amphorav1beta1.TenancyClass]struct{})
 	others := map[string]struct{}{}
 	for model := range n.placements {
 		if s.group[model] == req.group() {
@@ -593,21 +593,21 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 		// SingleTenant requires exclusive ownership: reject any node that
 		// already has placements, and reject placing anything else onto a
 		// node already hosting a SingleTenant placement.
-		if req.TenancyClass == amphorav1alpha1.TenancySingleTenant {
+		if req.TenancyClass == amphorav1beta1.TenancySingleTenant {
 			return false
 		}
-		if _, hasSingle := existingClasses[amphorav1alpha1.TenancySingleTenant]; hasSingle {
+		if _, hasSingle := existingClasses[amphorav1beta1.TenancySingleTenant]; hasSingle {
 			return false
 		}
 		// RegulatedMultiTenant may only co-locate with other
 		// RegulatedMultiTenant placements (never mix trust boundaries with
 		// Trusted, even though both would technically fit under MIG).
-		_, hasRegulated := existingClasses[amphorav1alpha1.TenancyRegulatedMultiTenant]
-		_, hasTrusted := existingClasses[amphorav1alpha1.TenancyTrustedMultiTenant]
-		if req.TenancyClass == amphorav1alpha1.TenancyRegulatedMultiTenant && hasTrusted {
+		_, hasRegulated := existingClasses[amphorav1beta1.TenancyRegulatedMultiTenant]
+		_, hasTrusted := existingClasses[amphorav1beta1.TenancyTrustedMultiTenant]
+		if req.TenancyClass == amphorav1beta1.TenancyRegulatedMultiTenant && hasTrusted {
 			return false
 		}
-		if req.TenancyClass == amphorav1alpha1.TenancyTrustedMultiTenant && hasRegulated {
+		if req.TenancyClass == amphorav1beta1.TenancyTrustedMultiTenant && hasRegulated {
 			return false
 		}
 	}

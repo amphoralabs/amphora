@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/imageverify"
 )
 
@@ -78,7 +78,7 @@ func init() {
 // endpoint cleared, so an unverified image never serves. A successful check is
 // recorded on the ImageVerified condition for this generation, so it is not
 // repeated on every reconcile; a spec change triggers a new check.
-func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model string) (ctrl.Result, bool, error) {
+func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md *amphorav1beta1.ModelDeployment, model string) (ctrl.Result, bool, error) {
 	if r.ImageVerifier == nil {
 		return ctrl.Result{}, false, nil
 	}

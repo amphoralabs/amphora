@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -58,11 +58,11 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			}
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
-			pool := &amphorav1alpha1.PausePool{
+			pool := &amphorav1beta1.PausePool{
 				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.PausePoolSpec{
+				Spec: amphorav1beta1.PausePoolSpec{
 					NodeName:     nodeName,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 					GPUSlice:     "full",
 					TargetSize:   1,
 					PauseImage:   testPauseImage,
@@ -73,11 +73,11 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listPausePods(ctx, poolName)).To(HaveLen(1))
 
-			md := &amphorav1alpha1.ModelDeployment{
+			md := &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: mdName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 				},
 			}
 			Expect(k8sClient.Create(ctx, md)).To(Succeed())
@@ -93,7 +93,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			for i := range hijacked.Items {
 				_ = k8sClient.Delete(ctx, &hijacked.Items[i])
 			}
-			var pool amphorav1alpha1.PausePool
+			var pool amphorav1beta1.PausePool
 			if err := k8sClient.Get(ctx, poolKey, &pool); err == nil {
 				_ = k8sClient.Delete(ctx, &pool)
 			}
@@ -110,7 +110,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			_, err = mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
 
-			var warmed amphorav1alpha1.ModelDeployment
+			var warmed amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &warmed)).To(Succeed())
 			Expect(warmed.Status.Phase).To(Equal(PhaseWarming))
 			Expect(warmed.Status.ActivePod).NotTo(BeEmpty())
@@ -133,7 +133,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			By("re-reconciling is idempotent: no second pod is hijacked")
 			_, err = mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
-			var reconfirmed amphorav1alpha1.ModelDeployment
+			var reconfirmed amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &reconfirmed)).To(Succeed())
 			Expect(reconfirmed.Status.ActivePod).To(Equal(warmed.Status.ActivePod))
 
@@ -142,7 +142,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			Expect(k8sClient.Status().Update(ctx, &reconfirmed)).To(Succeed())
 			_, err = mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
-			var adopted amphorav1alpha1.ModelDeployment
+			var adopted amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &adopted)).To(Succeed())
 			Expect(adopted.Status.ActivePod).To(Equal(warmed.Status.ActivePod))
 			var owned corev1.PodList
@@ -172,11 +172,11 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
 				Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "24000"},
 			}})).To(Succeed())
-			Expect(k8sClient.Create(ctx, &amphorav1alpha1.PausePool{
+			Expect(k8sClient.Create(ctx, &amphorav1beta1.PausePool{
 				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.PausePoolSpec{
+				Spec: amphorav1beta1.PausePoolSpec{
 					NodeName:     nodeName,
-					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant,
 					GPUSlice:     GPUFractionTimeSlice,
 					TargetSize:   1,
 					PauseImage:   testPauseImage,
@@ -186,11 +186,11 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listPausePods(ctx, poolName)).To(HaveLen(1))
 
-			Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+			Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: mdName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant,
 					GPUFraction:  GPUFractionTimeSlice,
 				},
 			})).To(Succeed())
@@ -206,7 +206,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			for i := range hijacked.Items {
 				_ = k8sClient.Delete(ctx, &hijacked.Items[i])
 			}
-			_ = k8sClient.Delete(ctx, &amphorav1alpha1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace}})
+			_ = k8sClient.Delete(ctx, &amphorav1beta1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace}})
 			_ = k8sClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}})
 		})
 
@@ -217,7 +217,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 				Expect(err).NotTo(HaveOccurred())
 			}
 
-			var warmed amphorav1alpha1.ModelDeployment
+			var warmed amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &warmed)).To(Succeed())
 			Expect(warmed.Status.Phase).To(Equal(PhaseWarming))
 			Expect(warmed.Status.EffectivePackingMode).To(Equal(string(scheduler.PackingModeTimeSlice)))
@@ -248,11 +248,11 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			}
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
-			md := &amphorav1alpha1.ModelDeployment{
+			md := &amphorav1beta1.ModelDeployment{
 				ObjectMeta: metav1.ObjectMeta{Name: mdName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.ModelDeploymentSpec{
+				Spec: amphorav1beta1.ModelDeploymentSpec{
 					Image:        testImage,
-					TenancyClass: amphorav1alpha1.TenancySingleTenant,
+					TenancyClass: amphorav1beta1.TenancySingleTenant,
 				},
 			}
 			Expect(k8sClient.Create(ctx, md)).To(Succeed())
@@ -270,7 +270,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			_, err = mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
 
-			var warmed amphorav1alpha1.ModelDeployment
+			var warmed amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &warmed)).To(Succeed())
 			Expect(warmed.Status.Phase).To(Equal(PhaseWarming))
 			Expect(warmed.Status.ActivePod).To(Equal(mdName + "-serve"))
@@ -287,7 +287,7 @@ var _ = Describe("ModelDeployment pause-pod hijack", func() {
 			By("re-reconciling adopts the same pod instead of creating another")
 			_, err = mdReconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
-			var again amphorav1alpha1.ModelDeployment
+			var again amphorav1beta1.ModelDeployment
 			Expect(k8sClient.Get(ctx, mdKey, &again)).To(Succeed())
 			Expect(again.Status.ActivePod).To(Equal(warmed.Status.ActivePod))
 		})

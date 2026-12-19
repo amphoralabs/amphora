@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -99,7 +99,7 @@ func init() {
 // an idle pod — this is an expected, retryable outcome (pool cold/
 // exhausted), not an error; the caller then falls back to cold-creating a
 // pod.
-func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (podName string, hijacked bool, err error) {
+func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (podName string, hijacked bool, err error) {
 	if md.Status.ActivePod != "" {
 		var existing corev1.Pod
 		err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &existing)
@@ -152,13 +152,13 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 // determinism) idle pod from a PausePool in md.Namespace whose nodeName/
 // tenancyClass/resolved packing mode match placement. Returns a nil pool
 // when no matching pool currently has an idle pod.
-func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (*amphorav1alpha1.PausePool, *corev1.Pod, error) {
-	var pools amphorav1alpha1.PausePoolList
+func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (*amphorav1beta1.PausePool, *corev1.Pod, error) {
+	var pools amphorav1beta1.PausePoolList
 	if err := r.List(ctx, &pools, client.InNamespace(md.Namespace)); err != nil {
 		return nil, nil, fmt.Errorf("listing PausePools: %w", err)
 	}
 
-	candidates := make([]amphorav1alpha1.PausePool, 0, len(pools.Items))
+	candidates := make([]amphorav1beta1.PausePool, 0, len(pools.Items))
 	for _, pool := range pools.Items {
 		if pool.Spec.NodeName != placement.NodeID || pool.Spec.TenancyClass != md.Spec.TenancyClass {
 			continue
@@ -207,7 +207,7 @@ func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *am
 // spec.containers[*].image are touched — Kubernetes rejects any other
 // spec.containers[*] or spec.runtimeClassName change on a running pod, so
 // those are fixed at pool-fill time instead (see newPausePod).
-func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, pool *amphorav1alpha1.PausePool, pod *corev1.Pod) error {
+func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *amphorav1beta1.ModelDeployment, pool *amphorav1beta1.PausePool, pod *corev1.Pod) error {
 	if len(pod.Spec.Containers) == 0 {
 		return fmt.Errorf("pause pod %s/%s has no containers to hijack", pod.Namespace, pod.Name)
 	}
@@ -259,13 +259,13 @@ func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *am
 // Idempotent via a deterministic pod name: an AlreadyExists error (e.g. the
 // status write after a previous create failed) adopts the existing pod
 // instead of creating a duplicate.
-func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (string, error) {
+func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (string, error) {
 	return r.coldCreatePodAs(ctx, md, placement, md.Name+"-serve", false)
 }
 
 // coldCreatePodAs creates md's pod named name; a candidate is the pod of a
 // release in progress (see reconcileRelease).
-func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	placement scheduler.Placement, name string, candidate bool) (string, error) {
 	runtimeClass := nvidiaRuntimeClassName
 	labels := map[string]string{hijackedByLabel: md.Name, coldStartLabel: labelValueTrue}
@@ -343,7 +343,7 @@ func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amp
 }
 
 // probePortFor returns the port the eval gate and readiness probe use for md.
-func probePortFor(md *amphorav1alpha1.ModelDeployment) int32 {
+func probePortFor(md *amphorav1beta1.ModelDeployment) int32 {
 	if md.Spec.EvalGate.ProbePort != 0 {
 		return md.Spec.EvalGate.ProbePort
 	}

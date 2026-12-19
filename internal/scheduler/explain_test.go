@@ -21,13 +21,13 @@ import (
 	"strings"
 	"testing"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 // The no-capacity error is shown on the deployment's status, so it must say
 // which rule each node failed, without naming other tenants' models.
 func TestNoCapacityExplainsWhy(t *testing.T) {
-	trusted := amphorav1alpha1.TenancyTrustedMultiTenant
+	trusted := amphorav1beta1.TenancyTrustedMultiTenant
 	cases := []struct {
 		name    string
 		nodes   []NodeSpec
@@ -50,13 +50,13 @@ func TestNoCapacityExplainsWhy(t *testing.T) {
 		{
 			name:  "no MIG",
 			nodes: []NodeSpec{{ID: nodeBig, TotalVRAMMB: 80_000}},
-			req:   PlacementRequest{Model: "m", TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant, VRAMMB: 1_000, RequestedMode: PackingModeMIG, AllowedRegions: nil},
+			req:   PlacementRequest{Model: "m", TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant, VRAMMB: 1_000, RequestedMode: PackingModeMIG, AllowedRegions: nil},
 			want:  []string{"1 without MIG"},
 		},
 		{
 			name:    "sharing rules",
 			nodes:   []NodeSpec{{ID: nodeBig, TotalVRAMMB: 80_000, MIGCapable: true}},
-			before:  []PlacementRequest{{Model: "tenant-b/secret-model", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 1_000}},
+			before:  []PlacementRequest{{Model: "tenant-b/secret-model", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 1_000}},
 			req:     PlacementRequest{Model: "m", TenancyClass: trusted, VRAMMB: 1_000},
 			want:    []string{"1 where the sharing rules"},
 			notWant: []string{"secret-model"},

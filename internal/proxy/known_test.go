@@ -31,7 +31,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 )
 
@@ -210,7 +210,7 @@ func TestDeferredRequestsAreBoundedPerModelAndInTotal(t *testing.T) {
 func TestApplyModelDeploymentTracksExistence(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	reg := NewRegistry()
-	md := &amphorav1alpha1.ModelDeployment{ObjectMeta: metav1.ObjectMeta{Name: modelName, Namespace: tenantA}}
+	md := &amphorav1beta1.ModelDeployment{ObjectMeta: metav1.ObjectMeta{Name: modelName, Namespace: tenantA}}
 	md.Status.Phase = controller.PhaseWarming
 
 	ApplyModelDeployment(reg, md, logger)

@@ -29,7 +29,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/testpki"
 )
 
@@ -110,9 +110,9 @@ func TestParseGatewayClients(t *testing.T) {
 }
 
 func TestPoolPodsOnlyGetTheSidecarWhenEnabled(t *testing.T) {
-	pool := &amphorav1alpha1.PausePool{
+	pool := &amphorav1beta1.PausePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: tlsNS},
-		Spec:       amphorav1alpha1.PausePoolSpec{NodeName: "n", PauseImage: "pause"},
+		Spec:       amphorav1beta1.PausePoolSpec{NodeName: "n", PauseImage: "pause"},
 	}
 	plain := newPausePod(pool, nil)
 	if len(plain.Spec.Containers) != 1 || len(plain.Spec.Volumes) != 0 {
