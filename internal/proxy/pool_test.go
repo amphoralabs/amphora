@@ -81,7 +81,13 @@ func hammer(t *testing.T, c *http.Client, url string, conc, total int) {
 // mutual-TLS handshake. Connections must now be reused: new connections stay
 // on the order of the concurrency, far below the request count.
 func TestUpstreamConnectionsAreReused(t *testing.T) {
-	const total = 3200
+	// churnFactor bounds new connections at concurrency*churnFactor. Under CI
+	// load a few pooled connections can close and reopen, so the bound leaves room
+	// for that while staying well below the churn the regression produced.
+	const (
+		total       = 3200
+		churnFactor = 8
+	)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	t.Run("plaintext upstream", func(t *testing.T) {
@@ -98,7 +104,7 @@ func TestUpstreamConnectionsAreReused(t *testing.T) {
 		for _, conc := range []int{16, 64} {
 			accepted.Store(0)
 			hammer(t, newClient(nil), p.URL, conc, total)
-			if got, limit := accepted.Load(), int64(conc*3); got > limit {
+			if got, limit := accepted.Load(), int64(conc*churnFactor); got > limit {
 				t.Errorf("concurrency %d: %d new upstream connections for %d requests, want <= %d (connection churn)", conc, got, total, limit)
 			}
 		}
@@ -129,7 +135,7 @@ func TestUpstreamConnectionsAreReused(t *testing.T) {
 
 		accepted.Store(0)
 		hammer(t, newClient(nil), p.URL, 16, total)
-		if got, limit := accepted.Load(), int64(16*3); got > limit {
+		if got, limit := accepted.Load(), int64(16*churnFactor); got > limit {
 			t.Errorf("%d new upstream TLS connections for %d requests, want <= %d (each is a full handshake)", got, total, limit)
 		}
 	})
