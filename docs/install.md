@@ -27,16 +27,16 @@ mutual TLS to model pods, or `config/default` for plaintext:
 ```yaml
 # kustomization.yaml
 resources:
-- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.11
+- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.12
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.11}
-- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.11}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.12}
+- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.12}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.11
+      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.12
 ```
 
 The sample already sets `--pod-tls-sidecar-image` to a placeholder (`amphora-podtls:latest`, which is
@@ -170,7 +170,7 @@ Give the manager the key and the verifier image the same way:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-public-key=/etc/amphora/model-signing/model.pub}
-    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-alpha.11}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-alpha.12}
     - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: model-signing, mountPath: /etc/amphora/model-signing, readOnly: true}}
     - {op: add, path: /spec/template/spec/volumes/-, value: {name: model-signing, configMap: {name: amphora-model-signing}}}
 ```
@@ -268,7 +268,7 @@ Images are signed keyless with cosign and each release carries a CycloneDX SBOM 
 To check an image:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.11 \
+cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.12 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
