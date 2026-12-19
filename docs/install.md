@@ -63,8 +63,9 @@ still stops them.
 To upgrade, apply the new release the same way (the new `ref` and image tags). Running models keep
 their pods and keep serving: CI upgrades the latest release to every change under traffic
 (`make test-upgrade`) and checks the model pod is not restarted. A proxy that is told to stop reports
-not ready and keeps serving for `-shutdown-delay` (default 5s) before it closes, so a rolling restart of
-the proxy fails no request. Proxies of v0.1.0-alpha.12 and earlier stop at once, so while they are
+not ready and keeps serving for `-shutdown-delay` (default 5s) before it closes, so that new
+connections stop reaching it first; CI restarts the proxy under traffic and requires every request to
+succeed. Proxies of v0.1.0-alpha.12 and earlier stop at once, so while they are
 replaced during an upgrade from those releases a few requests can get no response.
 
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
