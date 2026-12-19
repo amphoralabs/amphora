@@ -1,5 +1,7 @@
 # Amphora
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/amphoralabs/amphora/badge)](https://scorecard.dev/viewer/?uri=github.com/amphoralabs/amphora)
+
 **A security and release gate for the AI models you run on your own Kubernetes GPU clusters.**
 
 Running an open model on your own GPUs is easy now; trusting what runs there is not. Amphora sits
