@@ -1,6 +1,7 @@
 # Amphora
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/amphoralabs/amphora/badge)](https://scorecard.dev/viewer/?uri=github.com/amphoralabs/amphora)
+[![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/amphora)](https://artifacthub.io/packages/helm/amphora/amphora)
 
 **A security and release gate for the AI models you run on your own Kubernetes GPU clusters.**
 

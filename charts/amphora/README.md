@@ -6,7 +6,8 @@ overlay by `make chart`, and CI (`make chart-check`) fails if the chart installs
 
 Needs cert-manager in the `cert-manager` namespace, as the kustomize install does.
 
-Each release publishes the chart to ghcr.io, signed like the images
+Each release publishes the chart to ghcr.io (listed on
+[Artifact Hub](https://artifacthub.io/packages/helm/amphora/amphora)), signed like the images
 ([verifying a release](../../docs/install.md#verifying-a-release)):
 
 ```bash
