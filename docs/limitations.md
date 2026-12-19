@@ -102,11 +102,11 @@ What Amphora does not do, or does only partly, today.
   verified mount path (`spec.modelFiles.mountPath`).
 - **Code in model files is recognised by name.** The model file check refuses Python files and pickle
   weights beside safetensors by file extension; it does not read file contents, so code under another
-  name, or a file whose parser can be made to run code, is not caught: only signing protects those files. Remote-code settings are found in
-  `spec.args`, inline `spec.env` values and a gated pod's command, args and inline env, not in values read
-  from a ConfigMap, a Secret or a file; without Python files in the folder such a setting finds no local
-  code to run, and the egress policies block fetching it. `--allow-model-remote-code` applies to the
-  whole cluster, not to one deployment.
+  name, or a file whose parser can be made to run code, is not caught: only signing protects those
+  files. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
+  command, args and inline env, not in values read from a ConfigMap, a Secret or a file; without Python
+  files in the folder such a setting finds no local code to run, and the egress policies block fetching
+  it. `--allow-model-remote-code` applies to the whole cluster, not to one deployment.
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
   holding it can sign new segments, though not change ones already locked in the bucket. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
