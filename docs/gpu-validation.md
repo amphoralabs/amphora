@@ -187,7 +187,8 @@ two-node checks:
 | `c17_node_loss` | PASS | The k3s agent on the node serving one of them was stopped and its Node deleted; the model was placed on the other node and answered through the proxy. The node then joined again. |
 | `c18_nodes_residency` | PASS | A model allowed only in a second region ran on the node labelled with that region; after the two nodes' regions were swapped it served on the other node. |
 
-Timings (single runs, image already on the nodes): new serving pod to `Serving` 49-53 s; a model on a
+Timings (single runs, image already on the nodes; the first start on a node, with the image pull on 4
+vCPUs, took 441 s): new serving pod to `Serving` 49-53 s; a model on a
 lost node `Serving` on the other node 94 s after the Node was deleted; the residency move 48 s.
 
 The first attempt stopped in setup: the script labelled the k3s node before it had registered

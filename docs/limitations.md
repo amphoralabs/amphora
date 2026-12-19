@@ -55,6 +55,12 @@ What Amphora does not do, or does only partly, today.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
+- **Placement does not prefer an idle pool pod.** With an idle pause-pool pod on one node and a free GPU
+  on another, a model can be placed on the free GPU and cold-created there instead of taking the pool pod.
+- **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
+  network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there; three
+  failed attempts in a row, which can happen within seconds, pause the deployment's promotion until it is
+  approved (`amphora.amphora.sh/approve-promotion`). Seen in the kind dry run of the two-node checks.
 - **Transport to model pods is plaintext unless the TLS sidecar is enabled** (it is opt-in and
   needs cert-manager and a per-namespace serving certificate). With it, identity is **per tenant
   namespace, not per pod**: a compromised pod holds its namespace's serving key and can impersonate
