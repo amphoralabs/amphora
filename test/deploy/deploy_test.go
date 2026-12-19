@@ -139,14 +139,27 @@ func applyStdin(manifest string) error {
 }
 
 func jsonpath(kind, name, ns, path string) string {
-	out, _ := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	out, _ := kubectlGet(kind, name, ns, path)
 	return out
 }
 
+// kubectlGet reads a jsonpath from stdout only: kubectl writes API warnings,
+// such as the deprecation of v1alpha1, to stderr.
+func kubectlGet(kind, name, ns, path string) (string, error) {
+	cmd := exec.Command("kubectl", "get", kind, name, "-n", ns, "-o", "jsonpath="+path) // #nosec G204 -- test helper
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return strings.TrimSpace(string(out) + stderr.String()), err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // jsonpathOrEmpty is jsonpath, but "" when kubectl fails (it prints its error
-// on stdout, which would otherwise compare as a value).
+// with the value, which would otherwise compare as one).
 func jsonpathOrEmpty(kind, name, ns, path string) string {
-	out, err := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	out, err := kubectlGet(kind, name, ns, path)
 	if err != nil {
 		return ""
 	}
@@ -534,9 +547,8 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 
 		By("the model created as v1alpha1 reads as v1beta1, and as v1alpha1 still")
 		for _, v := range []string{"v1beta1", "v1alpha1"} {
-			// HaveSuffix: kubectl's output also carries the deprecation warning for v1alpha1.
 			Expect(jsonpath("modeldeployments."+v+".amphora.amphora.sh", modelName, tenantNS, "{.apiVersion}")).
-				To(HaveSuffix("amphora.amphora.sh/" + v))
+				To(Equal("amphora.amphora.sh/" + v))
 		}
 	})
 
