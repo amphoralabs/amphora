@@ -33,6 +33,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,6 +53,7 @@ func main() {
 		metricsAddr       string
 		deferralTimeout   time.Duration
 		shutdownTimeout   time.Duration
+		shutdownDelay     time.Duration
 		readHeaderTimeout time.Duration
 		syncFromCluster   bool
 		enableAdmin       bool
@@ -80,6 +82,9 @@ func main() {
 	flag.DurationVar(&deferralTimeout, "deferral-timeout", proxy.DefaultDeferralTimeout,
 		"max time to hold a request open waiting for a cold model to become warm")
 	flag.DurationVar(&shutdownTimeout, "shutdown-timeout", 10*time.Second, "graceful shutdown deadline")
+	flag.DurationVar(&shutdownDelay, "shutdown-delay", 5*time.Second,
+		"how long to keep serving after SIGTERM, reporting not ready, before shutting down: Kubernetes keeps "+
+			"sending new connections to a stopping pod until every node has removed it from the Service")
 	flag.DurationVar(&readHeaderTimeout, "read-header-timeout", 5*time.Second, "max time to read request headers")
 	flag.BoolVar(&syncFromCluster, "sync-from-cluster", false,
 		"watch ModelDeployments via the Kubernetes API and route only to models the controller reports Serving")
@@ -171,7 +176,8 @@ func main() {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry))
+	var draining atomic.Bool
+	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry, &draining))
 	mux.Handle("/metrics", promhttp.HandlerFor(registerer, promhttp.HandlerOpts{}))
 	if enableAdmin {
 		// Unauthenticated and on the public listener: anyone reaching it can
@@ -250,6 +256,9 @@ func main() {
 			os.Exit(1)
 		}
 	case <-stop:
+		draining.Store(true)
+		logger.Info("stopping: serving until the shutdown delay ends", "delay", shutdownDelay)
+		time.Sleep(shutdownDelay)
 		logger.Info("shutting down")
 		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
@@ -300,10 +309,14 @@ func requestHandler(handler *proxy.Handler, gateways []string, logger *slog.Logg
 	return handler.ExtAuthz()
 }
 
-// readyHandler reports ready once the model list is loaded: before that every
-// request would be refused as "starting".
-func readyHandler(syncFromCluster bool, registry *proxy.Registry) http.HandlerFunc {
+// readyHandler reports ready once the model list is loaded (before that every
+// request would be refused as "starting") and until the proxy starts stopping.
+func readyHandler(syncFromCluster bool, registry *proxy.Registry, draining *atomic.Bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
+		if draining.Load() {
+			http.Error(w, "stopping", http.StatusServiceUnavailable)
+			return
+		}
 		if syncFromCluster && !registry.Synced() {
 			http.Error(w, "loading the model list", http.StatusServiceUnavailable)
 			return

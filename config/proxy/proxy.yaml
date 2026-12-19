@@ -60,8 +60,10 @@ spec:
           httpGet: {path: /healthz, port: http}
           initialDelaySeconds: 5
           periodSeconds: 20
+        # /readyz: only once the model list is loaded, and no longer once the
+        # proxy is stopping (it keeps serving for -shutdown-delay meanwhile).
         readinessProbe:
-          httpGet: {path: /healthz, port: http}
+          httpGet: {path: /readyz, port: http}
           initialDelaySeconds: 2
           periodSeconds: 5
         securityContext:
