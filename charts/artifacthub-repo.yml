@@ -1,0 +1,4 @@
+# Artifact Hub repository metadata (https://artifacthub.io/docs/topics/repositories/helm-charts/).
+# The release workflow pushes it to oci://ghcr.io/amphoralabs/charts/amphora under the tag
+# artifacthub.io, so Artifact Hub shows the chart as coming from a verified publisher.
+repositoryID: 365e3ea5-3de4-4a5d-b86c-8173368ee86f

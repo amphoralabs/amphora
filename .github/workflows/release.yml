@@ -234,7 +234,8 @@ jobs:
 
   # The Helm chart (charts/amphora), packaged with the tag as its version (without the
   # leading v) and appVersion, pushed to ghcr.io as an OCI chart, signed keyless and given
-  # build provenance like the images, and both verified the way the images' are.
+  # build provenance like the images, and both verified the way the images' are. Then the
+  # Artifact Hub repository metadata (charts/artifacthub-repo.yml) is pushed beside it.
   # Runs after the images exist, since the chart installs them by default. A dry run checks
   # the chart is current and packages it, and publishes nothing.
   chart:
@@ -313,6 +314,26 @@ jobs:
         run: |
           gh attestation verify "oci://${CHART}:${VERSION#v}" --repo amphoralabs/amphora \
             --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref "${GITHUB_REF}"
+
+      - name: Install oras
+        if: env.PUBLISH == 'true'
+        uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965 # v2.0.5
+        with:
+          version: 1.5.0
+
+      # Artifact Hub reads charts/artifacthub-repo.yml from the tag artifacthub.io next to
+      # the chart, and then lists the chart as coming from a verified publisher.
+      - name: Publish the Artifact Hub repository metadata
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$GH_TOKEN" | oras login ghcr.io -u "$ACTOR" --password-stdin
+          cd charts
+          oras push "${CHART}:artifacthub.io" \
+            --config /dev/null:application/vnd.cncf.artifacthub.config.v1+yaml \
+            artifacthub-repo.yml:application/vnd.cncf.artifacthub.repository-metadata.layer.v1.yaml
 
   # After publishing, install the images we just published, exactly as a user would
   # (pulled from ghcr.io, not built here), and check they work: cert-manager issues
