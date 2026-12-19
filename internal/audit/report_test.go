@@ -234,3 +234,12 @@ func TestModelFilesSummaryNamesSigner(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestModelFilesSummaryNamesAllowedCodeFiles(t *testing.T) {
+	const digest = "sha256:code"
+	e := Entry{Event: Event{Kind: KindModelFilesVerification, Decision: decisionPass,
+		Details: map[string]string{DetailModelFilesDigest: digest, DetailModelCodeFiles: "2"}}}
+	if got, want := modelFilesSummary(e), "model files "+digest+", with 2 Python files the operator allows to run"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

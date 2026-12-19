@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	ms "github.com/ramin-fazli/amphora/internal/modelverify/modelsigntest"
@@ -33,12 +34,13 @@ const (
 	flagSig      = "-signature"
 	flagKey      = "-public-key"
 	flagKeyEnv   = "-public-key-env"
+	tensorBytes  = "tensor bytes"
 )
 
 func TestRun(t *testing.T) {
 	key := ms.NewKey(t)
 	other := ms.NewKey(t)
-	files := map[string]string{weights: "tensor bytes", "config.json": "{}"}
+	files := map[string]string{weights: tensorBytes, "config.json": "{}"}
 	signed := ms.WriteFiles(t, files)
 	sig := ms.SignDir(t, key, "tiny", signed)
 
@@ -101,7 +103,7 @@ func TestRun(t *testing.T) {
 
 func TestRunKeyFromEnvAndTerminationLog(t *testing.T) {
 	key := ms.NewKey(t)
-	signed := ms.WriteFiles(t, map[string]string{weights: "tensor bytes"})
+	signed := ms.WriteFiles(t, map[string]string{weights: tensorBytes})
 	aux := t.TempDir()
 	sigFile := filepath.Join(aux, "model.sig")
 	if err := os.WriteFile(sigFile, ms.SignDir(t, key, "tiny", signed), 0o600); err != nil {
@@ -186,4 +188,37 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// A signed folder with remote code is refused (exit 1) unless
+// -allow-remote-code is given, and then the report counts the code files.
+func TestRunRemoteCode(t *testing.T) {
+	key := ms.NewKey(t)
+	dir := ms.WriteFiles(t, map[string]string{weights: tensorBytes, "modeling_tiny.py": "import os"})
+	aux := t.TempDir()
+	keyFile, sigFile := filepath.Join(aux, "model.pub"), filepath.Join(aux, "model.sig")
+	if err := os.WriteFile(keyFile, key.PublicPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sigFile, ms.SignDir(t, key, "tiny", dir), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := make([]string, 0, 7)
+	args = append(args, flagModelDir, dir, flagSig, sigFile, flagKey, keyFile)
+
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), args, &stdout, &stderr); code != exitRefused ||
+		!strings.Contains(stderr.String(), `"result":"refused"`) || !strings.Contains(stderr.String(), "Python files") {
+		t.Fatalf("exit %d, stderr %s; want refused for the Python file", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run(context.Background(), append(args, "-allow-remote-code"), &stdout, &stderr); code != exitVerified {
+		t.Fatalf("exit %d with -allow-remote-code, stderr %s", code, stderr.String())
+	}
+	var rep report
+	if err := json.Unmarshal(stdout.Bytes(), &rep); err != nil || rep.CodeFiles != 1 {
+		t.Fatalf("report %s (%v), want codeFiles 1", stdout.String(), err)
+	}
 }

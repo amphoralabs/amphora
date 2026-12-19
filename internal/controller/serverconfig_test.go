@@ -33,6 +33,8 @@ const (
 	cfgSig     = "m.sig"
 	argModel   = "--model"
 	streamer   = "runai_streamer"
+
+	remoteCodeFlag = "--trust-remote-code"
 )
 
 func TestValidateServerConfig(t *testing.T) {
@@ -117,6 +119,21 @@ func TestValidateServerConfig(t *testing.T) {
 		}, ""},
 		{"object storage without verified files is not this check's concern",
 			func(s *amphorav1alpha1.ModelDeploymentSpec) { s.Args = []string{argModel, "s3://bucket/m"} }, ""},
+		{"verified files and remote code turned on in args", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Args = []string{argModel, cfgModelAt, remoteCodeFlag}
+		}, "spec.args[2] (\"--trust-remote-code\") turns on remote code"},
+		{"verified files and remote code turned on in env", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "TRUST_REMOTE_CODE", Value: "true"}}
+		}, "spec.env[0] (TRUST_REMOTE_CODE) turns on remote code"},
+		{"verified files and remote code turned off", func(s *amphorav1alpha1.ModelDeploymentSpec) {
+			s.ModelFiles = &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}
+			s.Args = []string{"--no-trust-remote-code"}
+			s.Env = []amphorav1alpha1.ModelEnvVar{{Name: "TRUST_REMOTE_CODE", Value: "false"}}
+		}, ""},
+		{"remote code without verified files is not this check's concern",
+			func(s *amphorav1alpha1.ModelDeploymentSpec) { s.Args = []string{remoteCodeFlag} }, ""},
 		{"oversized arg", func(s *amphorav1alpha1.ModelDeploymentSpec) {
 			s.Args = []string{strings.Repeat("a", maxArgBytes+1)}
 		}, "longer than"},
@@ -124,7 +141,7 @@ func TestValidateServerConfig(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := amphorav1alpha1.ModelDeploymentSpec{Image: testImage}
 			tc.edit(&spec)
-			err := ValidateServerConfig(&spec)
+			err := ValidateServerConfig(&spec, false)
 			switch {
 			case tc.want == "" && err != nil:
 				t.Fatalf("refused: %v", err)
@@ -132,6 +149,17 @@ func TestValidateServerConfig(t *testing.T) {
 				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateServerConfigRemoteCodeAllowedByOperator(t *testing.T) {
+	spec := amphorav1alpha1.ModelDeploymentSpec{Image: testImage, Args: []string{remoteCodeFlag},
+		ModelFiles: &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: cfgClaim, Path: "m", SignaturePath: cfgSig}}
+	if err := ValidateServerConfig(&spec, false); err == nil {
+		t.Fatal("remote code with verified files accepted without the operator allowing it")
+	}
+	if err := ValidateServerConfig(&spec, true); err != nil {
+		t.Fatalf("refused although the operator allows remote code: %v", err)
 	}
 }
 

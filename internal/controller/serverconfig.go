@@ -46,8 +46,10 @@ func hasServerConfig(md *amphorav1alpha1.ModelDeployment) bool {
 }
 
 // ValidateServerConfig checks spec.args, spec.env and spec.volumes. The
-// admission webhook and the controller both apply it.
-func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec) error {
+// admission webhook and the controller both apply it. allowRemoteCode is the
+// operator's choice to let model servers with verified files run the code
+// shipped with them (ModelVerifyConfig.AllowRemoteCode).
+func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec, allowRemoteCode bool) error {
 	var errs []error
 	for i, a := range spec.Args {
 		if len(a) > maxArgBytes {
@@ -58,6 +60,9 @@ func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec) error {
 	errs = append(errs, validateVolumes(spec)...)
 	if spec.ModelFiles != nil {
 		errs = append(errs, refuseRemoteWeights(spec)...)
+		if !allowRemoteCode {
+			errs = append(errs, refuseRemoteCode(spec)...)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -78,6 +83,29 @@ func refuseRemoteWeights(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
 		if s := RemoteModelSource(e.Value); s != "" {
 			errs = append(errs, fmt.Errorf("spec.env[%d] (%s) names object storage (%s); with spec.modelFiles the server "+
 				"must load the verified files at %s", i, e.Name, s, modelMountPath(spec.ModelFiles)))
+		}
+	}
+	return errs
+}
+
+// refuseRemoteCode refuses settings that turn on remote-code loading in a
+// deployment whose model files are verified: the server would run Python code
+// from the model folder. Values read from a ConfigMap or Secret are not
+// visible here; the verification step refuses code files in the folder.
+func refuseRemoteCode(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
+	var errs []error
+	for i, a := range spec.Args {
+		if RemoteCodeSetting(a) != "" {
+			errs = append(errs, fmt.Errorf("spec.args[%d] (%q) turns on remote code; with spec.modelFiles the server "+
+				"may not run code from the model folder unless the operator allows it (--allow-model-remote-code)",
+				i, truncate(a, 80)))
+		}
+	}
+	for i, e := range spec.Env {
+		if RemoteCodeSetting(e.Name+"="+e.Value) != "" {
+			errs = append(errs, fmt.Errorf("spec.env[%d] (%s) turns on remote code; with spec.modelFiles the server "+
+				"may not run code from the model folder unless the operator allows it (--allow-model-remote-code)",
+				i, e.Name))
 		}
 	}
 	return errs
@@ -250,10 +278,10 @@ func applyServerConfig(pod *corev1.Pod, md *amphorav1alpha1.ModelDeployment) {
 
 // validDeployment is md's placement request, or why md cannot run: the
 // controller's own check of what admission also refuses.
-func validDeployment(md *amphorav1alpha1.ModelDeployment) (scheduler.PlacementRequest, error) {
+func validDeployment(md *amphorav1alpha1.ModelDeployment, allowRemoteCode bool) (scheduler.PlacementRequest, error) {
 	req, err := placementRequestFor(md)
 	if err != nil {
 		return req, err
 	}
-	return req, ValidateServerConfig(&md.Spec)
+	return req, ValidateServerConfig(&md.Spec, allowRemoteCode)
 }

@@ -358,6 +358,18 @@ func TestModelDeploymentModelFiles(t *testing.T) {
 	if _, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), spec(nil)); err != nil {
 		t.Errorf("deployment without modelFiles rejected: %v", err)
 	}
+
+	// Fail closed: remote code with verified files only if the operator allows it.
+	remote := spec(good)
+	remote.Spec.Args = []string{"--trust-remote-code"}
+	if _, err := verifying.ValidateCreate(context.Background(), remote); err == nil ||
+		!strings.Contains(err.Error(), "turns on remote code") {
+		t.Errorf("remote code with verified files admitted (err=%v)", err)
+	}
+	allowing := &ModelDeploymentValidator{VerifyModelFiles: true, AllowRemoteCode: true}
+	if _, err := allowing.ValidateCreate(context.Background(), remote); err != nil {
+		t.Errorf("remote code refused although the operator allows it: %v", err)
+	}
 }
 
 const (

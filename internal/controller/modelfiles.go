@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,11 @@ type ModelVerifyConfig struct {
 	Image string
 	// Policy names the signers model signatures may be made by.
 	Policy modelverify.Policy
+	// AllowRemoteCode lets model servers run code shipped with verified
+	// model files: settings that turn on remote code are accepted and the
+	// verification step accepts Python files in the model folder (and
+	// reports how many, for the audit record). Off, both are refused.
+	AllowRemoteCode bool
 }
 
 const (
@@ -166,15 +172,21 @@ func (c *ModelVerifyConfig) InitContainer(volume, modelPath, signaturePath strin
 		corev1.ResourceMemory: resource.MustParse("256Mi"),
 	}
 	trustFlag, trust := c.trustEnv()
+	args := []string{
+		"-model-dir", path.Join(modelVolumeRoot, modelPath),
+		"-signature", path.Join(modelVolumeRoot, signaturePath),
+		trustFlag, trust.Name,
+		"-termination-log", terminationLogPath,
+	}
+	if c.AllowRemoteCode {
+		// Only added when allowed, so the step is unchanged (and an earlier
+		// verifier image still runs it) otherwise.
+		args = append(args, "-allow-remote-code")
+	}
 	return corev1.Container{
-		Name:  modelVerifyContainer,
-		Image: c.Image,
-		Args: []string{
-			"-model-dir", path.Join(modelVolumeRoot, modelPath),
-			"-signature", path.Join(modelVolumeRoot, signaturePath),
-			trustFlag, trust.Name,
-			"-termination-log", terminationLogPath,
-		},
+		Name:                     modelVerifyContainer,
+		Image:                    c.Image,
+		Args:                     args,
 		Env:                      []corev1.EnvVar{trust},
 		VolumeMounts:             []corev1.VolumeMount{{Name: volume, MountPath: modelVolumeRoot, ReadOnly: true}},
 		Resources:                corev1.ResourceRequirements{Requests: verifierResources, Limits: verifierResources},
@@ -291,6 +303,9 @@ type verifyReport struct {
 	Files  int    `json:"files"`
 	Signer string `json:"signer"`
 	Error  string `json:"error"`
+	// CodeFiles is how many Python files the folder held (only when the
+	// operator allows them; otherwise the step refuses such a folder).
+	CodeFiles int `json:"codeFiles"`
 }
 
 // checkModelFiles reads the result of pod's verification step, before the
@@ -340,6 +355,9 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		ev.Details[auditDetailModelDigest] = digest
 		if rep.Signer != "" {
 			ev.Details[auditDetailModelSigner] = rep.Signer
+		}
+		if rep.CodeFiles > 0 {
+			ev.Details[auditDetailCodeFiles] = strconv.Itoa(rep.CodeFiles)
 		}
 		r.recordDecision(ctx, ev)
 		// Persisted with the phase the eval gate records next.

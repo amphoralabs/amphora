@@ -212,6 +212,15 @@ spec:
     mountPath: /models                # e.g. vllm serve /models
 ```
 
+Sign only what the server needs to load. A model folder holding Python files (custom modeling code
+a server runs with `--trust-remote-code`) is refused, and so is one holding pickle-format weights
+(`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`) beside `.safetensors` ones: delete the pickle copies
+before signing. With verified model files, Amphora also refuses settings that turn on remote code. For a
+model that needs its own code, the cluster operator can give the manager `--allow-model-remote-code`,
+which allows both for every deployment and notes in the audit record how many Python files each
+verified folder held. When upgrading, update the `amphora-modelverify` image together with the manager:
+an earlier verifier image does not know the flag the manager then passes to it.
+
 **Optional: put a model server you already run behind the gate.** For a vLLM Deployment, KServe or
 OpenShift AI predictor that Amphora does not create, the [pod gate](security-controls.md#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
 checks every pod of a namespace you label. Turn on signed images, and signed model files if you use

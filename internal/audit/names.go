@@ -51,12 +51,15 @@ const (
 	DetailQuality          = "quality"
 	DetailModelFilesDigest = "modelFilesDigest"
 	DetailModelSigner      = "modelSigner"
-	DetailChecker          = "checker"
-	DetailCheckerSummary   = "checkerSummary"
-	DetailMessage          = "message"
-	DetailWeight           = "weight"
-	DetailStatus           = "status"
-	DetailTenantSource     = "tenantSource"
+	// DetailModelCodeFiles is how many Python files verified model files
+	// held, set only when the operator allows model servers to run them.
+	DetailModelCodeFiles = "modelCodeFiles"
+	DetailChecker        = "checker"
+	DetailCheckerSummary = "checkerSummary"
+	DetailMessage        = "message"
+	DetailWeight         = "weight"
+	DetailStatus         = "status"
+	DetailTenantSource   = "tenantSource"
 	// DetailGateway is the certificate name of the gateway that passed on
 	// the tenant's certificate (tenant source TenantSourceGatewayCertificate).
 	DetailGateway = "gateway"

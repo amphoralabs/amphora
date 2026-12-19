@@ -40,6 +40,10 @@ const (
 	lateInit      = "late"
 	argModel      = "--model"
 	s3Model       = "s3://bucket/llama"
+
+	remoteCodeFlag = "--trust-remote-code"
+	modelsMount    = "/models"
+	stepChanged    = "verification step was changed"
 )
 
 func withModelVerify(f gateFixture) gateFixture {
@@ -60,7 +64,7 @@ func modelPod() *corev1.Pod {
 	p.Spec.InitContainers = []corev1.Container{{Name: fetchInit, Image: signedImage,
 		VolumeMounts: []corev1.VolumeMount{{Name: modelsVolume, MountPath: "/out"}}}}
 	p.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{
-		{Name: modelsVolume, MountPath: "/models", SubPath: modelDir, ReadOnly: true}}
+		{Name: modelsVolume, MountPath: modelsMount, SubPath: modelDir, ReadOnly: true}}
 	return p
 }
 
@@ -160,6 +164,15 @@ func TestPodGateModelFilesFailClosed(t *testing.T) {
 			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: "loader", Image: signedImage,
 				RestartPolicy: &always, Args: []string{s3Model}})
 		}, reason: reasonModelFilesUnprotected, want: "init container loader names object storage (s3://)"},
+		{name: "server runs remote code", before: func(p *corev1.Pod) {
+			p.Spec.Containers[0].Args = []string{argModel, modelsMount, remoteCodeFlag}
+		}, reason: reasonModelFilesUnprotected, want: `container c0 turns on remote code ("--trust-remote-code")`},
+		{name: "remote code turned on in the server's env", before: func(p *corev1.Pod) {
+			p.Spec.Containers[0].Env = []corev1.EnvVar{{Name: "TRUST_REMOTE_CODE", Value: "true"}}
+		}, reason: reasonModelFilesUnprotected, want: "container c0 turns on remote code"},
+		{name: "step told to allow code files", after: func(p *corev1.Pod) {
+			p.Spec.InitContainers[1].Args = append(p.Spec.InitContainers[1].Args, "-allow-remote-code")
+		}, reason: reasonModelFilesUnprotected, want: stepChanged},
 		{name: "init container added after the step", after: func(p *corev1.Pod) {
 			p.Spec.InitContainers = append(p.Spec.InitContainers, corev1.Container{Name: lateInit, Image: signedImage})
 		}, reason: reasonModelFilesUnprotected, want: "init container late runs after the verification step"},
@@ -167,10 +180,10 @@ func TestPodGateModelFilesFailClosed(t *testing.T) {
 			reason: reasonModelFilesUnprotected, want: "verification step is missing"},
 		{name: "step changed", after: func(p *corev1.Pod) {
 			p.Spec.InitContainers[1].Args = []string{"-model-dir", "/elsewhere"}
-		}, reason: reasonModelFilesUnprotected, want: "verification step was changed"},
+		}, reason: reasonModelFilesUnprotected, want: stepChanged},
 		{name: "step given another key", after: func(p *corev1.Pod) {
 			p.Spec.InitContainers[1].Env[0].Value = "attacker key"
-		}, reason: reasonModelFilesUnprotected, want: "verification step was changed"},
+		}, reason: reasonModelFilesUnprotected, want: stepChanged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newGate(t, nil)
@@ -207,7 +220,7 @@ func TestPodGateModelFilesFetchedFromObjectStorage(t *testing.T) {
 	ctx := reqCtx(enforcedNS, tenantUser, admissionv1.Create, false)
 	pod := modelPod()
 	pod.Spec.InitContainers[0].Args = []string{"cp", "--recursive", s3Model, "/out/" + modelDir}
-	pod.Spec.Containers[0].Args = []string{"--load-format", "runai_streamer", argModel, "/models"}
+	pod.Spec.Containers[0].Args = []string{"--load-format", "runai_streamer", argModel, modelsMount}
 	if err := admit(t, f.gate, ctx, pod); err != nil {
 		t.Fatalf("a pod fetching its files before the check was refused: %v", err)
 	}
@@ -268,5 +281,23 @@ func TestPodGateModelFilesUpdates(t *testing.T) {
 	_, err = f.gate.ValidateUpdate(ctx, old, moved)
 	if err == nil || !strings.Contains(err.Error(), "cannot change") {
 		t.Fatalf("update = %v, want a refusal of a changed model declaration", err)
+	}
+}
+
+// TestPodGateModelFilesRemoteCodeAllowedByOperator: with the manager allowing
+// remote code, a server turning it on is admitted and its verification step
+// is told to accept code files.
+func TestPodGateModelFilesRemoteCodeAllowedByOperator(t *testing.T) {
+	f := withModelVerify(newGate(t, nil))
+	f.gate.ModelVerify.AllowRemoteCode = true
+	ctx := reqCtx(enforcedNS, tenantUser, admissionv1.Create, false)
+	pod := modelPod()
+	pod.Spec.Containers[0].Args = []string{argModel, modelsMount, remoteCodeFlag}
+	if err := admit(t, f.gate, ctx, pod); err != nil {
+		t.Fatalf("refused although the operator allows remote code: %v", err)
+	}
+	step := pod.Spec.InitContainers[len(pod.Spec.InitContainers)-1]
+	if step.Name != controller.ModelVerifyContainer || !slices.Contains(step.Args, "-allow-remote-code") {
+		t.Fatalf("verification step %s args %v, want -allow-remote-code", step.Name, step.Args)
 	}
 }

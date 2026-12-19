@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -224,5 +225,33 @@ func TestGatedModelFilesRetriesWhenTheRecordIsFull(t *testing.T) {
 	rec.err = nil
 	if err := reconcileGated(t, r); err != nil || len(rec.events) != 1 {
 		t.Fatalf("retry: err=%v entries=%d, want the run recorded", err, len(rec.events))
+	}
+}
+
+func TestGatedModelFilesRecordsAllowedCodeFiles(t *testing.T) {
+	term := &corev1.ContainerStateTerminated{ExitCode: 0, ContainerID: firstRun,
+		Message: `{"result":"verified","digest":"abc","codeFiles":3}`}
+	ev := gatedModelFilesEvent(gatedPod(term), "models:m", term)
+	if ev.Decision != auditDecisionPass || ev.Details[auditDetailCodeFiles] != "3" {
+		t.Fatalf("event %+v, want a pass recording 3 code files", ev)
+	}
+	term.Message = `{"result":"verified","digest":"abc"}`
+	if ev := gatedModelFilesEvent(gatedPod(term), "models:m", term); ev.Details[auditDetailCodeFiles] != "" {
+		t.Fatalf("event %+v records code files the step did not report", ev)
+	}
+}
+
+func TestVerificationStepAllowsCodeFilesOnlyWhenConfigured(t *testing.T) {
+	c := &ModelVerifyConfig{Image: "verifier", Policy: modelverify.Policy{PublicKeys: []string{"k"}}}
+	if slices.Contains(c.InitContainer("v", "m", "m.sig").Args, "-allow-remote-code") {
+		t.Fatal("step allows code files although the operator did not")
+	}
+	c.AllowRemoteCode = true
+	step := c.InitContainer("v", "m", "m.sig")
+	if !slices.Contains(step.Args, "-allow-remote-code") {
+		t.Fatalf("step args %v lack -allow-remote-code", step.Args)
+	}
+	if !c.MatchesInitContainer(step, "v", "m", "m.sig") {
+		t.Fatal("the step built with code files allowed does not match itself")
 	}
 }

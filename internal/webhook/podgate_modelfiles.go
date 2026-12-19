@@ -149,6 +149,11 @@ func (g *PodGate) checkModelFiles(ns *corev1.Namespace, pod *corev1.Pod) []denia
 			errs = append(errs, fmt.Errorf("%s %s names object storage (%s); it must load the verified files instead",
 				c.kind, c.name, s))
 		}
+		// Remote code would run Python from the model folder.
+		if s := controller.RemoteCodeSetting(c.settings...); s != "" && !g.ModelVerify.AllowRemoteCode {
+			errs = append(errs, fmt.Errorf("%s %s turns on remote code (%q); with verified model files it may not run "+
+				"code from the model folder unless the operator allows it", c.kind, c.name, truncate(s, 80)))
+		}
 	}
 	if len(errs) == 0 {
 		return nil
@@ -207,14 +212,15 @@ type mountsOf struct {
 	kind, name string
 	mounts     []corev1.VolumeMount
 	devices    []corev1.VolumeDevice
-	// settings are the container's command, args and literal env values.
+	// settings are the container's command, args and literal env settings
+	// (NAME=value).
 	settings []string
 }
 
 func settingsOf(command, args []string, env []corev1.EnvVar) []string {
 	out := append(append([]string(nil), command...), args...)
 	for _, e := range env {
-		out = append(out, e.Value)
+		out = append(out, e.Name+"="+e.Value)
 	}
 	return out
 }
