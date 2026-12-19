@@ -232,6 +232,88 @@ jobs:
           generate_release_notes: false
           prerelease: ${{ contains(github.ref_name, '-') }}
 
+  # The Helm chart (charts/amphora), packaged with the tag as its version (without the
+  # leading v) and appVersion, pushed to ghcr.io as an OCI chart, signed keyless and given
+  # build provenance like the images, and both verified the way the images' are.
+  # Runs after the images exist, since the chart installs them by default. A dry run checks
+  # the chart is current and packages it, and publishes nothing.
+  chart:
+    needs: build-sign-publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # push the chart and its provenance to ghcr.io
+      id-token: write # keyless cosign signing and provenance via OIDC
+      attestations: write # store the build provenance on the repository
+    env:
+      CHART: ghcr.io/${{ github.repository_owner }}/charts/amphora
+      PUBLISH: ${{ github.event_name == 'push' }}
+      VERSION: ${{ github.event_name == 'push' && github.ref_name || 'v0.0.0-dry-run' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check the chart is current
+        run: |
+          make chart-check
+          echo "HELM=$PWD/bin/helm-$(sed -n 's/^HELM_VERSION ?= *//p' Makefile)" >> "$GITHUB_ENV"
+
+      - name: Package
+        run: |
+          "$HELM" package charts/amphora --version "${VERSION#v}" --app-version "${VERSION}" -d dist
+          ls dist
+
+      - name: Push to ghcr.io
+        id: push
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$GH_TOKEN" | "$HELM" registry login ghcr.io -u "$ACTOR" --password-stdin
+          out="$("$HELM" push "dist/amphora-${VERSION#v}.tgz" "oci://${CHART%/amphora}" 2>&1)"
+          echo "$out"
+          digest="$(sed -n 's/^Digest: *//p' <<<"$out")"
+          [[ "$digest" == sha256:* ]] || { echo "no digest in helm push output"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        if: env.PUBLISH == 'true'
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the chart (keyless, OIDC)
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          echo "$GH_TOKEN" | cosign login ghcr.io -u "$ACTOR" --password-stdin
+          cosign sign --yes "${CHART}@${DIGEST}"
+
+      - name: Verify the signature we just made
+        if: env.PUBLISH == 'true'
+        run: |
+          cosign verify "${CHART}:${VERSION#v}" \
+            --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+      - name: Attest build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.CHART }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Verify the provenance we just made
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "oci://${CHART}:${VERSION#v}" --repo amphoralabs/amphora \
+            --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref "${GITHUB_REF}"
+
   # After publishing, install the images we just published, exactly as a user would
   # (pulled from ghcr.io, not built here), and check they work: cert-manager issues
   # the certificates, the webhook enforces the rules, and a model is served through
@@ -254,4 +336,24 @@ jobs:
         env:
           DEPLOY_RELEASE_TAG: ${{ github.ref_name }}
         run: make test-deploy
+
+  # The same, installing the chart just published (pulled from ghcr.io) with helm.
+  smoke-helm:
+    needs: chart
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Deploy test with the published chart
+        env:
+          DEPLOY_RELEASE_TAG: ${{ github.ref_name }}
+          DEPLOY_CHART: oci://ghcr.io/${{ github.repository_owner }}/charts/amphora
+        run: make test-deploy INSTALL=helm
 
