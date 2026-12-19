@@ -22,6 +22,12 @@ REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
 MIG="${AMPHORA_GPU_MIG:-false}"
 MIG_PROFILE="${AMPHORA_GPU_MIG_PROFILE:-1g.10gb}"
 NS_B="${AMPHORA_GPU_NAMESPACE_B:-team-b}"
+# 2: a second GPU node joins (gpu mode: the k3s agent at AMPHORA_GPU_AGENT, a private
+# address the first machine reaches over SSH with ~/.ssh/amphora-node; kind mode: a
+# worker node), and checks c16-c18 run. Not with MIG.
+NODES="${AMPHORA_GPU_NODES:-1}"
+AGENT="${AMPHORA_GPU_AGENT:-}"
+REGION_B="$REGION-b" # the second node's region in c18
 
 # Images. With AMPHORA_TAG set (gpu mode only) the Amphora images are pulled
 # from REGISTRY at TAG; otherwise they are built from this checkout.
@@ -68,7 +74,25 @@ host_nvidia_smi() {
   if command -v nvidia-smi >/dev/null; then nvidia-smi "$@"; else sudo chroot /run/nvidia/driver nvidia-smi "$@"; fi
 }
 
-node_name() { kubectl get nodes -o jsonpath='{.items[0].metadata.name}'; }
+multinode() { [ "$NODES" -ge 2 ]; }
+
+# The first GPU node (the k3s server, or kind's control plane) and, with two
+# nodes, the second one, by the role label bootstrap.sh gives them.
+ROLE_LABEL=amphora-gpu-test/node
+node_name() {
+  local n; n="$(kubectl get nodes -l "$ROLE_LABEL=first" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
+  [ -n "$n" ] || n="$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')"
+  echo "$n"
+}
+second_node() { kubectl get nodes -l "$ROLE_LABEL=second" -o jsonpath='{.items[0].metadata.name}'; }
+gpu_nodes() { if multinode; then echo "$(node_name) $(second_node)"; else node_name; fi; }
+
+# agent_ssh <command>: runs a command on the second machine (gpu mode).
+agent_ssh() {
+  [ -n "$AGENT" ] || die "AMPHORA_GPU_AGENT is not set"
+  # shellcheck disable=SC2029 # the arguments are a command for the remote shell
+  ssh -i "$HOME/.ssh/amphora-node" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "ubuntu@$AGENT" "$@"
+}
 
 # The context must be the one this suite created, never an ambient cluster.
 check_context() {

@@ -30,7 +30,7 @@
       "Resource": "arn:aws:ec2:*:*:instance/*",
       "Condition": {
         "StringEquals": {
-          "ec2:InstanceType": ["g6.2xlarge", "g7e.2xlarge"],
+          "ec2:InstanceType": ["g6.xlarge", "g6.2xlarge", "g7e.2xlarge"],
           "aws:RequestTag/amphora-gpu-test": "true"
         }
       }

@@ -78,7 +78,7 @@ metadata: {name: $name, namespace: $NS}
 spec:
   image: $(model_image)
   tenancyClass: ${TENANCY:-SingleTenant}
-  allowedRegions: [$REGION]
+  allowedRegions: [${ALLOWED:-$REGION}]
   evalGate: {enabled: true, canaryConfigMapRef: canaries, canaryTimeoutMillis: 60000${GATE_EXTRA:-}}
 EOF
     for line in "$@" ${SPEC_EXTRA:+"$SPEC_EXTRA"}; do echo "  $line"; done
@@ -143,6 +143,9 @@ c02_cold_create() {
 
 c03_hijack() {
   undeploy llm hijack
+  # With two nodes the model could be placed on the other, free GPU (and be
+  # cold-created there): keep that node out of the model's region meanwhile.
+  if multinode; then kubectl label node "$(second_node)" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null; fi
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
@@ -174,6 +177,7 @@ EOF
   fi
   undeploy hijack
   kubectl delete pausepool gpu-pool -n "$NS" --ignore-not-found >/dev/null
+  if multinode; then kubectl label node "$(second_node)" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null; fi
 }
 
 c04_release() {
@@ -326,18 +330,21 @@ c07_model_files() {
 
 c08_residency() {
   ensure_llm || { result c08_residency FAIL "llm is not Serving"; return; }
-  local node; node="$(node_name)"
-  kubectl label node "$node" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null
+  local node; node="$(gpu_nodes)" # every GPU node leaves the region; word-split below
+  # shellcheck disable=SC2086
+  kubectl label node $node --overwrite topology.kubernetes.io/region=elsewhere >/dev/null
   if wait_for 120 sh -c "! kubectl get modeldeployment llm -n $NS -o jsonpath='{.status.phase}' | grep -qx Serving"; then
     local after; after="$(md_field llm .status.phase)"
-    kubectl label node "$node" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    # shellcheck disable=SC2086
+    kubectl label node $node --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
     if serve_within llm residency_back_to_serving; then
       result c08_residency PASS "moved out of region: stopped ($after); back in region: Serving again"
     else
       result c08_residency FAIL "did not come back after the region was restored"
     fi
   else
-    kubectl label node "$node" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    # shellcheck disable=SC2086
+    kubectl label node $node --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
     result c08_residency FAIL "still Serving on a node outside its regions"
   fi
 }
@@ -602,8 +609,152 @@ c15_pod_gate() {
   fi
 }
 
+# --- two GPU nodes (AMPHORA_GPU_NODES=2) ---------------------------------------
+
+SPREAD=(spread-1 spread-2)
+
+node_of() { # node_of <deployment>: the node its serving pod runs on
+  kubectl get pod "$(md_field "$1" .status.activePod)" -n "$NS" -o jsonpath='{.spec.nodeName}' 2>/dev/null || true
+}
+serving_on() { phase_is "$1" Serving && [ "$(node_of "$1")" = "$2" ]; }
+
+# answers <model>: asks it through the proxy until it answers 200, for up to a
+# minute, re-opening the port-forwards in between (a replacement proxy pod may
+# not be ready yet). LAST_CODE keeps the last status.
+answers() {
+  local deadline=$((SECONDS + 60))
+  while :; do
+    LAST_CODE="$(ask "$1" "2+2=")"
+    [ "$LAST_CODE" != 200 ] || return 0
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 3
+    forwards || true
+  done
+}
+
+# Two SingleTenant models, each of which gets a GPU of its own: the scheduler
+# uses both nodes, and each model answers through the proxy.
+c16_nodes_spread() {
+  multinode || { result c16_nodes_spread SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  undeploy --all
+  local m nodes="" placed=""
+  for m in "${SPREAD[@]}"; do deploy_server "$m" 0.3; done
+  for m in "${SPREAD[@]}"; do
+    serve_within "$m" "spread_${m#spread-}_to_serving" || { result c16_nodes_spread FAIL "$m is not Serving"; return; }
+    [ "$(ask "$m" "2+2=")" = 200 ] || { result c16_nodes_spread FAIL "$m does not answer through the proxy"; return; }
+    nodes+="$(node_of "$m")"$'\n'; placed+="$m on $(node_of "$m"), "
+  done
+  if [ "$(sort -u <<<"$nodes" | grep -c .)" = 2 ]; then
+    result c16_nodes_spread PASS "${placed%, }; all answer through the proxy"
+  else
+    result c16_nodes_spread FAIL "not spread over both nodes: ${placed%, }"
+  fi
+}
+
+# The second node is lost (its kubelet stopped, its Node deleted): a model that
+# ran there is placed again on the first node and answers. The node then joins
+# again for the next checks.
+c17_node_loss() {
+  multinode || { result c17_node_loss SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  local first second m victim="" room=""
+  first="$(node_name)"; second="$(second_node)"
+  for m in "${SPREAD[@]}"; do
+    if serving_on "$m" "$second"; then victim="${victim:-$m}"; elif serving_on "$m" "$first"; then room="$m"; fi
+  done
+  [ -n "$victim" ] || { result c17_node_loss FAIL "no model Serving on $second (run c16_nodes_spread first)"; return; }
+  # Make room for it on the first node.
+  if [ -n "$room" ]; then undeploy "$room"; fi
+  log "stopping $second, where $victim runs"
+  if gpu_mode; then agent_ssh sudo systemctl stop k3s-agent; else docker stop "$second" >/dev/null; fi
+  kubectl delete node "$second" --wait=true >/dev/null
+  local start=$SECONDS outcome
+  if wait_for "$START_TIMEOUT" serving_on "$victim" "$first"; then
+    timing node_lost_to_serving_elsewhere $((SECONDS - start))
+    # The proxy pod a port-forward went to may have been on the lost node.
+    forwards || log "the proxy port-forwards are not answering"
+    if answers "$victim"; then
+      outcome="PASS:$victim moved from $second to $first after the node was lost, and answers"
+    else
+      outcome="FAIL:$victim moved to $first but does not answer through the proxy (HTTP $LAST_CODE: $(head -c 200 "$OUT/last-response" 2>/dev/null))"
+    fi
+  else
+    outcome="FAIL:$victim is not Serving on $first after $second was lost ($(md_field "$victim" .status.phase))"
+  fi
+  log "bringing $second back"
+  if gpu_mode; then agent_ssh sudo systemctl start k3s-agent; else docker start "$second" >/dev/null; fi
+  if node_rejoins "$second"; then
+    result c17_node_loss "${outcome%%:*}" "${outcome#*:}"
+  else
+    result c17_node_loss FAIL "${outcome#*:}; and $second did not come back"
+  fi
+  undeploy "${SPREAD[@]}"
+}
+
+# node_rejoins <node>: waits for it to be Ready again and gives it back the
+# labels deleting it removed (and, on a GPU, waits for its GPU shares).
+node_rejoins() {
+  local node="$1" first; first="$(node_name)"
+  wait_for 300 kubectl get node "$node" || return 1
+  kubectl wait --for=condition=Ready "node/$node" --timeout=300s >/dev/null || return 1
+  kubectl label node "$node" --overwrite "$ROLE_LABEL=second" \
+    "amphora.amphora.sh/gpu-vram-mb=$(kubectl get node "$first" -o jsonpath='{.metadata.labels.amphora\.amphora\.sh/gpu-vram-mb}')" \
+    "topology.kubernetes.io/region=$REGION" >/dev/null
+  if gpu_mode; then
+    wait_for 600 sh -c "[ \"\$(kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')\" -ge 1 ]" ||
+      return 1
+  fi
+  # A node that registers again gets a new pod network range, which the other
+  # nodes route only after a while; until then the eval gate cannot reach a
+  # model pod there and (correctly) refuses it.
+  wait_for 300 node_network_ready "$node"
+}
+
+# node_network_ready <node>: a pod on the node reaches the proxy's Service.
+node_network_ready() {
+  local phase="" tries=30
+  kubectl delete pod amphora-netcheck -n default --ignore-not-found --now >/dev/null 2>&1
+  kubectl run amphora-netcheck -n default --restart=Never --image=curlimages/curl:8.10.1 \
+    --overrides="{\"apiVersion\": \"v1\", \"spec\": {\"nodeName\": \"$1\"}}" --command -- \
+    curl -skf -m 5 -o /dev/null https://amphora-proxy.amphora-system.svc:8080/healthz >/dev/null 2>&1 || return 1
+  while [ "$tries" -gt 0 ]; do
+    tries=$((tries - 1))
+    phase="$(kubectl get pod amphora-netcheck -n default -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    case "$phase" in Succeeded | Failed) break ;; esac
+    sleep 2
+  done
+  kubectl delete pod amphora-netcheck -n default --ignore-not-found --now >/dev/null 2>&1
+  [ "$phase" = Succeeded ]
+}
+
+# A model allowed only in a second region runs on the node in that region and,
+# when the regions of the two nodes are swapped, moves to the other node.
+c18_nodes_residency() {
+  multinode || { result c18_nodes_residency SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  undeploy --all
+  local first second outcome
+  first="$(node_name)"; second="$(second_node)"
+  kubectl label node "$second" --overwrite "topology.kubernetes.io/region=$REGION_B" >/dev/null
+  ALLOWED="$REGION_B" deploy_server roam 0.3
+  if ! { serve_within roam residency_second_region_to_serving && serving_on roam "$second"; }; then
+    outcome="FAIL:roam (allowed only in $REGION_B) is not Serving on $second, the node in $REGION_B (on '$(node_of roam)')"
+  else
+    kubectl label node "$first" --overwrite "topology.kubernetes.io/region=$REGION_B" >/dev/null
+    kubectl label node "$second" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null
+    local start=$SECONDS
+    if wait_for "$START_TIMEOUT" serving_on roam "$first" && [ "$(ask roam "2+2=")" = 200 ]; then
+      timing residency_moved_to_other_node $((SECONDS - start))
+      outcome="PASS:roam served on $second in $REGION_B; after the regions were swapped it serves on $first"
+    else
+      outcome="FAIL:roam did not move to $first when $second left $REGION_B ($(md_field roam .status.phase))"
+    fi
+  fi
+  undeploy roam
+  kubectl label node "$first" "$second" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+  result c18_nodes_residency "${outcome%%:*}" "${outcome#*:}"
+}
+
 ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
-  c08_residency c09_failures c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
+  c08_residency c09_failures c16_nodes_spread c17_node_loss c18_nodes_residency c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
 
 main() {
   # A run that was stopped part-way can leave deployments holding the GPU.

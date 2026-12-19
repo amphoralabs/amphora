@@ -1,0 +1,6 @@
+# The kind dry run's cluster with AMPHORA_GPU_NODES=2: two nodes, both standing in for a GPU machine.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+- role: worker
