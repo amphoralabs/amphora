@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -126,12 +127,7 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 		return owned[0].Name, true, nil
 	}
 
-	// A pool pod's readiness probe is fixed at the default port, so only a
-	// deployment probing that port can hijack one; others cold-create. A
-	// deployment with model files always cold-creates: its files must be
-	// verified by an init container, which a running pool pod cannot gain;
-	// nor can it gain the server's own args, env or volumes.
-	if probePortFor(md) != defaultProbePort || md.Spec.ModelFiles != nil || hasServerConfig(md) {
+	if !canHijack(md) {
 		return "", false, nil
 	}
 	pool, pod, err := r.findIdlePausePod(ctx, md, placement)
@@ -148,19 +144,85 @@ func (r *ModelDeploymentReconciler) hijackPausePod(ctx context.Context, md *amph
 	return pod.Name, true, nil
 }
 
+// canHijack reports whether md may take a pool pod at all. A pool pod's
+// readiness probe is fixed at the default port, so only a deployment probing
+// that port can hijack one; others cold-create. A deployment with model files
+// always cold-creates: its files must be verified by an init container, which
+// a running pool pod cannot gain; nor can it gain the server's own args, env
+// or volumes.
+func canHijack(md *amphorav1beta1.ModelDeployment) bool {
+	return probePortFor(md) == defaultProbePort && md.Spec.ModelFiles == nil && !hasServerConfig(md)
+}
+
 // findIdlePausePod locates the first (by pool name, then pod name, for
 // determinism) idle pod from a PausePool in md.Namespace whose nodeName/
 // tenancyClass/resolved packing mode match placement. Returns a nil pool
 // when no matching pool currently has an idle pod.
 func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (*amphorav1beta1.PausePool, *corev1.Pod, error) {
+	pools, err := r.matchingPausePools(ctx, md, placement.Mode)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range pools {
+		pool := &pools[i]
+		if pool.Spec.NodeName != placement.NodeID {
+			continue
+		}
+		idle, err := r.idlePausePods(ctx, pool)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(idle) == 0 {
+			continue
+		}
+		pod := idle[0]
+		return pool, &pod, nil
+	}
+	return nil, nil, nil
+}
+
+// nodesWithIdlePausePods lists the nodes holding an idle pod that md could
+// hijack if it were placed there, so placement can choose one of them before
+// a node where it would have to cold-create. Empty when md cannot hijack at
+// all or its request does not resolve to a packing mode (placement then
+// refuses it with the reason).
+func (r *ModelDeploymentReconciler) nodesWithIdlePausePods(ctx context.Context, md *amphorav1beta1.ModelDeployment, req scheduler.PlacementRequest) ([]string, error) {
+	if !canHijack(md) {
+		return nil, nil
+	}
+	mode, err := scheduler.ResolvePackingMode(req.TenancyClass, req.RequestedMode)
+	if err != nil {
+		return nil, nil
+	}
+	pools, err := r.matchingPausePools(ctx, md, mode)
+	if err != nil {
+		return nil, err
+	}
+	var nodes []string
+	for i := range pools {
+		idle, err := r.idlePausePods(ctx, &pools[i])
+		if err != nil {
+			return nil, err
+		}
+		if len(idle) > 0 && !slices.Contains(nodes, pools[i].Spec.NodeName) {
+			nodes = append(nodes, pools[i].Spec.NodeName)
+		}
+	}
+	return nodes, nil
+}
+
+// matchingPausePools returns md.Namespace's PausePools, sorted by name, whose
+// pods md may take on whichever node they run: same tenancyClass, the same
+// resolved packing mode and exactly md's resources.
+func (r *ModelDeploymentReconciler) matchingPausePools(ctx context.Context, md *amphorav1beta1.ModelDeployment, mode scheduler.PackingMode) ([]amphorav1beta1.PausePool, error) {
 	var pools amphorav1beta1.PausePoolList
 	if err := r.List(ctx, &pools, client.InNamespace(md.Namespace)); err != nil {
-		return nil, nil, fmt.Errorf("listing PausePools: %w", err)
+		return nil, fmt.Errorf("listing PausePools: %w", err)
 	}
 
 	candidates := make([]amphorav1beta1.PausePool, 0, len(pools.Items))
 	for _, pool := range pools.Items {
-		if pool.Spec.NodeName != placement.NodeID || pool.Spec.TenancyClass != md.Spec.TenancyClass {
+		if pool.Spec.TenancyClass != md.Spec.TenancyClass {
 			continue
 		}
 		requestedMode, err := GPUSliceToPackingMode(pool.Spec.GPUSlice)
@@ -168,7 +230,7 @@ func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *am
 			continue // malformed pool spec; PausePoolReconciler already surfaces this on the pool's own status
 		}
 		resolvedMode, err := scheduler.ResolvePackingMode(pool.Spec.TenancyClass, requestedMode)
-		if err != nil || resolvedMode != placement.Mode {
+		if err != nil || resolvedMode != mode {
 			continue
 		}
 		// A running pod's resources cannot change, so a deployment may only
@@ -183,22 +245,18 @@ func (r *ModelDeploymentReconciler) findIdlePausePod(ctx context.Context, md *am
 		candidates = append(candidates, pool)
 	}
 	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Name < candidates[j].Name })
+	return candidates, nil
+}
 
-	for i := range candidates {
-		pool := &candidates[i]
-		var podList corev1.PodList
-		if err := r.List(ctx, &podList, client.InNamespace(md.Namespace), client.MatchingLabels{poolNameLabel: pool.Name}); err != nil {
-			return nil, nil, fmt.Errorf("listing pods for PausePool %s: %w", pool.Name, err)
-		}
-		idle := activePods(podList.Items)
-		if len(idle) == 0 {
-			continue
-		}
-		sort.Slice(idle, func(i, j int) bool { return idle[i].Name < idle[j].Name })
-		pod := idle[0]
-		return pool, &pod, nil
+// idlePausePods returns pool's live pods, sorted by name.
+func (r *ModelDeploymentReconciler) idlePausePods(ctx context.Context, pool *amphorav1beta1.PausePool) ([]corev1.Pod, error) {
+	var podList corev1.PodList
+	if err := r.List(ctx, &podList, client.InNamespace(pool.Namespace), client.MatchingLabels{poolNameLabel: pool.Name}); err != nil {
+		return nil, fmt.Errorf("listing pods for PausePool %s: %w", pool.Name, err)
 	}
-	return nil, nil, nil
+	idle := activePods(podList.Items)
+	sort.Slice(idle, func(i, j int) bool { return idle[i].Name < idle[j].Name })
+	return idle, nil
 }
 
 // patchHijackedPod mutates pod in place and re-parents its controller

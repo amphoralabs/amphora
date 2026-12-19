@@ -242,6 +242,13 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		if wait := evalRetryWait(&md); wait > 0 {
 			return ctrl.Result{RequeueAfter: wait}, nil
 		}
+		// Prefer a node where an idle pool pod can be taken over to one
+		// where the pod would have to be cold-created.
+		preferred, prefErr := r.nodesWithIdlePausePods(ctx, &md, placementReq)
+		if prefErr != nil {
+			return ctrl.Result{}, prefErr
+		}
+		placementReq.PreferredNodes = preferred
 	}
 
 	placement, err := r.Scheduler.Place(placementReq)
