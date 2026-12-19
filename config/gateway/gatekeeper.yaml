@@ -19,6 +19,19 @@ spec:
     name: amphora-ca
     kind: ClusterIssuer
 ---
+# Keep one replica answering through voluntary disruptions such as node drains.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: amphora-gatekeeper
+  namespace: amphora-system
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: amphora
+      app.kubernetes.io/component: gatekeeper
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,6 +54,16 @@ spec:
     spec:
       # The proxy's read-only role: it watches ModelDeployment status.
       serviceAccountName: amphora-proxy
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: amphora
+                  app.kubernetes.io/component: gatekeeper
       securityContext:
         runAsNonRoot: true
       containers:

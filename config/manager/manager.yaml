@@ -20,7 +20,10 @@ spec:
   selector:
     matchLabels:
       control-plane: controller-manager
-  replicas: 1
+  # Two replicas: one leader runs the controllers; both serve the admission
+  # webhooks (failurePolicy: Fail), so pods and deployments can still be
+  # admitted while one replica restarts or its node drains.
+  replicas: 2
   template:
     metadata:
       annotations:
@@ -28,6 +31,15 @@ spec:
       labels:
         control-plane: controller-manager
     spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  control-plane: controller-manager
       # TODO(user): Uncomment the following code to configure the nodeAffinity expression
       # according to the platforms which are supported by your solution.
       # It is considered best practice to support multiple architectures. You can
