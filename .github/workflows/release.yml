@@ -2,7 +2,7 @@ name: Release
 
 # Publishing happens ONLY on a version tag push. Running the workflow by hand
 # (Actions -> Release -> Run workflow) is a dry run: it builds every image and the
-# amphora-audit binaries and generates their SBOMs but never logs in to the registry, pushes, signs, or
+# amphora-audit binaries and generates their SBOMs but never logs in to the registry, pushes, signs, attests, or
 # touches a GitHub release, so the pipeline can be checked without releasing.
 on:
   push:
@@ -19,8 +19,9 @@ jobs:
     # Only this job gets more than read access.
     permissions:
       contents: write # attach the SBOMs to the GitHub release
-      packages: write # push to ghcr.io
-      id-token: write # keyless cosign signing via OIDC
+      packages: write # push to ghcr.io (images and their provenance)
+      id-token: write # keyless cosign signing and provenance via OIDC
+      attestations: write # store the build provenance on the repository
     strategy:
       fail-fast: false
       # Every leg attaches an SBOM to the same GitHub release; run them one at a
@@ -99,6 +100,28 @@ jobs:
             --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
+      # SLSA build provenance: a signed statement of which workflow, commit and
+      # trigger built this exact image digest, pushed next to the image and stored
+      # on the repository.
+      - name: Attest build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          # The storage record needs an extra permission and adds nothing to verification.
+          create-storage-record: false
+
+      # Verify exactly what docs/install.md tells users to run.
+      - name: Verify the provenance we just made
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation verify "oci://${IMAGE}:${VERSION}" --repo amphoralabs/amphora \
+            --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref "${GITHUB_REF}"
+
       - name: Generate SBOM
         uses: anchore/sbom-action@v0
         with:
@@ -129,7 +152,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # attach the binaries to the GitHub release
-      id-token: write # keyless cosign signing via OIDC
+      id-token: write # keyless cosign signing and provenance via OIDC
+      attestations: write # store the build provenance on the repository
     env:
       PUBLISH: ${{ github.event_name == 'push' }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || 'dry-run' }}
@@ -180,6 +204,25 @@ jobs:
             --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           sha256sum -c "amphora-audit_${VERSION}_checksums.txt"
+
+      # SLSA build provenance for every binary listed in the checksums file.
+      - name: Attest build provenance
+        if: env.PUBLISH == 'true'
+        uses: actions/attest@v4
+        with:
+          subject-checksums: dist/amphora-audit_${{ env.VERSION }}_checksums.txt
+
+      # Verify exactly what docs/audit.md tells users to run.
+      - name: Verify the provenance we just made
+        if: env.PUBLISH == 'true'
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in amphora-audit_"${VERSION}"_{linux,darwin}_*; do
+            gh attestation verify "$f" --repo amphoralabs/amphora \
+              --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref "${GITHUB_REF}"
+          done
 
       - name: Attach to release
         if: env.PUBLISH == 'true'

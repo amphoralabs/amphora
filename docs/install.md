@@ -264,6 +264,18 @@ cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.11 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+Each image and each `amphora-audit` binary also has signed SLSA build provenance: which workflow,
+commit and tag built that exact digest. Check it with the GitHub CLI (releases up to v0.1.0-alpha.11
+have none):
+
+```bash
+V=<version>
+gh attestation verify oci://ghcr.io/amphoralabs/amphora:$V --repo amphoralabs/amphora \
+  --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/$V
+```
+
+The other images (`amphora-proxy`, `amphora-podtls`, `amphora-modelverify`) are checked the same way.
+
 Maintainers can check the release pipeline without publishing: **Actions -> Release -> Run workflow**
-builds every image and its SBOM but never pushes, signs, or creates a release. Publishing happens
+builds every image and its SBOM but never pushes, signs, attests, or creates a release. Publishing happens
 only when a `vX.Y.Z` tag is pushed.

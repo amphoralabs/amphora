@@ -70,6 +70,9 @@ sha256sum --ignore-missing -c "amphora-audit_${V}_checksums.txt"   # macOS: shas
 mkdir -p bin && install -m 0755 "amphora-audit_${V}_$P" bin/amphora-audit
 ```
 
+The binary's SLSA build provenance can be checked too (releases up to v0.1.0-alpha.11 have none):
+`gh attestation verify "amphora-audit_${V}_$P" --repo amphoralabs/amphora --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/$V`.
+
 Releases up to v0.1.0-alpha.6 carry no binaries: build it from a clone of the tag instead
 (`git clone --branch <version> https://github.com/amphoralabs/amphora && cd amphora && make build-audit`, needs Go).
 
