@@ -58,9 +58,10 @@ What Amphora does not do, or does only partly, today.
 - **Placement does not prefer an idle pool pod.** With an idle pause-pool pod on one node and a free GPU
   on another, a model can be placed on the free GPU and cold-created there instead of taking the pool pod.
 - **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
-  network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there; three
-  failed attempts in a row, which can happen within seconds, pause the deployment's promotion until it is
-  approved (`amphora.amphora.sh/approve-promotion`). Seen in the kind dry run of the two-node checks.
+  network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there. The
+  attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause
+  the deployment; a longer one makes three failures in a row and pauses its promotion until it is approved
+  (`amphora.amphora.sh/approve-promotion`).
 - **Transport to model pods is plaintext unless the TLS sidecar is enabled** (it is opt-in and
   needs cert-manager and a per-namespace serving certificate). With it, identity is **per tenant
   namespace, not per pod**: a compromised pod holds its namespace's serving key and can impersonate

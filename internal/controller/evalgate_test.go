@@ -259,6 +259,34 @@ var _ = Describe("ModelDeployment eval gate", func() {
 		Expect(apierrors.IsNotFound(err)).To(BeTrue())
 	})
 
+	It("waits out a growing backoff after a failure before starting the next pod", func() {
+		warm("eval-backoff", 150)
+		markPodReady(ctx, podKey())
+		prober.err = errors.New("unreachable")
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		md := get()
+		Expect(md.Status.EvalFailures).To(Equal(int32(1)))
+		Expect(md.Status.LastEvalFailureTime).NotTo(BeNil())
+
+		By("the reconcile the rollback's status write triggers starts no pod yet")
+		result, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(BeNumerically(">", evalRetryBase/2))
+		Expect(result.RequeueAfter).To(BeNumerically("<=", evalRetryBase))
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, podKey(), &corev1.Pod{}))).To(BeTrue())
+		Expect(get().Status.Phase).To(Equal(PhaseRolledBack))
+
+		By("once the backoff has passed, the next pod is started")
+		md = get()
+		past := metav1.NewTime(time.Now().Add(-evalRetryBase))
+		md.Status.LastEvalFailureTime = &past
+		Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, podKey(), &corev1.Pod{})).To(Succeed())
+	})
+
 	It("promotes with QualityVerified=True when every canary matches", func() {
 		putCanaries(`[{"prompt":"2+2=","expected":"4"}]`)
 		warmWithGate("eval-canary-pass", canaryGate, true)
@@ -541,5 +569,39 @@ func TestHTTPCanaryRunner(t *testing.T) {
 	cancel()
 	if _, err := r.Run(cctx, PodTarget{URL: srv.URL}, "m", exactSet(Canary{Prompt: mathPrompt, Expected: "4"})); err == nil {
 		t.Error("cancelled context: Run = nil, want error")
+	}
+}
+
+func TestEvalRetryBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		failures int32
+		want     time.Duration
+	}{{1, evalRetryBase}, {2, 2 * evalRetryBase}, {3, 4 * evalRetryBase}, {20, evalRetryMax}} {
+		if got := evalRetryBackoff(tc.failures); got != tc.want {
+			t.Errorf("evalRetryBackoff(%d) = %s, want %s", tc.failures, got, tc.want)
+		}
+	}
+}
+
+func TestEvalRetryWait(t *testing.T) {
+	at := func(ago time.Duration) *metav1.Time { v := metav1.NewTime(time.Now().Add(-ago)); return &v }
+	for _, tc := range []struct {
+		name     string
+		failures int32
+		last     *metav1.Time
+		waits    bool
+	}{
+		{"no failure", 0, at(0), false},
+		{"failure without a time (written before the field existed)", 1, nil, false},
+		{"just failed once", 1, at(0), true},
+		{"first backoff passed", 1, at(evalRetryBase), false},
+		{"second failure waits longer", 2, at(evalRetryBase), true},
+		{"threshold reached: pause at once, no wait", evalFailureThreshold, at(0), false},
+	} {
+		md := &amphorav1beta1.ModelDeployment{}
+		md.Status.EvalFailures, md.Status.LastEvalFailureTime = tc.failures, tc.last
+		if got := evalRetryWait(md) > 0; got != tc.waits {
+			t.Errorf("%s: waits = %v, want %v", tc.name, got, tc.waits)
+		}
 	}
 }

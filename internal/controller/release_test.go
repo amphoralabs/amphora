@@ -126,16 +126,12 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		Expect(get().Status.Phase).To(Equal(PhaseServing))
 	}
 
-	// retryNow moves the last failure back past the retry interval, so the
+	// retryNow moves the last failure back past the longest backoff, so the
 	// next reconcile may start a new candidate.
 	retryNow := func() {
 		md := get()
-		for i := range md.Status.Conditions {
-			if md.Status.Conditions[i].Type == conditionReleased {
-				md.Status.Conditions[i].LastTransitionTime = metav1.NewTime(
-					time.Now().Add(-evalRetryInterval * time.Second))
-			}
-		}
+		past := metav1.NewTime(time.Now().Add(-evalRetryMax))
+		md.Status.LastEvalFailureTime = &past
 		Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
 	}
 

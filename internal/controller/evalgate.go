@@ -20,11 +20,15 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
+
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 const (
@@ -36,9 +40,13 @@ const (
 	// approvePromotionAnnotation, set to "true" on a paused ModelDeployment,
 	// resets the circuit breaker and lets promotion resume.
 	approvePromotionAnnotation = "amphora.amphora.sh/approve-promotion"
-	// evalRetryInterval is the backoff before re-placing after a rollback and
-	// the poll interval while waiting for a pod to become Ready.
+	// evalRetryInterval is the poll interval while waiting for a pod to
+	// become Ready.
 	evalRetryInterval = 5
+	// evalRetryBase is the wait before the next attempt after a first eval-gate
+	// failure; it doubles with each consecutive failure, up to evalRetryMax.
+	evalRetryBase = 10 * time.Second
+	evalRetryMax  = 5 * time.Minute
 
 	defaultProbePort int32 = 8000
 	probePath              = "/health"
@@ -122,4 +130,35 @@ func podReady(pod *corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// countEvalFailure records one more consecutive eval-gate failure and when it
+// happened, which times the next attempt (evalRetryWait).
+func countEvalFailure(md *amphorav1beta1.ModelDeployment) {
+	md.Status.EvalFailures++
+	now := metav1.Now()
+	md.Status.LastEvalFailureTime = &now
+}
+
+// evalRetryBackoff is the wait after the failures-th consecutive eval-gate
+// failure: evalRetryBase, doubled for each further failure, up to evalRetryMax.
+func evalRetryBackoff(failures int32) time.Duration {
+	wait := evalRetryBase
+	for i := int32(1); i < failures && wait < evalRetryMax; i++ {
+		wait *= 2
+	}
+	return min(wait, evalRetryMax)
+}
+
+// evalRetryWait is how long the next attempt after md's last eval-gate failure
+// must still wait (0 if it may start now, or if the failures reached the
+// threshold, where promotion pauses at once until approved). A status update
+// after a failure triggers a reconcile at once, so a requeue delay alone does
+// not space the attempts.
+func evalRetryWait(md *amphorav1beta1.ModelDeployment) time.Duration {
+	last := md.Status.LastEvalFailureTime
+	if md.Status.EvalFailures <= 0 || md.Status.EvalFailures >= evalFailureThreshold || last == nil {
+		return 0
+	}
+	return max(evalRetryBackoff(md.Status.EvalFailures)-time.Since(last.Time), 0)
 }

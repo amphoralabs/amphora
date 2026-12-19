@@ -268,7 +268,7 @@ func (r *ModelDeploymentReconciler) failGate(ctx context.Context, md *amphorav1b
 		return ctrl.Result{}, fmt.Errorf("rolling back pod: %w", delErr)
 	}
 	md.Status.ActivePod = ""
-	md.Status.EvalFailures++
+	countEvalFailure(md)
 	if reason != "" {
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 			Type: conditionQualityVerified, Status: metav1.ConditionFalse, Reason: reason,
@@ -279,7 +279,7 @@ func (r *ModelDeploymentReconciler) failGate(ctx context.Context, md *amphorav1b
 	if statusErr != nil {
 		return res, statusErr
 	}
-	return ctrl.Result{RequeueAfter: evalRetryInterval * time.Second}, nil
+	return ctrl.Result{RequeueAfter: evalRetryWait(md)}, nil
 }
 
 // podTarget returns where to reach a serving pod: plaintext on the model's
