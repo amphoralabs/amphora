@@ -145,16 +145,17 @@ test-e2e: kind kustomize
 # cluster with a real cert-manager (fetched from the network), and checks that it works. Slower
 # than test-e2e and needs network access; uses its own kubeconfig and refuses any other context.
 # DEPLOY_RELEASE_TAG=v0.1.0-alpha.1 installs the PUBLISHED images from ghcr.io instead of building them.
+# INSTALL=helm installs and uninstalls with the Helm chart (charts/amphora) instead of kustomize.
 DEPLOY_CLUSTER ?= amphora-deploy
 DEPLOY_KUBECONFIG ?= $(LOCALBIN)/deploy-kubeconfig
 
 .PHONY: test-deploy
-test-deploy: kind kustomize
+test-deploy: kind kustomize $(if $(filter helm,$(INSTALL)),helm)
 	$(KIND) delete cluster --name $(DEPLOY_CLUSTER) || true
 	$(KIND) create cluster --name $(DEPLOY_CLUSTER) --kubeconfig $(DEPLOY_KUBECONFIG) --wait 120s
 	rc=0; \
 	KUBECONFIG=$(DEPLOY_KUBECONFIG) DEPLOY_KIND_CLUSTER=$(DEPLOY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
+		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
 
 # Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
@@ -249,6 +250,29 @@ kustomize-check: kustomize ## Fail if the deployable config (config/default) doe
 	$(KUSTOMIZE) build config/default | python3 hack/check-rendered.py
 	$(KUSTOMIZE) build config/samples/podtls | python3 hack/check-rendered.py
 	$(KUSTOMIZE) build config/samples/gateway | python3 hack/check-rendered.py
+
+CHART_APP_VERSION = $(shell sed -n 's/^appVersion: *//p' charts/amphora/Chart.yaml)
+.PHONY: chart
+chart: kustomize ## Regenerate the Helm chart (charts/amphora) from config/samples/podtls.
+	$(KUSTOMIZE) build config/samples/podtls | python3 hack/gen-chart.py
+
+.PHONY: chart-check
+chart-check: kustomize helm ## Fail if the Helm chart is out of date, does not lint, or installs anything but config/samples/podtls.
+	@set -e; d=$(LOCALBIN)/chart-check; mkdir -p "$$d"; \
+	$(KUSTOMIZE) build config/samples/podtls > "$$d/kustomize.yaml"; \
+	python3 hack/gen-chart.py "$$d" < "$$d/kustomize.yaml"; \
+	diff -r charts/amphora/templates "$$d/templates" && diff charts/amphora/values.yaml "$$d/values.yaml" || \
+		{ echo "charts/amphora is out of date: run make chart"; exit 1; }; \
+	$(HELM) lint --strict charts/amphora; \
+	$(HELM) template amphora charts/amphora -n amphora-system > "$$d/default.yaml"; \
+	$(HELM) template amphora charts/amphora -n other-ns \
+		--set manager.image.repository=registry.example/manager,manager.image.tag=t1,manager.replicas=3 \
+		--set proxy.image.repository=registry.example/proxy,proxy.image.tag=t2,proxy.replicas=4 \
+		--set podTLS.sidecarImage.repository=registry.example/podtls,podTLS.sidecarImage.tag=t3 \
+		--set 'manager.extraArgs={--manager-extra=1},proxy.extraArgs={-proxy-extra=1}' \
+		--set-json 'manager.resources={"limits":{"memory":"1Gi"}}' --set-json 'proxy.resources={"limits":{"memory":"1Gi"}}' \
+		> "$$d/custom.yaml"; \
+	python3 hack/check-chart.py "$$d/kustomize.yaml" "$$d/default.yaml" "$$d/custom.yaml" $(CHART_APP_VERSION)
 
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
@@ -347,7 +371,7 @@ $(ISTIOCTL): $(LOCALBIN)
 	sha256sum -c "$$f.sha256"; tar -xzf "$$f"; rm -f "$$f" "$$f.sha256"
 
 .PHONY: helm
-helm: $(HELM) ## Download helm (test-gateway GATEWAY=agentgateway only) locally if necessary, checking its published checksum.
+helm: $(HELM) ## Download helm (chart-check, test-gateway GATEWAY=agentgateway) locally if necessary, checking its published checksum.
 $(HELM): $(LOCALBIN)
 	@set -e; f=helm-$(HELM_VERSION)-linux-amd64.tar.gz; d=$(LOCALBIN)/helm-$(HELM_VERSION)-unpack; \
 	cd $(LOCALBIN); curl -fsSL -o "$$f" "https://get.helm.sh/$$f"; curl -fsSL -o "$$f.sha256sum" "https://get.helm.sh/$$f.sha256sum"; \
