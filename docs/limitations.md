@@ -59,7 +59,7 @@ What Amphora does not do, or does only partly, today.
   on another, a model can be placed on the free GPU and cold-created there instead of taking the pool pod.
 - **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
   network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there. The
-  attempts after a failure wait 10s and then 20s, so an outage that ends within that time does not pause
+  attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause
   the deployment; a longer one makes three failures in a row and pauses its promotion until it is approved
   (`amphora.amphora.sh/approve-promotion`).
 - **Transport to model pods is plaintext unless the TLS sidecar is enabled** (it is opt-in and
