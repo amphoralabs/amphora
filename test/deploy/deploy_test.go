@@ -88,12 +88,23 @@ func helmInstall() {
 	Expect(err).NotTo(HaveOccurred(), out)
 }
 
+// upgradeFrom, when DEPLOY_UPGRADE_FROM=v0.1.0-alpha.12, makes the suite
+// install that published release first (its manifests from GitHub at the tag,
+// its images from ghcr.io), serve a model on it, and then upgrade it to this
+// checkout under traffic before the remaining checks run.
+var upgradeFrom = os.Getenv("DEPLOY_UPGRADE_FROM")
+
+// publishedRefs returns the manager, proxy and sidecar images of a release.
+func publishedRefs(tag string) (manager, proxy, podtls string) {
+	return publishedRegistry + "/amphora:" + tag,
+		publishedRegistry + "/amphora-proxy:" + tag,
+		publishedRegistry + "/amphora-podtls:" + tag
+}
+
 // imageRefs returns the manager, proxy and sidecar images under test.
 func imageRefs() (manager, proxy, podtls string) {
 	if releaseTag != "" {
-		return publishedRegistry + "/amphora:" + releaseTag,
-			publishedRegistry + "/amphora-proxy:" + releaseTag,
-			publishedRegistry + "/amphora-podtls:" + releaseTag
+		return publishedRefs(releaseTag)
 	}
 	return "amphora-manager:deploy", "amphora-proxy:deploy", "amphora-podtls:deploy"
 }
@@ -166,17 +177,34 @@ func curlPod(name, ns string, args ...string) (string, error) {
 }
 
 // overlay renders config/samples/podtls (what an installer would apply) with
-// the locally built images substituted, and returns the YAML.
+// the images under test substituted, and returns the YAML.
 func overlay() string {
+	GinkgoHelper()
+	manager, proxy, podtls := imageRefs()
+	return overlayOf("", manager, proxy, podtls)
+}
+
+// releaseOverlay renders config/samples/podtls of a published release, as
+// docs/install.md tells users to, with that release's images.
+func releaseOverlay(tag string) string {
+	GinkgoHelper()
+	manager, proxy, podtls := publishedRefs(tag)
+	return overlayOf("https://github.com/amphoralabs/amphora//config/samples/podtls?ref="+tag, manager, proxy, podtls)
+}
+
+// overlayOf renders base (this checkout's config/samples/podtls when empty)
+// with the given images.
+func overlayOf(base, managerRef, proxyRef, podtlsRef string) string {
 	GinkgoHelper()
 	// kustomize rejects absolute paths in resources, so the overlay is created
 	// inside the repo tree and refers to the shipped config relatively.
 	dir, err := os.MkdirTemp(".", "overlay-")
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { _ = os.RemoveAll(dir) })
-	rel, err := filepath.Rel(dir, filepath.Join(repoRoot, "config", "samples", "podtls"))
-	Expect(err).NotTo(HaveOccurred())
-	managerRef, proxyRef, podtlsRef := imageRefs()
+	if base == "" {
+		base, err = filepath.Rel(dir, filepath.Join(repoRoot, "config", "samples", "podtls"))
+		Expect(err).NotTo(HaveOccurred())
+	}
 	managerName, managerTag := splitRef(managerRef)
 	proxyName, proxyTag := splitRef(proxyRef)
 	kustomization := fmt.Sprintf(`resources:
@@ -195,7 +223,7 @@ patches:
     - op: add
       path: /spec/template/spec/containers/0/args/-
       value: --pod-tls-sidecar-image=%s
-`, rel, managerName, managerTag, proxyName, proxyTag, podtlsRef)
+`, base, managerName, managerTag, proxyName, proxyTag, podtlsRef)
 	Expect(os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(kustomization), 0o600)).To(Succeed())
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
@@ -230,6 +258,51 @@ func uninstallHelm() string {
 	return regexp.MustCompile(`(?m)^helm `).ReplaceAllString(m[1], `"$$HELM" `)
 }
 
+// startTraffic runs a pod that sends a request for the test model through the
+// proxy Service every 200ms, and returns once one has succeeded. The returned
+// function stops it and returns every status code (000: no response) and the
+// count of each one that is not 200. At least 50 requests must have been sent.
+func startTraffic(name string) func() (codes []string, failed map[string]int) {
+	GinkgoHelper()
+	loop := fmt.Sprintf(`while [ ! -f /tmp/stop ]; do curl -s -o /dev/null -m 5 -w '%%{http_code}\n' `+
+		`-H 'X-Amphora-Model: %s/%s' http://amphora-proxy.amphora-system.svc:8080/; sleep 0.2; done`,
+		tenantNS, modelName)
+	kubectl("run", name, "-n", "default", "--restart=Never", "--image=curlimages/curl:8.10.1",
+		"--command", "--", "sh", "-c", loop)
+	DeferCleanup(func() { _, _ = kubectlTry("delete", "pod", name, "-n", "default", "--now") })
+	Eventually(func() string {
+		out, _ := kubectlTry("logs", name, "-n", "default")
+		return out
+	}, 2*time.Minute, 2*time.Second).Should(ContainSubstring("200"), "no request succeeded at the start")
+	return func() ([]string, map[string]int) {
+		GinkgoHelper()
+		kubectl("exec", name, "-n", "default", "--", "touch", "/tmp/stop")
+		Eventually(func() string { return jsonpath("pod", name, "default", "{.status.phase}") },
+			time.Minute, time.Second).Should(Equal("Succeeded"))
+		codes := strings.Fields(kubectl("logs", name, "-n", "default"))
+		failed := map[string]int{}
+		for _, c := range codes {
+			if c != "200" {
+				failed[c]++
+			}
+		}
+		Expect(len(codes)).To(BeNumerically(">", 50), "too few requests to judge")
+		return codes, failed
+	}
+}
+
+// modelEventReasons returns the reasons of the Events on the test model, or
+// "" when kubectl fails.
+func modelEventReasons() string {
+	out, err := kubectlTry("get", "events", "-n", tenantNS,
+		"--field-selector", "involvedObject.kind=ModelDeployment,involvedObject.name="+modelName,
+		"-o", "jsonpath={.items[*].reason}")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 // bash runs script with errexit and pipefail, failing the spec on error.
 func bash(script string) string {
 	GinkgoHelper()
@@ -245,6 +318,9 @@ var _ = BeforeSuite(func() {
 	ctxName, err := run("kubectl", "config", "current-context")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(ctxName).To(Equal("kind-"+cluster), "refusing to run against context %q", ctxName)
+
+	Expect(upgradeFrom == "" || (releaseTag == "" && !withHelm)).To(BeTrue(),
+		"DEPLOY_UPGRADE_FROM upgrades to this checkout with kustomize: not with DEPLOY_RELEASE_TAG or INSTALL=helm")
 
 	kind := os.Getenv("KIND")
 	if kind == "" {
@@ -291,10 +367,18 @@ var _ = Describe("amphora installed from the shipped manifests with a real cert-
 		kubectl("apply", "-f", certManagerManifest)
 		kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "cert-manager", "--timeout=300s")
 
-		if withHelm {
+		wantManager, wantProxy, _ := imageRefs()
+		switch {
+		case upgradeFrom != "":
+			By("amphora " + upgradeFrom + ", from its published manifests and images (upgraded later)")
+			manifest := releaseOverlay(upgradeFrom)
+			Eventually(func() error { return applyStdin(manifest) }, 120*time.Second, 5*time.Second).
+				Should(Succeed(), "applying the release's manifests")
+			wantManager, wantProxy, _ = publishedRefs(upgradeFrom)
+		case withHelm:
 			By("amphora, installed with the Helm chart")
 			helmInstall()
-		} else {
+		default:
 			By("amphora, rendered from config/samples/podtls")
 			manifest := overlay()
 			// CRDs and the resources that use them are in one document set; the
@@ -309,7 +393,6 @@ var _ = Describe("amphora installed from the shipped manifests with a real cert-
 		kubectl("wait", "--for=condition=Available", "deployment/amphora-proxy", "-n", systemNS, "--timeout=300s")
 
 		By("the cluster is running the images we meant to test")
-		wantManager, wantProxy, _ := imageRefs()
 		Expect(jsonpath("deployment", "amphora-controller-manager", systemNS,
 			"{.spec.template.spec.containers[0].image}")).To(Equal(wantManager))
 		Expect(jsonpath("deployment", "amphora-proxy", systemNS,
@@ -367,16 +450,11 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		endpoint := jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")
 		Expect(endpoint).To(MatchRegexp(`^https://[0-9.]+:8443$`))
 
-		By("the promotion shows as a Kubernetes Event on the ModelDeployment")
-		Eventually(func() string {
-			out, err := kubectlTry("get", "events", "-n", tenantNS,
-				"--field-selector", "involvedObject.kind=ModelDeployment,involvedObject.name="+modelName,
-				"-o", "jsonpath={.items[*].reason}")
-			if err != nil {
-				return ""
-			}
-			return out
-		}, 30*time.Second, 2*time.Second).Should(ContainSubstring("Promoted"))
+		if upgradeFrom == "" { // an older release may not emit Events; checked after the upgrade instead
+			By("the promotion shows as a Kubernetes Event on the ModelDeployment")
+			Eventually(func() string { return modelEventReasons() }, 30*time.Second, 2*time.Second).
+				Should(ContainSubstring("Promoted"))
+		}
 
 		By("and a request through the shipped proxy Service reaches it")
 		out, err := curlPod("deploy-curl", "default", "-sS", "-m", "30",
@@ -384,6 +462,67 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 			"http://amphora-proxy.amphora-system.svc:8080/")
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(out).To(ContainSubstring("model=" + modelName))
+	})
+
+	It("upgrades to this checkout while the model keeps serving every request", func() {
+		if upgradeFrom == "" {
+			Skip("only with DEPLOY_UPGRADE_FROM")
+		}
+		pod := jsonpath("modeldeployment", modelName, tenantNS, "{.status.activePod}")
+		uid := jsonpath("pod", pod, tenantNS, "{.metadata.uid}")
+		endpoint := jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")
+		Expect(uid).NotTo(BeEmpty())
+
+		// A release whose proxy is still probed on /healthz stops at once: while
+		// its pods are replaced, a few new connections can reach one that has
+		// stopped listening. Those (curl's 000, no response) are allowed for it; an HTTP error
+		// never is. The restart spec below holds the current proxy to zero.
+		oldStopsAtOnce := jsonpath("deployment", "amphora-proxy", systemNS,
+			"{.spec.template.spec.containers[0].readinessProbe.httpGet.path}") == "/healthz"
+
+		By("requests through the proxy every 200ms, before, during and after the upgrade")
+		stopTraffic := startTraffic("upgrade-traffic")
+
+		By("applying this checkout's manifests and images over " + upgradeFrom)
+		manifest := overlay()
+		Eventually(func() error { return applyStdin(manifest) }, 120*time.Second, 5*time.Second).
+			Should(Succeed(), "applying this checkout's manifests")
+		for _, d := range []string{"amphora-controller-manager", "amphora-proxy"} {
+			kubectl("rollout", "status", "deployment/"+d, "-n", systemNS, "--timeout=5m")
+		}
+		wantManager, wantProxy, _ := imageRefs()
+		Expect(jsonpath("deployment", "amphora-controller-manager", systemNS,
+			"{.spec.template.spec.containers[0].image}")).To(Equal(wantManager))
+		Expect(jsonpath("deployment", "amphora-proxy", systemNS,
+			"{.spec.template.spec.containers[0].image}")).To(Equal(wantProxy))
+		time.Sleep(15 * time.Second) // keep sending through the settled, upgraded proxies
+
+		By("every request succeeded")
+		codes, failed := stopTraffic()
+		refused := failed["000"]
+		if oldStopsAtOnce {
+			delete(failed, "000")
+			_, _ = fmt.Fprintf(GinkgoWriter, "%d of %d requests got no response from %s proxies stopping\n",
+				refused, len(codes), upgradeFrom)
+		}
+		Expect(failed).To(BeEmpty(), "of %d requests during the upgrade, these status codes failed", len(codes))
+
+		By("the model pod was neither restarted nor replaced, and is still served at the same endpoint")
+		Expect(jsonpath("modeldeployment", modelName, tenantNS, "{.status.activePod}")).To(Equal(pod))
+		Expect(jsonpath("pod", pod, tenantNS, "{.metadata.uid}")).To(Equal(uid))
+		Expect(jsonpath("pod", pod, tenantNS, "{.status.containerStatuses[*].restartCount}")).
+			To(MatchRegexp(`^[0 ]+$`))
+		Expect(jsonpath("modeldeployment", modelName, tenantNS, "{.status.phase}")).To(Equal("Serving"))
+		Expect(jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")).To(Equal(endpoint))
+	})
+
+	It("restarts the proxy under traffic without failing a request", func() {
+		stopTraffic := startTraffic("restart-traffic")
+		kubectl("rollout", "restart", "deployment/amphora-proxy", "-n", systemNS)
+		kubectl("rollout", "status", "deployment/amphora-proxy", "-n", systemNS, "--timeout=5m")
+		time.Sleep(10 * time.Second) // let the stopped pods finish their shutdown delay
+		codes, failed := stopTraffic()
+		Expect(failed).To(BeEmpty(), "of %d requests during the restart, these status codes failed", len(codes))
 	})
 
 	It("runs two replicas of the manager and proxy, and keeps reconciling when the leader's pod is deleted", func() {
@@ -423,6 +562,8 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 			return uid != "" && uid != oldUID &&
 				jsonpath("modeldeployment", modelName, tenantNS, "{.status.phase}") == "Serving"
 		}, 4*time.Minute, 3*time.Second).Should(BeTrue(), "the deployment was not served again under the new leader")
+		Eventually(func() string { return modelEventReasons() }, 30*time.Second, 2*time.Second).
+			Should(ContainSubstring("Promoted"), "the new leader's promotion has no Event")
 
 		By("and requests reach it through the proxy")
 		Eventually(func() string {

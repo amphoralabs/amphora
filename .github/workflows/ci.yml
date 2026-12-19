@@ -165,6 +165,23 @@ jobs:
       - name: deploy
         run: make test-deploy
 
+  upgrade:
+    # The install test starting from the latest release: upgrades it to this change under traffic.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the release tags, to find the one to upgrade from
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: upgrade from the latest release
+        run: make test-upgrade
+
   deploy-helm:
     # The same install test, installing and uninstalling with the Helm chart (charts/amphora).
     needs: changes

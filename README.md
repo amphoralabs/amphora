@@ -150,6 +150,7 @@ make test-e2e         # builds the images and runs the full path on a throwaway 
 make lint             # golangci-lint (the version CI uses)
 make shellcheck       # every shell script
 make test-deploy      # installs the shipped manifests with a real cert-manager
+make test-upgrade     # installs the latest release, then upgrades it to this checkout while requests flow
 make test-gateway     # installs gateway mode with a real cert-manager and Istio, or agentgateway with GATEWAY=agentgateway, and sends requests through it
 make test-objectlock  # audit store tests against a throwaway MinIO server
 make chart-check      # the Helm chart (charts/amphora) is current and installs what config/samples/podtls does

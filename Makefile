@@ -155,8 +155,19 @@ test-deploy: kind kustomize $(if $(filter helm,$(INSTALL)),helm)
 	$(KIND) create cluster --name $(DEPLOY_CLUSTER) --kubeconfig $(DEPLOY_KUBECONFIG) --wait 120s
 	rc=0; \
 	KUBECONFIG=$(DEPLOY_KUBECONFIG) DEPLOY_KIND_CLUSTER=$(DEPLOY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
+		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) DEPLOY_UPGRADE_FROM=$(DEPLOY_UPGRADE_FROM) go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
+
+# The install test, starting from the latest release before this checkout (UPGRADE_FROM, default: the
+# newest tag reachable from HEAD): installs that release's published manifests and images, serves a
+# model, then upgrades to this checkout while requests flow through the proxy, and checks that none
+# failed and the model pod was not restarted. Needs the tags (git fetch --tags) and network access.
+UPGRADE_FROM ?= $(shell git describe --tags --abbrev=0 2>/dev/null)
+.PHONY: test-upgrade
+test-upgrade:
+	@test -n "$(UPGRADE_FROM)" || { echo "no release tag found: git fetch --tags, or set UPGRADE_FROM"; exit 1; }
+	$(MAKE) test-deploy DEPLOY_CLUSTER=amphora-upgrade DEPLOY_KUBECONFIG=$(LOCALBIN)/upgrade-kubeconfig \
+		DEPLOY_UPGRADE_FROM=$(UPGRADE_FROM)
 
 # Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
 # config/gateway/$(GATEWAY)) onto a throwaway kind cluster with a real cert-manager and an inference
