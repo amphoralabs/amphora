@@ -1,9 +1,9 @@
 # Install
 
 > Early development, not production-ready. This is the path `make test-deploy` exercises on a
-> single-node kind cluster with a stub model, and that `test/gpu/` installs on a single-node k3s cluster
-> with vLLM and one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG). It has not been run on a
-> multi-node cluster.
+> single-node kind cluster with a stub model, and that `test/gpu/` installs on a k3s cluster with vLLM:
+> one node with one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG), or two nodes with one L4
+> each. It has not been run on larger clusters.
 
 To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). To remove it again:
 [uninstall](uninstall.md).

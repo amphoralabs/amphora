@@ -9,7 +9,7 @@ machine.
 | | Validated | Not validated |
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
-| Cluster | single-node k3s | multi-node clusters, managed Kubernetes, OpenShift |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 each) | three or more nodes, managed Kubernetes, OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate | other servers (TGI, SGLang, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
@@ -169,6 +169,29 @@ did not have to re-open a port-forward.
 Timings (single runs, image already on the node): new serving pod to `Serving` 47-56 s, pause-pool pod
 after the image swap 99 s, release switch 48 s, key-signed model files 49 s, certificate-signed model
 files 46 s, node back in its allowed region 47 s, gated vLLM Deployment to ready 54 s.
+
+## Two-node run (2026-12-19)
+
+| Component | Version |
+|---|---|
+| Machines | two AWS `g6.xlarge` (1x NVIDIA L4 24 GB, 4 vCPUs each), `eu-central-1`, one k3s server and one k3s agent |
+| OS, Kubernetes, GPU Operator, vLLM, model, cert-manager, audit store | as in the [certificate run](#l4-run-with-certificate-signed-model-files-2026-12-17) (driver 595.91.07) |
+| Amphora | `9edea96` (`main` at [#153](https://github.com/amphoralabs/amphora/pull/153) plus the setup fix [#154](https://github.com/amphoralabs/amphora/pull/154)), images built from that commit |
+
+Each L4 was time-sliced into 4 shares. `c01`-`c10` and `c15` passed as on one machine, and so did the
+two-node checks:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c16_nodes_spread` | PASS | Two `SingleTenant` models, each given a GPU of its own, ran on different nodes and both answered through the proxy. |
+| `c17_node_loss` | PASS | The k3s agent on the node serving one of them was stopped and its Node deleted; the model was placed on the other node and answered through the proxy. The node then joined again. |
+| `c18_nodes_residency` | PASS | A model allowed only in a second region ran on the node labelled with that region; after the two nodes' regions were swapped it served on the other node. |
+
+Timings (single runs, image already on the nodes): new serving pod to `Serving` 49-53 s; a model on a
+lost node `Serving` on the other node 94 s after the Node was deleted; the residency move 48 s.
+
+The first attempt stopped in setup: the script labelled the k3s node before it had registered
+([#154](https://github.com/amphoralabs/amphora/pull/154)).
 
 ## Rerunning it
 
