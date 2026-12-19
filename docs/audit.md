@@ -21,7 +21,8 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
   `amphora_proxy_audit_unrecorded_requests_total`; `amphora_proxy_audit_degraded` is `1` while
   requests cannot be recorded.
 - **Controller:** every phase change of a deployment with its reason, image signature passes, model
-  file verification passes (with the files' digest and who signed them) and refusals (a promotion also
+  file verification passes (with the files' digest, who signed them and, when the operator allows
+  remote code, how many Python files the folder held) and refusals (a promotion also
   names the verified model files' digest),
   release decisions (a new version that failed, each change of its share of traffic during a rollout)
   and promotion approvals. A **promotion to `Serving` is written and confirmed before traffic may reach
