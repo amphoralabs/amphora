@@ -71,11 +71,10 @@ replaced during an upgrade from those releases a few requests can get no respons
 The resources are `amphora.amphora.sh/v1beta1`. `v1alpha1` has the same fields and is still served, so
 existing manifests and objects keep working, but the API server returns a deprecation warning for it:
 change `apiVersion` in your manifests to `v1beta1`. Objects created as `v1alpha1` are read back as
-`v1beta1` with nothing to migrate. `v1alpha1` stays served for at least two more releases; the release
-notes will say before it is removed. The validating webhooks moved to new paths with this change, so
+`v1beta1` with nothing to migrate. The validating webhooks moved to new paths with this change, so
 while the manager pods are replaced during an upgrade from v0.1.0-alpha.12 or earlier, creating or
-changing a `ModelDeployment` or `PausePool` can be refused for a few seconds (the webhooks fail
-closed); running models are not affected.
+changing a `ModelDeployment` or `PausePool` can be refused (the webhooks fail closed); running models
+are not affected.
 
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
 in `ContainerCreating` until it exists (first command). The network policies apply either way:

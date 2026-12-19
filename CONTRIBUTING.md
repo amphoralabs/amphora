@@ -1,7 +1,7 @@
 # Contributing to Amphora
 
 Thanks for your interest in contributing. Amphora is early-stage; expect rapid
-iteration and breaking changes until the API reaches `v1`.
+iteration and breaking changes.
 
 ## Getting Started
 
