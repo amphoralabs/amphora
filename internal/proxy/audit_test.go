@@ -31,7 +31,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 const auditModel = "team-a/llm"

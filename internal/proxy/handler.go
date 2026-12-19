@@ -28,7 +28,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/ramin-fazli/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/controller"
 )
 
 // Route-path labels and messages used more than once.

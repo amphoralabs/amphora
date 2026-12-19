@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/modelverify"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 const (

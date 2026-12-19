@@ -33,8 +33,8 @@ import (
 	"strings"
 	"time"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
-	"github.com/ramin-fazli/amphora/internal/audit"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 // The checker contract (version CheckerAPIVersion). A checker is an HTTP

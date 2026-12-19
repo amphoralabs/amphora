@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
 )
 
 // The no-capacity error is shown on the deployment's status, so it must say

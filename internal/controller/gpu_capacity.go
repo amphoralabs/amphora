@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	"github.com/ramin-fazli/amphora/internal/scheduler"
+	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
 const (

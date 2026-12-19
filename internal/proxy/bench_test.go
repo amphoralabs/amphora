@@ -29,9 +29,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
-	"github.com/ramin-fazli/amphora/internal/controller"
-	"github.com/ramin-fazli/amphora/internal/testpki"
+	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/controller"
+	"github.com/amphoralabs/amphora/internal/testpki"
 )
 
 // Warm-path routing overhead against the p99 < 15ms target for proxy

@@ -1,4 +1,4 @@
-module github.com/ramin-fazli/amphora
+module github.com/amphoralabs/amphora
 
 go 1.26.12
 

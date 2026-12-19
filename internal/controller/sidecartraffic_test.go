@@ -31,8 +31,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/ramin-fazli/amphora/internal/podtls"
-	"github.com/ramin-fazli/amphora/internal/testpki"
+	"github.com/amphoralabs/amphora/internal/podtls"
+	"github.com/amphoralabs/amphora/internal/testpki"
 )
 
 func TestSidecarTrafficReader(t *testing.T) {

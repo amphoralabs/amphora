@@ -22,7 +22,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/ramin-fazli/amphora/internal/modelverify"
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 func TestVerificationStepTrust(t *testing.T) {

@@ -49,7 +49,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/ramin-fazli/amphora/internal/modelverify"
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 const (

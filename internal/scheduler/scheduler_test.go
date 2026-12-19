@@ -24,7 +24,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
 )
 
 const (

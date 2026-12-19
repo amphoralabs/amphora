@@ -30,7 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
 )
 
 const (

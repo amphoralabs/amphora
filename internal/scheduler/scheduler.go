@@ -35,7 +35,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
-	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
+	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
 )
 
 // PackingMode is the GPU-sharing mechanism a placement was assigned.

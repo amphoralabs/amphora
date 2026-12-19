@@ -22,7 +22,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/ramin-fazli/amphora/internal/scheduler"
+	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
 // FuzzRemoteCodeSetting checks that a remote-code flag at the end of a

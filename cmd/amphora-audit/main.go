@@ -42,7 +42,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ramin-fazli/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 const (

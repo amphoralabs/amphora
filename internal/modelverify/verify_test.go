@@ -27,7 +27,7 @@ import (
 	"strings"
 	"testing"
 
-	ms "github.com/ramin-fazli/amphora/internal/modelverify/modelsigntest"
+	ms "github.com/amphoralabs/amphora/internal/modelverify/modelsigntest"
 )
 
 const (
