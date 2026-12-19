@@ -50,7 +50,8 @@ exits on a flag it does not know, so new serving pods would not start.
 in `amphora-system` to become Available.
 
 With Helm instead: the chart in `charts/amphora` installs the same objects as `config/samples/podtls`
-(its [README](../charts/amphora/README.md) lists the values). Each release publishes it to ghcr.io:
+(its [README](../charts/amphora/README.md) lists the values; it is also listed on
+[Artifact Hub](https://artifacthub.io/packages/helm/amphora/amphora)). Each release publishes it to ghcr.io:
 `helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.13 -n amphora-system --create-namespace`.
 
 Both run two replicas, spread across nodes where the cluster has more than one, each with a
