@@ -1,5 +1,5 @@
 # Build the model-file signature verifier, run as an init container before model servers
-FROM golang:1.26.12 AS builder
+FROM golang:1.26.12@sha256:b389319712b35c8e40ee49250690de4f8b586303b7e0267783a32352f12af71c AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -13,7 +13,7 @@ COPY internal/modelverify/ internal/modelverify/
 
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o modelverify ./cmd/modelverify
 
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=builder /workspace/modelverify .
 USER 65532:65532

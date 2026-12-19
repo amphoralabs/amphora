@@ -47,16 +47,16 @@ jobs:
       PUBLISH: ${{ github.event_name == 'push' }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || 'dry-run' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
 
       - name: Log in to GitHub Container Registry
         if: env.PUBLISH == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -66,7 +66,7 @@ jobs:
       # pushing, so the build and the SBOM step are still exercised.
       - name: Build image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ${{ matrix.dockerfile }}
@@ -84,7 +84,7 @@ jobs:
 
       - name: Install cosign
         if: env.PUBLISH == 'true'
-        uses: sigstore/cosign-installer@v3
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
 
       - name: Sign image (keyless, OIDC)
         if: env.PUBLISH == 'true'
@@ -105,7 +105,7 @@ jobs:
       # on the repository.
       - name: Attest build provenance
         if: env.PUBLISH == 'true'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
@@ -123,7 +123,7 @@ jobs:
             --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref "${GITHUB_REF}"
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           # We attach the SBOM ourselves below under a stable per-component
           # name; the action would otherwise upload a second copy.
@@ -134,7 +134,7 @@ jobs:
 
       - name: Attach SBOM to release
         if: env.PUBLISH == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: sbom-${{ matrix.component }}.cyclonedx.json
           # Every leg updates the same release; generating notes in each one
@@ -158,10 +158,10 @@ jobs:
       PUBLISH: ${{ github.event_name == 'push' }}
       VERSION: ${{ github.event_name == 'push' && github.ref_name || 'dry-run' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
 
@@ -177,7 +177,7 @@ jobs:
           cat "dist/amphora-audit_${VERSION}_checksums.txt"
 
       - name: Generate SBOM
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           upload-release-assets: false
           file: dist/amphora-audit_${{ env.VERSION }}_linux_amd64
@@ -186,7 +186,7 @@ jobs:
 
       - name: Install cosign
         if: env.PUBLISH == 'true'
-        uses: sigstore/cosign-installer@v4.1.4
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign checksums (keyless, OIDC)
         if: env.PUBLISH == 'true'
@@ -208,7 +208,7 @@ jobs:
       # SLSA build provenance for every binary listed in the checksums file.
       - name: Attest build provenance
         if: env.PUBLISH == 'true'
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: dist/amphora-audit_${{ env.VERSION }}_checksums.txt
 
@@ -226,7 +226,7 @@ jobs:
 
       - name: Attach to release
         if: env.PUBLISH == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
           generate_release_notes: false
@@ -245,8 +245,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
           cache: true

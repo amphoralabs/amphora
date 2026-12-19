@@ -1,5 +1,5 @@
 # Build the proxy binary
-FROM golang:1.26.12 AS builder
+FROM golang:1.26.12@sha256:b389319712b35c8e40ee49250690de4f8b586303b7e0267783a32352f12af71c AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o pr
 
 # Use distroless as minimal base image to package the proxy binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 WORKDIR /
 COPY --from=builder /workspace/proxy .
 USER 65532:65532

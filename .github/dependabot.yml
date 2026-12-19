@@ -1,0 +1,36 @@
+# Weekly update PRs for Go modules, the GitHub Actions the workflows pin by
+# commit hash, and the base images the Dockerfiles pin by digest. Minor and patch
+# updates arrive grouped, one PR per ecosystem; major updates come one by one.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      go-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directories: [/, /test/e2e/stubmodel]
+    schedule:
+      interval: weekly
+    labels: [dependencies]
+    groups:
+      base-images:
+        update-types: [minor, patch, digest]
+    ignore:
+      # The builder image follows the Go version in go.mod; only take its patch
+      # releases and digest refreshes here.
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
