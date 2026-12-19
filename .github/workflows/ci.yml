@@ -203,8 +203,10 @@ jobs:
     # with a real cert-manager and the inference gateway (all fetched from the network) and sends
     # requests through the gateway: the access check, the serving labels and a gradual rollout
     # with a rollback.
+    # The steps, not the job, are skipped when no code changed: a skipped matrix job reports one
+    # unexpanded name, so the required "gateway (istio)" and "gateway (agentgateway)" checks would
+    # never report on a docs-only change.
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -214,9 +216,12 @@ jobs:
     name: gateway (${{ matrix.gateway }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: needs.changes.outputs.code == 'true'
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        if: needs.changes.outputs.code == 'true'
         with:
           go-version-file: go.mod
           cache: true
       - name: gateway
+        if: needs.changes.outputs.code == 'true'
         run: make test-gateway GATEWAY=${{ matrix.gateway }}
