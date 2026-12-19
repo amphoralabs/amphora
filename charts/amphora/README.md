@@ -6,9 +6,16 @@ overlay by `make chart`, and CI (`make chart-check`) fails if the chart installs
 
 Needs cert-manager in the `cert-manager` namespace, as the kustomize install does.
 
+Each release publishes the chart to ghcr.io, signed like the images
+([verifying a release](../../docs/install.md#verifying-a-release)):
+
 ```bash
-helm install amphora ./charts/amphora -n amphora-system --create-namespace
+helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.13 \
+  -n amphora-system --create-namespace
 ```
+
+From a checkout, `helm install amphora ./charts/amphora -n amphora-system --create-namespace` installs the
+same chart.
 
 ## Values
 

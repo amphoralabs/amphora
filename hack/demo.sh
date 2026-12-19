@@ -14,7 +14,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLUSTER="${DEMO_CLUSTER:-amphora-demo}"
 export KUBECONFIG="${DEMO_KUBECONFIG:-$ROOT/bin/demo-kubeconfig}"
-TAG="${DEMO_TAG:-v0.1.0-alpha.12}"
+TAG="${DEMO_TAG:-v0.1.0-alpha.13}"
 REGISTRY="${DEMO_REGISTRY:-ghcr.io/amphoralabs}"
 CERT_MANAGER="${DEMO_CERT_MANAGER:-v1.21.2}"
 KIND="${KIND:-kind}"
