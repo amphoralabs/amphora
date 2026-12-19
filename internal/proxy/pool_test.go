@@ -82,7 +82,7 @@ func hammer(t *testing.T, c *http.Client, url string, conc, total int) {
 // on the order of the concurrency, far below the request count.
 func TestUpstreamConnectionsAreReused(t *testing.T) {
 	// churnFactor bounds new connections at concurrency*churnFactor. Under CI
-	// load a few pooled connections close and reopen, so the bound leaves room
+	// load a few pooled connections can close and reopen, so the bound leaves room
 	// for that while staying well below the churn the regression produced.
 	const (
 		total       = 3200
