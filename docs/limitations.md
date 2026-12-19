@@ -55,8 +55,6 @@ What Amphora does not do, or does only partly, today.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
-- **Placement does not prefer an idle pool pod.** With an idle pause-pool pod on one node and a free GPU
-  on another, a model can be placed on the free GPU and cold-created there instead of taking the pool pod.
 - **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
   network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there. The
   attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause

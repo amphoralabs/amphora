@@ -29,6 +29,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -133,6 +134,11 @@ type PlacementRequest struct {
 	// workload, so SingleTenant exclusivity and MaxColocatedModels count
 	// them once. They still need room for both. Empty means Model.
 	Group string
+	// PreferredNodes are chosen before any other node that fits, for
+	// example the nodes with an idle pause-pool pod this model could take
+	// instead of cold-creating one. Every placement rule still applies to
+	// them; another node is chosen only when none of them fits.
+	PreferredNodes []string
 }
 
 func (r PlacementRequest) group() string {
@@ -507,7 +513,7 @@ func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*n
 		if n.freeVRAMMB() < req.VRAMMB {
 			continue
 		}
-		if best == nil || n.freeVRAMMB() < best.freeVRAMMB() {
+		if best == nil || betterFit(n, best, req.PreferredNodes) {
 			best = n
 		}
 	}
@@ -515,6 +521,16 @@ func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*n
 		return nil, fmt.Errorf("%w: %s", ErrNoCapacity, s.explainNoFitLocked(req, mode))
 	}
 	return best, nil
+}
+
+// betterFit reports whether n is a better choice than best: a preferred node
+// beats one that is not, then the tighter fit (less free VRAM) wins.
+func betterFit(n, best *nodeState, preferred []string) bool {
+	nPref, bestPref := slices.Contains(preferred, n.spec.ID), slices.Contains(preferred, best.spec.ID)
+	if nPref != bestPref {
+		return nPref
+	}
+	return n.freeVRAMMB() < best.freeVRAMMB()
 }
 
 // explainNoFitLocked says, in plain words, why no node can take req: for each

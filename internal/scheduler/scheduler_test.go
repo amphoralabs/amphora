@@ -202,17 +202,74 @@ func TestPlaceEnforcesVRAMCapacity(t *testing.T) {
 	}
 }
 
+// Node and model names shared by the best-fit and preference tests.
+const (
+	roomyNode  = "roomy"
+	tightNode  = "tight"
+	takenNode  = "taken"
+	otherModel = "other"
+)
+
 func TestPlaceBestFitPacksDenserNodeFirst(t *testing.T) {
 	s := newTestScheduler(t)
-	mustRegisterNode(t, s, NodeSpec{ID: "roomy", TotalVRAMMB: 80_000, MIGCapable: true})
-	mustRegisterNode(t, s, NodeSpec{ID: "tight", TotalVRAMMB: 12_000, MIGCapable: true})
+	mustRegisterNode(t, s, NodeSpec{ID: roomyNode, TotalVRAMMB: 80_000, MIGCapable: true})
+	mustRegisterNode(t, s, NodeSpec{ID: tightNode, TotalVRAMMB: 12_000, MIGCapable: true})
 
 	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, VRAMMB: 10_000, RequestedMode: PackingModeMIG})
 	if err != nil {
 		t.Fatalf("Place() = %v, want nil", err)
 	}
-	if p.NodeID != "tight" {
-		t.Errorf("NodeID = %q, want %q (best-fit should prefer the node with least remaining free VRAM that still fits)", p.NodeID, "tight")
+	if p.NodeID != tightNode {
+		t.Errorf("NodeID = %q, want %q (best-fit should prefer the node with least remaining free VRAM that still fits)", p.NodeID, tightNode)
+	}
+}
+
+func TestPlacePrefersPreferredNodes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		preferred []string
+		regions   []string
+		want      string
+	}{
+		{name: "no preference: best fit", want: tightNode},
+		{name: "preferred node beats a tighter fit", preferred: []string{roomyNode}, want: roomyNode},
+		{name: "best fit among preferred nodes", preferred: []string{roomyNode, tightNode}, want: tightNode},
+		{name: "unknown preferred node is ignored", preferred: []string{"gone"}, want: tightNode},
+		{name: "preferred node outside the allowed regions is not chosen", preferred: []string{roomyNode},
+			regions: []string{"eu"}, want: tightNode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newTestScheduler(t)
+			mustRegisterNode(t, s, NodeSpec{ID: roomyNode, TotalVRAMMB: 80_000, MIGCapable: true, Region: "us"})
+			mustRegisterNode(t, s, NodeSpec{ID: tightNode, TotalVRAMMB: 12_000, MIGCapable: true, Region: "eu"})
+
+			p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant,
+				VRAMMB: 10_000, RequestedMode: PackingModeMIG, PreferredNodes: tc.preferred, AllowedRegions: tc.regions})
+			if err != nil {
+				t.Fatalf("Place() = %v, want nil", err)
+			}
+			if p.NodeID != tc.want {
+				t.Errorf("NodeID = %q, want %q", p.NodeID, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlacePreferredNodeStillFollowsTenancy(t *testing.T) {
+	s := newTestScheduler(t)
+	mustRegisterNode(t, s, NodeSpec{ID: takenNode, TotalVRAMMB: 80_000, MIGCapable: true})
+	mustRegisterNode(t, s, NodeSpec{ID: "free", TotalVRAMMB: 80_000, MIGCapable: true})
+	if _, err := s.Place(PlacementRequest{Model: otherModel, TenancyClass: amphorav1beta1.TenancySingleTenant,
+		VRAMMB: 10_000, PreferredNodes: []string{takenNode}}); err != nil {
+		t.Fatalf("Place(other) = %v, want nil", err)
+	}
+	p, err := s.Place(PlacementRequest{Model: "m1", TenancyClass: amphorav1beta1.TenancySingleTenant,
+		VRAMMB: 10_000, PreferredNodes: []string{takenNode}})
+	if err != nil {
+		t.Fatalf("Place(m1) = %v, want nil", err)
+	}
+	if p.NodeID != "free" {
+		t.Errorf("NodeID = %q, want %q: a SingleTenant model must not join another one's node because it is preferred", p.NodeID, "free")
 	}
 }
 
