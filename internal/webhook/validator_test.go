@@ -64,6 +64,7 @@ func TestModelDeploymentValidation(t *testing.T) {
 		{"trusted with timeslice is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: gpuTimeSlice}), ""},
 		{"single tenant with timeslice is admitted (always a whole GPU)", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
 		{"regulated with timeslice violates the matrix", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = gpuTimeSlice }), errMatrix},
+		{"MIG profile too large to size is refused", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "1g.9007199254740993gb"}), errGPUFraction},
 		{"timeslice is case-sensitive", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "TimeSlice"}), errGPUFraction},
 		{"unknown tenancy class is reported once", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice}), "not a known tenancy class"},
 		{"fully specified regulated is admitted", regulated(nil), ""},

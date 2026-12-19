@@ -227,6 +227,16 @@ run-proxy: fmt vet ## Run the proxy from your host.
 bench-proxy: ## Measure warm-path proxy overhead against the p99 < 15ms target (real TCP + TLS on loopback).
 	go test ./internal/proxy/ -run '^$$' -bench WarmPath -benchtime 20000x -cpu 4,16
 
+FUZZTIME ?= 30s
+.PHONY: fuzz
+fuzz: ## Fuzz every Fuzz* target for FUZZTIME each (default 30s); a failing input is saved under the package's testdata/fuzz.
+	@set -e; for f in $$(git ls-files 'internal/*_test.go' 'cmd/*_test.go' | xargs grep -l '^func Fuzz'); do \
+		for t in $$(sed -n 's/^func \(Fuzz[A-Za-z0-9_]*\)(.*/\1/p' $$f); do \
+			echo "== ./$$(dirname $$f) $$t"; \
+			go test ./$$(dirname $$f) -run '^$$' -fuzz "^$$t$$" -fuzztime $(FUZZTIME); \
+		done; \
+	done
+
 .PHONY: bench-coldstart
 bench-coldstart: fmt vet ## Run the concurrent cold-start benchmark (see benchmark/coldstart/README.md).
 	go run ./cmd/coldstart-bench -concurrency 1,4,8,16 -o-direct

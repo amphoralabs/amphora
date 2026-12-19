@@ -1,0 +1,38 @@
+name: Fuzz
+
+# Runs every Go fuzz target (`make fuzz`) for a few minutes each, weekly and on
+# demand. Their seed inputs already run with `make test` on every pull request.
+on:
+  schedule:
+    - cron: "0 5 * * 2"
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Time per fuzz target (Go duration)
+        default: 3m
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+
+      - name: Fuzz
+        env:
+          FUZZTIME: ${{ inputs.fuzztime || '3m' }}
+        run: make fuzz FUZZTIME="$FUZZTIME"
+
+      - name: Show the failing input
+        if: failure()
+        run: |
+          find . -path '*/testdata/fuzz/*' -type f -print0 |
+            while IFS= read -r -d '' f; do echo "== $f"; cat "$f"; done

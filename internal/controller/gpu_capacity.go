@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 
@@ -135,7 +136,7 @@ func ParseGPUFractionVRAMMB(gpuFraction string) (int64, error) {
 		return 0, fmt.Errorf("gpuFraction %q does not match the MIG profile pattern \"<slices>g.<N>gb\"", gpuFraction)
 	}
 	gb, err := strconv.ParseInt(m[1], 10, 64)
-	if err != nil || gb <= 0 {
+	if err != nil || gb <= 0 || gb > math.MaxInt64/1024 {
 		return 0, fmt.Errorf("gpuFraction %q has an invalid VRAM component", gpuFraction)
 	}
 	return gb * 1024, nil
@@ -153,6 +154,9 @@ func GPUFractionToPackingMode(gpuFraction string) (scheduler.PackingMode, error)
 	case gpuFraction == GPUFractionTimeSlice:
 		return scheduler.PackingModeTimeSlice, nil
 	case migProfileVRAMPattern.MatchString(gpuFraction):
+		if _, err := ParseGPUFractionVRAMMB(gpuFraction); err != nil {
+			return "", err
+		}
 		return scheduler.PackingModeMIG, nil
 	default:
 		return "", fmt.Errorf("gpuFraction %q must be %q or a MIG profile matching \"<slices>g.<N>gb\"",
