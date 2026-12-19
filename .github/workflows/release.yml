@@ -234,7 +234,7 @@ jobs:
 
   # The Helm chart (charts/amphora), packaged with the tag as its version (without the
   # leading v) and appVersion, pushed to ghcr.io as an OCI chart, signed keyless and given
-  # build provenance like the images, and verified with the commands docs/install.md gives.
+  # build provenance like the images, and both verified the way the images' are.
   # Runs after the images exist, since the chart installs them by default. A dry run checks
   # the chart is current and packages it, and publishes nothing.
   chart:
