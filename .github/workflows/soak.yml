@@ -1,0 +1,35 @@
+name: Soak
+
+# Runs the install test with a soak (`make test-soak`): requests through the proxy every 200ms
+# and a release of the model every 15 minutes, for SOAK_DURATION, weekly and on demand. Fails on
+# any failed request, a restarted manager or proxy pod, or memory that keeps growing. The memory
+# samples are printed at the end of the log.
+on:
+  schedule:
+    - cron: "0 5 * * 4"
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: How long to soak (Go duration, at most 4h)
+        default: 2h
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Soak
+        env:
+          SOAK_DURATION: ${{ inputs.duration || '2h' }}
+        run: make test-soak SOAK_DURATION="$SOAK_DURATION" SOAK_TIMEOUT=5h

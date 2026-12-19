@@ -148,6 +148,7 @@ test-e2e: kind kustomize
 # INSTALL=helm installs and uninstalls with the Helm chart (charts/amphora) instead of kustomize.
 DEPLOY_CLUSTER ?= amphora-deploy
 DEPLOY_KUBECONFIG ?= $(LOCALBIN)/deploy-kubeconfig
+DEPLOY_TIMEOUT ?= 30m
 
 .PHONY: test-deploy
 test-deploy: kind kustomize $(if $(filter helm,$(INSTALL)),helm)
@@ -155,7 +156,8 @@ test-deploy: kind kustomize $(if $(filter helm,$(INSTALL)),helm)
 	$(KIND) create cluster --name $(DEPLOY_CLUSTER) --kubeconfig $(DEPLOY_KUBECONFIG) --wait 120s
 	rc=0; \
 	KUBECONFIG=$(DEPLOY_KUBECONFIG) DEPLOY_KIND_CLUSTER=$(DEPLOY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) DEPLOY_UPGRADE_FROM=$(DEPLOY_UPGRADE_FROM) go test ./test/deploy/ -v -ginkgo.v -timeout 30m || rc=$$?; \
+		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) DEPLOY_UPGRADE_FROM=$(DEPLOY_UPGRADE_FROM) DEPLOY_SOAK=$(DEPLOY_SOAK) \
+		go test ./test/deploy/ -v -ginkgo.v -timeout $(DEPLOY_TIMEOUT) -ginkgo.timeout $(DEPLOY_TIMEOUT) || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(DEPLOY_CLUSTER); fi; exit $$rc
 
 # The install test, starting from the latest release before this checkout (UPGRADE_FROM, default: the
@@ -168,6 +170,17 @@ test-upgrade:
 	@test -n "$(UPGRADE_FROM)" || { echo "no release tag found: git fetch --tags, or set UPGRADE_FROM"; exit 1; }
 	$(MAKE) test-deploy DEPLOY_CLUSTER=amphora-upgrade DEPLOY_KUBECONFIG=$(LOCALBIN)/upgrade-kubeconfig \
 		DEPLOY_UPGRADE_FROM=$(UPGRADE_FROM)
+
+# The install test with a soak added before the uninstall: requests through the proxy every 200ms for
+# SOAK_DURATION, with a release of the model every 15m. Fails on any failed request, a restarted
+# manager or proxy pod, or a manager or proxy container whose memory keeps growing (soaks of 30m
+# or more). Memory samples go to bin/soak-report.tsv.
+SOAK_DURATION ?= 1h
+SOAK_TIMEOUT ?= 6h
+.PHONY: test-soak
+test-soak:
+	$(MAKE) test-deploy DEPLOY_CLUSTER=amphora-soak DEPLOY_KUBECONFIG=$(LOCALBIN)/soak-kubeconfig \
+		DEPLOY_SOAK=$(SOAK_DURATION) DEPLOY_TIMEOUT=$(SOAK_TIMEOUT)
 
 # Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
 # config/gateway/$(GATEWAY)) onto a throwaway kind cluster with a real cert-manager and an inference
