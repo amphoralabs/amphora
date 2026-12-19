@@ -27,16 +27,16 @@ mutual TLS to model pods, or `config/default` for plaintext:
 ```yaml
 # kustomization.yaml
 resources:
-- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.12
+- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.13
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.12}
-- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.12}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.13}
+- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.13}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.12
+      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.13
 ```
 
 The sample already sets `--pod-tls-sidecar-image` to a placeholder (`amphora-podtls:latest`, which is
@@ -50,9 +50,8 @@ exits on a flag it does not know, so new serving pods would not start.
 in `amphora-system` to become Available.
 
 With Helm instead: the chart in `charts/amphora` installs the same objects as `config/samples/podtls`
-(its [README](../charts/amphora/README.md) lists the values). It is not published to a chart registry,
-so install it from a checkout of the repository at the release you want:
-`helm install amphora ./charts/amphora -n amphora-system --create-namespace`.
+(its [README](../charts/amphora/README.md) lists the values). Each release publishes it to ghcr.io:
+`helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.13 -n amphora-system --create-namespace`.
 
 Both run two replicas, spread across nodes where the cluster has more than one, each with a
 PodDisruptionBudget that keeps one running during a node drain. The manager replicas elect a leader:
@@ -197,7 +196,7 @@ Give the manager the key and the verifier image the same way:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-public-key=/etc/amphora/model-signing/model.pub}
-    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-alpha.12}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-alpha.13}
     - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: model-signing, mountPath: /etc/amphora/model-signing, readOnly: true}}
     - {op: add, path: /spec/template/spec/volumes/-, value: {name: model-signing, configMap: {name: amphora-model-signing}}}
 ```
@@ -295,7 +294,7 @@ Images are signed keyless with cosign and each release carries a CycloneDX SBOM 
 To check an image:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.12 \
+cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.13 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -311,6 +310,17 @@ gh attestation verify oci://ghcr.io/amphoralabs/amphora:$V --repo amphoralabs/am
 ```
 
 The other images (`amphora-proxy`, `amphora-podtls`, `amphora-modelverify`) are checked the same way.
+
+The Helm chart is signed and attested the same way, from v0.1.0-alpha.13 on. Its version has no
+leading `v`:
+
+```bash
+cosign verify ghcr.io/amphoralabs/charts/amphora:0.1.0-alpha.13 \
+  --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/amphoralabs/charts/amphora:0.1.0-alpha.13 --repo amphoralabs/amphora \
+  --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha.13
+```
 
 Maintainers can check the release pipeline without publishing: **Actions -> Release -> Run workflow**
 builds every image and its SBOM but never pushes, signs, attests, or creates a release. Publishing happens
