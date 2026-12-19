@@ -10,6 +10,10 @@
 # AMPHORA_REGISTRY (built from this checkout when AMPHORA_TAG is unset). It
 # downloads AMPHORA_HF_MODEL to the node and signs it with a key and with a
 # certificate, and downloads a public NVIDIA NGC model NVIDIA signed.
+#
+# With AMPHORA_GPU_NODES=2, a second machine (AMPHORA_GPU_AGENT) joins as a k3s
+# agent and gets the same GPU sharing, labels, images and model files; in kind
+# mode the cluster gets a worker node.
 source "$(dirname "$0")/lib.sh"
 
 K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
@@ -39,6 +43,9 @@ cluster_gpu() {
   sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"
   chmod 600 "$KUBECONFIG"
   wait_for 120 kubectl get nodes || die "k3s did not come up"
+  # k3s names the node after the host, lowercased.
+  kubectl label node "$(hostname | tr '[:upper:]' '[:lower:]')" --overwrite "$ROLE_LABEL=first" >/dev/null
+  if multinode; then join_agent; fi
 
   command -v helm >/dev/null || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
   kubectl create namespace gpu-operator --dry-run=client -o yaml | kubectl apply -f -
@@ -78,17 +85,47 @@ EOF
       amphora.amphora.sh/gpu-mig-capable=true >/dev/null
     wait_for 900 mig_slices_ready || die "the node does not offer at least two $(gpu_resource) slices"
   else
-    wait_for 600 sh -c "kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'" ||
-      die "the node does not offer $GPU_SHARES nvidia.com/gpu shares"
+    for node in $(gpu_nodes); do gpu_shares_ready "$node" || die "$node does not offer $GPU_SHARES nvidia.com/gpu shares"; done
   fi
-  local mib
-  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
-  kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
-    "topology.kubernetes.io/region=$REGION"
+  label_gpu_nodes
   if [ -z "$TAG" ]; then
     command -v docker >/dev/null || apt_install docker.io docker-buildx
     build_images "sudo k3s ctr -n k8s.io images import -"
+    if multinode; then build_images "agent_ssh sudo k3s ctr -n k8s.io images import -"; fi
   fi
+}
+
+gpu_shares_ready() { # gpu_shares_ready <node>
+  wait_for 600 sh -c "kubectl get node $1 -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'"
+}
+
+# Amphora's labels on every GPU node: its GPU memory (both machines are the
+# same type, so the first one's) and the region. run.sh calls it again after a
+# node it removed has joined again.
+label_gpu_nodes() {
+  local mib node
+  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
+  for node in $(gpu_nodes); do
+    kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
+      "topology.kubernetes.io/region=$REGION" >/dev/null
+  done
+}
+
+# The second machine joins as a k3s agent, over the private network.
+join_agent() {
+  mig_mode && die "two nodes are not supported with MIG"
+  local token ip node
+  if ! agent_ssh command -v k3s >/dev/null; then
+    log "joining $AGENT as a k3s agent"
+    token="$(sudo cat /var/lib/rancher/k3s/server/node-token)"
+    ip="$(hostname -I | awk '{print $1}')"
+    agent_ssh "curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='$K3S_VERSION' K3S_URL='https://$ip:6443' \
+      K3S_TOKEN='$token' sh -s - agent" >/dev/null
+  fi
+  node="$(agent_ssh hostname | tr '[:upper:]' '[:lower:]')"
+  wait_for 300 kubectl get node "$node" || die "$AGENT did not join the cluster"
+  kubectl wait --for=condition=Ready "node/$node" --timeout=300s >/dev/null || die "$node is not Ready"
+  kubectl label node "$node" --overwrite "$ROLE_LABEL=second" >/dev/null
 }
 
 # build_images <import command>: builds the Amphora images from this checkout
@@ -111,7 +148,15 @@ cluster_kind() {
     kind="$(find "$REPO_ROOT/bin" -maxdepth 1 -name 'kind-*' | sort | tail -1)"
   fi
   if ! grep -qx "$KIND_CLUSTER" <<<"$("$kind" get clusters 2>/dev/null)"; then
-    "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" --wait 120s
+    local config=(); if multinode; then config=(--config "$GPU_DIR/kind-two-nodes.yaml"); fi
+    "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" "${config[@]}" --wait 120s
+  fi
+  kubectl label node "$KIND_CLUSTER-control-plane" --overwrite "$ROLE_LABEL=first" >/dev/null
+  if multinode; then
+    kubectl label node "$KIND_CLUSTER-worker" --overwrite "$ROLE_LABEL=second" >/dev/null
+    # Like the two k3s machines, both nodes take ordinary pods.
+    kubectl taint node "$KIND_CLUSTER-control-plane" node-role.kubernetes.io/control-plane:NoSchedule- \
+      >/dev/null 2>&1 || true
   fi
   kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
   # In MIG mode the node stands in for an 80 GB card, so c14's rollout fits beside two regulated models.
@@ -187,11 +232,18 @@ model_files() {
     sudo rm -rf "$MODELS_DIR/models"; sudo cp -r "$stage" "$MODELS_DIR/models"
     # The model server and the verifier run as non-root users.
     sudo chmod -R a+rX "$MODELS_DIR"
+    if multinode; then
+      sudo tar -C "$MODELS_DIR" -cf - models | agent_ssh "sudo mkdir -p $MODELS_DIR && sudo rm -rf $MODELS_DIR/models &&
+        sudo tar -C $MODELS_DIR -xf - && sudo chmod -R a+rX $MODELS_DIR"
+    fi
   else
-    local node="$KIND_CLUSTER-control-plane"
-    docker exec "$node" sh -c "rm -rf $MODELS_DIR && mkdir -p $MODELS_DIR"
-    docker cp "$stage" "$node:$MODELS_DIR/models"
-    docker exec "$node" chmod -R a+rX "$MODELS_DIR"
+    local node nodes=("$KIND_CLUSTER-control-plane")
+    if multinode; then nodes+=("$KIND_CLUSTER-worker"); fi
+    for node in "${nodes[@]}"; do
+      docker exec "$node" sh -c "rm -rf $MODELS_DIR && mkdir -p $MODELS_DIR"
+      docker cp "$stage" "$node:$MODELS_DIR/models"
+      docker exec "$node" chmod -R a+rX "$MODELS_DIR"
+    done
   fi
 }
 
@@ -279,6 +331,8 @@ spec:
   template:
     metadata: {labels: {app: minio}}
     spec:
+      # Its data is an emptyDir: on the first node, which c17 never removes.
+      nodeSelector: {$ROLE_LABEL: first}
       containers:
       - name: minio
         image: $MINIO_IMAGE
@@ -396,7 +450,7 @@ tenant() { # tenant <namespace>: serving certificate, ingress policy and the mod
   kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   sed "s/NAMESPACE/$ns/g" "$REPO_ROOT/config/podtls/tenant/serving-certificate.yaml" | kubectl apply -n "$ns" -f - >/dev/null
   kubectl apply -n "$ns" -f "$REPO_ROOT/config/podtls/tenant/model-pod-ingress-tls.yaml" >/dev/null
-  # The model files, read-only, on the one node.
+  # The model files, read-only, at the same path on every GPU node.
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: PersistentVolume
@@ -411,7 +465,7 @@ spec:
   nodeAffinity:
     required:
       nodeSelectorTerms:
-      - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [$(node_name)]}]
+      - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [$(gpu_nodes | tr ' ' ',')]}]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

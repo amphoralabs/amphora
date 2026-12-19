@@ -15,13 +15,17 @@
 # AMPHORA_AWS_HOURS (default 4) whatever happens to this script.
 # With AMPHORA_GPU_MIG=true (a MIG-capable type, e.g. g7e.2xlarge), `up` also
 # installs the NVIDIA driver and turns MIG mode on, restarting the machine.
+# With AMPHORA_GPU_NODES=2 it rents two machines; the second joins the first's
+# cluster as a k3s agent over the private network (not with MIG).
 set -euo pipefail
 
 GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$GPU_DIR/../.." && pwd)"
 REGION="${AMPHORA_AWS_REGION:-${AWS_REGION:-${AWS_DEFAULT_REGION:-}}}"
 INSTANCE_TYPE="${AMPHORA_AWS_INSTANCE_TYPE:-g6.2xlarge}"
-VCPUS_NEEDED="${AMPHORA_AWS_VCPUS:-8}"
+NODES="${AMPHORA_GPU_NODES:-1}"
+case "$INSTANCE_TYPE" in g6.xlarge) VCPUS_PER=4 ;; *) VCPUS_PER=8 ;; esac
+VCPUS_NEEDED="${AMPHORA_AWS_VCPUS:-$((VCPUS_PER * NODES))}"
 HOURS="${AMPHORA_AWS_HOURS:-4}"
 DISK_GB="${AMPHORA_AWS_DISK_GB:-200}"
 MIG="${AMPHORA_GPU_MIG:-false}"
@@ -38,7 +42,8 @@ die() { log "ERROR: $*"; exit 1; }
 command -v aws >/dev/null || die "the AWS CLI is needed"
 mkdir -p "$STATE"; chmod 700 "$STATE"
 ec2() { aws ec2 --region "$REGION" --output text "$@"; }
-tags() { echo "ResourceType=$1,Tags=[{Key=$NAME,Value=true},{Key=Name,Value=$NAME}]"; }
+tags() { echo "ResourceType=$1,Tags=[{Key=$NAME,Value=true},{Key=Name,Value=$NAME}${2:+,{Key=$NAME-node,Value=$2\}}]"; }
+[ "$NODES" = 1 ] || [ "$MIG" != true ] || die "two machines are not supported with MIG"
 
 # --- finding what exists -------------------------------------------------------
 
@@ -50,19 +55,24 @@ live_instances() { # ids of our instances that are not terminated
 security_group() {
   ec2 describe-security-groups --filters "$TAG_FILTER" --query 'SecurityGroups[0].GroupId' | grep -v '^None$' || true
 }
-public_ip() {
+# ip <first|second> [public|private]: an address of the first or the second machine.
+# Machines launched before the node tag existed count as the first.
+ip() {
+  local field=PublicIpAddress; [ "${2:-public}" = public ] || field=PrivateIpAddress
   ec2 describe-instances --filters "$TAG_FILTER" Name=instance-state-name,Values=running \
-    --query 'Reservations[].Instances[0].PublicIpAddress' | grep -v '^None$' | head -1
+    --query "Reservations[].Instances[].[Tags[?Key=='$NAME-node']|[0].Value,$field]" |
+    awk -v role="$1" '($1 == role || ($1 == "None" && role == "first")) && $2 != "None" {print $2; exit}'
 }
+public_ip() { ip first; }
 
 SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKnownHostsFile=$STATE/known_hosts"
   -o ServerAliveInterval=30 -o ConnectTimeout=10)
 # shellcheck disable=SC2029 # the arguments are a command for the remote shell
 remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no running machine"; ssh "${SSH_OPTS[@]}" "ubuntu@$ip" "$@"; }
 
-wait_ssh() {
+wait_ssh() { # wait_ssh [first|second]
   local deadline=$((SECONDS + 300))
-  until ssh "${SSH_OPTS[@]}" "ubuntu@$(public_ip)" true 2>/dev/null; do
+  until ssh "${SSH_OPTS[@]}" "ubuntu@$(ip "${1:-first}")" true 2>/dev/null; do
     [ "$SECONDS" -lt "$deadline" ] || die "no SSH after 5 minutes (the machine is still running: aws.sh down)"
     sleep 5
   done
@@ -111,6 +121,10 @@ up() {
       --vpc-id "$vpc" --tag-specifications "$(tags security-group)" --query GroupId)"
   fi
   ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port 22 --cidr "$myip/32" >/dev/null 2>&1 || true
+  if [ "$NODES" -ge 2 ]; then # the two machines reach each other on every port (k3s, its network, SSH)
+    ec2 authorize-security-group-ingress --group-id "$sg" \
+      --ip-permissions "IpProtocol=-1,UserIdGroupPairs=[{GroupId=$sg}]" >/dev/null 2>&1 || true
+  fi
 
   # The machine powers itself off HOURS after its first boot, and powering off
   # deletes it (InstanceInitiatedShutdownBehavior=terminate), disk included. A
@@ -135,25 +149,39 @@ EOF
     --security-group-ids "$sg" --instance-initiated-shutdown-behavior terminate
     --metadata-options HttpTokens=required,HttpEndpoint=enabled
     --block-device-mappings "DeviceName=/dev/sda1,Ebs={VolumeSize=$DISK_GB,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}"
-    --user-data "file://$STATE/user-data"
-    --tag-specifications "$(tags instance)" "$(tags volume)" --count 1)
-  for subnet in $subnets; do
+    --user-data "file://$STATE/user-data" --count 1)
+  # shellcheck disable=SC2086 # one subnet per word
+  launch first $subnets
+  if [ "$NODES" -ge 2 ]; then
+    # The second machine in the first one's zone if it can, so they talk within one zone.
+    local used; used="$(ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].SubnetId')"
+    # shellcheck disable=SC2086
+    launch second "$used" $subnets
+  fi
+  wait_ssh first
+  if [ "$NODES" -ge 2 ]; then wait_ssh second; fi
+  if [ "$MIG" = true ]; then mig_host; fi
+  log "ready: ubuntu@$(public_ip). Next: test/gpu/aws.sh run; afterwards: test/gpu/aws.sh down"
+}
+
+# launch <first|second> <subnet...>: launches one machine in the first subnet with capacity, sets id.
+launch() {
+  local role="$1" subnet out; shift; id=""
+  for subnet in "$@"; do
     # A dry run first: it checks permissions and the request without starting anything.
-    local out
-    out="$(ec2 run-instances "${args[@]}" --subnet-id "$subnet" --dry-run 2>&1 || true)"
+    out="$(ec2 run-instances "${args[@]}" --tag-specifications "$(tags instance "$role")" "$(tags volume)" \
+      --subnet-id "$subnet" --dry-run 2>&1 || true)"
     grep -q DryRunOperation <<<"$out" || die "the launch request was refused: $out"
-    if id="$(ec2 run-instances "${args[@]}" --subnet-id "$subnet" --query 'Instances[0].InstanceId' 2>"$STATE/launch.err")"; then
+    if id="$(ec2 run-instances "${args[@]}" --tag-specifications "$(tags instance "$role")" "$(tags volume)" \
+      --subnet-id "$subnet" --query 'Instances[0].InstanceId' 2>"$STATE/launch.err")"; then
       break
     fi
     grep -q InsufficientInstanceCapacity "$STATE/launch.err" || die "launch failed: $(cat "$STATE/launch.err")"
     log "no $INSTANCE_TYPE capacity in subnet $subnet; trying the next zone"; id=""
   done
-  [ -n "$id" ] || die "no zone in $REGION had $INSTANCE_TYPE capacity; try later"
-  log "launched $id ($INSTANCE_TYPE); it deletes itself at $(date -u -d "+$HOURS hours" +%H:%M) UTC at the latest"
+  [ -n "$id" ] || die "no zone in $REGION had $INSTANCE_TYPE capacity for the $role machine; try later (aws.sh down)"
+  log "launched $id ($INSTANCE_TYPE, $role); it deletes itself at $(date -u -d "+$HOURS hours" +%H:%M) UTC at the latest"
   ec2 wait instance-running --instance-ids "$id"
-  wait_ssh
-  if [ "$MIG" = true ]; then mig_host; fi
-  log "ready: ubuntu@$(public_ip). Next: test/gpu/aws.sh run; afterwards: test/gpu/aws.sh down"
 }
 
 # Restarts the machine from inside (no extra AWS permission) and waits until it
@@ -194,10 +222,13 @@ run() {
     git -C "$REPO_ROOT" diff --quiet HEAD || log "uncommitted changes are NOT shipped; testing $ref"
     git -C "$REPO_ROOT" bundle create "$STATE/src.bundle" HEAD 2>/dev/null
     scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/remote.sh" "$REPO_ROOT/go.mod" "ubuntu@$ip:"
+    if [ "$NODES" -ge 2 ]; then node_key; fi
     log "starting the suite on $ip at $ref"
     # Detached, so a dropped SSH connection does not stop it; `run` again
     # only reattaches. With MIG, mig-host.sh installed the driver on the host.
-    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION \
+    local multi=""
+    if [ "$NODES" -ge 2 ]; then multi="AMPHORA_GPU_NODES=$NODES AMPHORA_GPU_AGENT=$(ip second private)"; fi
+    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION $multi \
       ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
       ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
@@ -211,6 +242,18 @@ run() {
   log "evidence in $STATE/evidence; the machine is still running: test/gpu/aws.sh down"
   local rc; rc="$(remote cat suite.done)"
   [ "$rc" = 0 ] || die "the suite failed (exit $rc)"
+}
+
+# A key of the test's own, made here, with which the first machine reaches the
+# second over SSH (to join it to the cluster, copy images and model files, and
+# stop it in the node-loss check). It opens nothing but the second machine.
+node_key() {
+  [ -f "$STATE/node_key" ] || ssh-keygen -q -t ed25519 -N '' -C "$NAME-node" -f "$STATE/node_key"
+  local second; second="$(ip second)"; [ -n "$second" ] || die "the second machine is not running"
+  # shellcheck disable=SC2029 # the key is meant to expand here
+  ssh "${SSH_OPTS[@]}" "ubuntu@$second" "grep -qxF '$(cat "$STATE/node_key.pub")' .ssh/authorized_keys ||
+    echo '$(cat "$STATE/node_key.pub")' >>.ssh/authorized_keys"
+  remote 'mkdir -p .ssh && cat >.ssh/amphora-node && chmod 600 .ssh/amphora-node' <"$STATE/node_key"
 }
 
 # --- down and status ---------------------------------------------------------
@@ -255,5 +298,5 @@ case "${1:-}" in
   ssh) remote "${@:2}" ;;
   down) down ;;
   status) status ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

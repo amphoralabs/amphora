@@ -1,6 +1,6 @@
 # Validation on a real GPU
 
-Scripts that install Amphora on one NVIDIA GPU machine and check, with a real model server
+Scripts that install Amphora on one NVIDIA GPU machine (or two) and check, with a real model server
 (vLLM serving a small Qwen model), that it does what the docs say. The same scripts run on a local
 kind cluster with the stub model server, to check the scripts themselves.
 
@@ -9,7 +9,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `bootstrap.sh` | From a fresh machine to a ready cluster: k3s, the NVIDIA GPU Operator (the GPU time-sliced into 4 shares), cert-manager, a MinIO server with an Object Lock bucket for the audit record, and Amphora with the TLS sidecar, client certificates at the proxy, signed model files and the audit record turned on. Downloads the model to the node and signs it with a key and with a certificate, and downloads the NGC model `c07` checks. |
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
-| `aws.sh` | Rents one GPU machine on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
+| `aws.sh` | Rents one GPU machine (or two) on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
 | `azure.sh` | The same on Azure, for an A100 with MIG (below). Not run on a GPU yet. |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
@@ -30,7 +30,11 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c12_mig_tenants` | Two tenants (`team-a`, `team-b`) each serve a `RegulatedMultiTenant` model on a slice; inside each pod `nvidia-smi` sees exactly one MIG device, and not the same one. |
 | `c13_mig_tenancy_rules` | A `TrustedMultiTenant` model is not placed beside the regulated ones; a `RegulatedMultiTenant` model without `gpuFraction` is refused at admission. |
 | `c14_mig_release` | A new version of a regulated model is rolled out gradually onto its own slice and answers through the proxy. |
+| `c16_nodes_spread` | With two GPU nodes: two `SingleTenant` models, each given a GPU of its own, are placed on both nodes and each answers through the proxy. |
+| `c17_node_loss` | With two GPU nodes: the second node is lost (its kubelet stopped and its Node deleted); a model that ran there is placed on the first node and answers. The node then joins again. |
+| `c18_nodes_residency` | With two GPU nodes: a model allowed only in a second region runs on the node in that region and, when the two nodes' regions are swapped, moves to the other node. |
 
+`c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP); they have not run on a GPU yet.
 `c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP). In MIG mode the GPU is split into
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
 RTX PRO 6000) with the GPU Operator's
@@ -102,6 +106,17 @@ export AMPHORA_GPU_MIG=true AMPHORA_GPU_MIG_PROFILE=1g.24gb-me
 test/gpu/aws.sh up && test/gpu/aws.sh run; test/gpu/aws.sh down
 ```
 
+For two GPU machines set `AMPHORA_GPU_NODES=2`, for example with two `g6.xlarge` (one L4 and 4 vCPUs
+each, so both fit an 8-vCPU quota). `up` launches the second machine in the first one's zone if it can,
+and lets the two reach each other on every port. `run` gives the first machine a key of the test's own for
+SSH to the second, which joins the cluster as a k3s agent and gets the same GPU sharing, labels, Amphora
+images and model files. Not with MIG.
+
+```bash
+export AMPHORA_AWS_REGION=eu-central-1 AMPHORA_AWS_INSTANCE_TYPE=g6.xlarge AMPHORA_GPU_NODES=2
+test/gpu/aws.sh up && test/gpu/aws.sh run; test/gpu/aws.sh down
+```
+
 ## On Azure (MIG)
 
 `azure.sh` creates one `Standard_NC24ads_A100_v4` (one A100 80 GB) with Ubuntu 24.04 in its own resource
@@ -135,5 +150,6 @@ test/gpu/bootstrap.sh && test/gpu/run.sh
 kind delete cluster --name amphora-gpu-dryrun
 ```
 
-With `AMPHORA_GPU_MIG=true` the node is only labelled MIG-capable, so `c12`-`c14` check placement,
+With `AMPHORA_GPU_NODES=2` the kind cluster has a second node (`kind-two-nodes.yaml`), and `c17` stops
+its container. With `AMPHORA_GPU_MIG=true` the node is only labelled MIG-capable, so `c12`-`c14` check placement,
 admission and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.
