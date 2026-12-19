@@ -34,7 +34,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c17_node_loss` | With two GPU nodes: the second node is lost (its kubelet stopped and its Node deleted); a model that ran there is placed on the first node and answers. The node then joins again. |
 | `c18_nodes_residency` | With two GPU nodes: a model allowed only in a second region runs on the node in that region and, when the two nodes' regions are swapped, moves to the other node. |
 
-`c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP); they have not run on a GPU yet.
+`c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP).
 `c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP). In MIG mode the GPU is split into
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
 RTX PRO 6000) with the GPU Operator's
@@ -50,6 +50,9 @@ signature over the NGC model. A model took about 50 s from pod start to serving.
 On one NVIDIA RTX PRO 6000 Blackwell Server Edition (AWS `g7e.2xlarge`), MIG mode with four
 `1g.24gb-me` slices, host driver 595.112.07 and otherwise the same versions: `c01`-`c14` all PASS in
 one run.
+
+On two AWS `g6.xlarge` machines (one NVIDIA L4 each, a k3s server and an agent) with the same versions:
+`c01`-`c10`, `c15` and the two-node checks `c16`-`c18` all PASS in one run (2026-12-19).
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
