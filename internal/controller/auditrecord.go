@@ -116,10 +116,13 @@ func auditEvent(md *amphorav1alpha1.ModelDeployment, kind, decision, reason stri
 	}
 }
 
-// recordDecision queues ev without waiting for it to be written. It is used
+// recordDecision queues ev without waiting for it to be written, and mirrors
+// it as a Kubernetes Event on md. It is used
 // for decisions that take traffic away or refuse something: those must never
 // wait on the audit store. A failure is logged and counted.
-func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, ev audit.Event) {
+func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+	ev audit.Event) {
+	emitEvent(r.Events, md, ev)
 	if r.Audit == nil {
 		return
 	}
@@ -145,18 +148,15 @@ func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *a
 	if cause != nil {
 		ev.Details[auditDetailMessage] = truncate(cause.Error(), auditMessageMax)
 	}
-	r.recordDecision(ctx, ev)
+	r.recordDecision(ctx, md, ev)
 }
 
 // recordPromotion writes the promotion of md's pod to Serving to the audit
 // store and waits for it. No traffic may reach a model whose promotion is
-// not on record, so an error here must stop the promotion. It is a no-op
-// when the audit record is off.
+// not on record, so an error here must stop the promotion. The Event about
+// the promotion is emitted only once it is on record (or the record is off).
 func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
 	node, packingMode, endpoint, quality string, details map[string]string) error {
-	if r.Audit == nil {
-		return nil
-	}
 	ev := auditEvent(md, auditKindPhase, PhaseServing, audit.ReasonEvalGatePassed)
 	ev.Details[auditDetailFrom] = md.Status.Phase
 	ev.Details[auditDetailPod] = md.Status.ActivePod
@@ -169,6 +169,10 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	}
 	if md.Status.ModelFilesDigest != "" {
 		ev.Details[auditDetailModelDigest] = md.Status.ModelFilesDigest
+	}
+	if r.Audit == nil {
+		emitEvent(r.Events, md, ev)
+		return nil
 	}
 	if err := r.Audit.Record(ev); err != nil {
 		auditRecordFailures.WithLabelValues(ev.Kind).Inc()
@@ -184,5 +188,6 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 		Type: conditionPromotionRecorded, Status: metav1.ConditionTrue, Reason: reasonRecorded,
 		Message: "promotion written to the audit record", ObservedGeneration: md.Generation,
 	})
+	emitEvent(r.Events, md, ev)
 	return nil
 }

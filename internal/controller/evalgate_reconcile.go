@@ -146,7 +146,7 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 	withheld := auditEvent(md, auditKindPhase, PhaseWarming, reasonAuditUnavailable)
 	withheld.Details[auditDetailPod] = md.Status.ActivePod
 	withheld.Details[auditDetailMessage] = truncate(auditErr.Error(), auditMessageMax)
-	r.recordDecision(ctx, withheld)
+	r.recordDecision(ctx, md, withheld)
 	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
 }
 
@@ -161,7 +161,7 @@ func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amp
 	md.Status = *status // Update returns the stored status, not the one being built
 	approval := auditEvent(md, auditKindApproval, "allow", approvePromotionAnnotation)
 	approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
-	r.recordDecision(ctx, approval)
+	r.recordDecision(ctx, md, approval)
 	md.Status.EvalFailures = 0
 	return nil
 }

@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	amphorav1alpha1 "github.com/ramin-fazli/amphora/api/v1alpha1"
@@ -58,6 +59,7 @@ var _ = Describe("Audit record of controller decisions", func() {
 		prober     *fakeProber
 		store      *switchableStore
 		rec        *audit.Recorder
+		events     *record.FakeRecorder
 		pub        ed25519.PublicKey
 		mdKey      types.NamespacedName
 	)
@@ -74,9 +76,10 @@ var _ = Describe("Audit record of controller decisions", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		prober = &fakeProber{}
+		events = record.NewFakeRecorder(100)
 		reconciler = &ModelDeploymentReconciler{
 			Client: k8sClient, Scheme: k8sClient.Scheme(), Scheduler: scheduler.NewScheduler(nil),
-			EvalProber: prober, APIReader: k8sClient, Audit: rec,
+			EvalProber: prober, APIReader: k8sClient, Audit: rec, Events: events,
 		}
 		Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
 			Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "80000"},
@@ -149,6 +152,19 @@ var _ = Describe("Audit record of controller decisions", func() {
 		return out
 	}
 	promoted := auditKindPhase + " " + PhaseServing
+	// emitted drains the Events emitted so far ("<type> <reason> <message>").
+	emitted := func() []string {
+		var out []string
+		for {
+			select {
+			case e := <-events.Events:
+				out = append(out, e)
+			default:
+				return out
+			}
+		}
+	}
+	promotedEvent := corev1.EventTypeNormal + " " + eventReasonPromoted
 
 	It("writes a promotion to the store before the model receives traffic", func() {
 		readyToPromote("audit-promote")
@@ -159,6 +175,8 @@ var _ = Describe("Audit record of controller decisions", func() {
 		cond := meta.FindStatusCondition(md.Status.Conditions, conditionPromotionRecorded)
 		Expect(cond).NotTo(BeNil())
 		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+
+		Expect(emitted()).To(ContainElement(HavePrefix(promotedEvent)))
 
 		// Read without flushing: the promotion must already be in the store.
 		entries := written()
@@ -190,10 +208,15 @@ var _ = Describe("Audit record of controller decisions", func() {
 		var pod corev1.Pod
 		Expect(k8sClient.Get(ctx, podKey(), &pod)).To(Succeed(), "the pod is kept for the retry")
 		Expect(pod.DeletionTimestamp.IsZero()).To(BeTrue())
+		withheld := emitted()
+		Expect(withheld).To(ContainElement(HavePrefix(corev1.EventTypeWarning + " " + eventReasonPromotionWithheld)))
+		Expect(withheld).NotTo(ContainElement(HavePrefix(promotedEvent)),
+			"no Promoted event for a promotion that is not on record")
 
 		store.down.Store(false)
 		reconcileOnce()
 		Expect(get().Status.Phase).To(Equal(PhaseServing))
+		Expect(emitted()).To(ContainElement(HavePrefix(promotedEvent)))
 		got := decisions(written())
 		Expect(len(got)).To(BeNumerically(">=", 3))
 		Expect(got[len(got)-3:]).To(Equal([]string{promoted, auditKindPhase + " " + PhaseWarming, promoted}),

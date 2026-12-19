@@ -359,7 +359,7 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		if rep.CodeFiles > 0 {
 			ev.Details[auditDetailCodeFiles] = strconv.Itoa(rep.CodeFiles)
 		}
-		r.recordDecision(ctx, ev)
+		r.recordDecision(ctx, md, ev)
 		// Persisted with the phase the eval gate records next.
 		return ctrl.Result{}, false, nil
 
@@ -371,7 +371,7 @@ func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amp
 		ev := auditEvent(md, auditKindModelFiles, auditDecisionRefuse, reasonModelFilesRefused)
 		ev.Details[auditDetailPod] = pod.Name
 		ev.Details[auditDetailMessage] = msg
-		r.recordDecision(ctx, ev)
+		r.recordDecision(ctx, md, ev)
 		if err := r.deleteOwnedPods(ctx, md); err != nil {
 			return ctrl.Result{}, true, err
 		}

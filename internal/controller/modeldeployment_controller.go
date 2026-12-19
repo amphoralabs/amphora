@@ -26,6 +26,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -125,6 +126,10 @@ type ModelDeploymentReconciler struct {
 	// other decisions are queued and never wait. Nil turns the record off.
 	Audit DecisionRecorder
 
+	// Events, when set, receives each decision recorded above as a
+	// Kubernetes Event on the ModelDeployment (informational only).
+	Events record.EventRecorder
+
 	// PodTLS, when enabled, adds the TLS sidecar to cold-created pods and
 	// switches the endpoint and gate probes to https.
 	PodTLS *PodTLSConfig
@@ -148,6 +153,7 @@ type ModelDeploymentReconciler struct {
 //+kubebuilder:rbac:groups=amphora.amphora.sh,resources=modeldeployments/finalizers,verbs=update
 //+kubebuilder:rbac:groups=amphora.amphora.sh,resources=pausepools,verbs=get;list;watch
 //+kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
+//+kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 //+kubebuilder:rbac:groups="",resources=configmaps,verbs=get
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
 

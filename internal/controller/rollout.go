@@ -180,7 +180,7 @@ func (r *ModelDeploymentReconciler) recordRolloutStep(ctx context.Context, md *a
 	ev.Details[auditDetailCandidate] = ro.Pod
 	ev.Details[auditDetailPod] = md.Status.ActivePod
 	ev.Details[auditDetailWeight] = strconv.Itoa(int(ro.Weight))
-	r.recordDecision(ctx, ev)
+	r.recordDecision(ctx, md, ev)
 }
 
 func rolloutMessage(md *amphorav1alpha1.ModelDeployment) string {

@@ -314,6 +314,17 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		endpoint := jsonpath("modeldeployment", modelName, tenantNS, "{.status.endpoint}")
 		Expect(endpoint).To(MatchRegexp(`^https://[0-9.]+:8443$`))
 
+		By("the promotion shows as a Kubernetes Event on the ModelDeployment")
+		Eventually(func() string {
+			out, err := kubectlTry("get", "events", "-n", tenantNS,
+				"--field-selector", "involvedObject.kind=ModelDeployment,involvedObject.name="+modelName,
+				"-o", "jsonpath={.items[*].reason}")
+			if err != nil {
+				return ""
+			}
+			return out
+		}, 30*time.Second, 2*time.Second).Should(ContainSubstring("Promoted"))
+
 		By("and a request through the shipped proxy Service reaches it")
 		out, err := curlPod("deploy-curl", "default", "-sS", "-m", "30",
 			"-H", fmt.Sprintf("X-Amphora-Model: %s/%s", tenantNS, modelName),
