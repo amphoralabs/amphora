@@ -68,6 +68,15 @@ def main():
         if want[k] != got[k]:
             problems.append(f"chart renders {k} differently from config/samples/podtls")
 
+    # Artifact Hub scans the images listed in Chart.yaml: they must be the ones the chart installs.
+    with open("charts/amphora/Chart.yaml") as f:
+        chart = yaml.safe_load(f)
+    listed = {i["image"] for i in yaml.safe_load(chart.get("annotations", {}).get("artifacthub.io/images", "[]"))}
+    installed = {f"ghcr.io/amphoralabs/{name}:{app_version}"
+                 for name in ("amphora", "amphora-proxy", "amphora-podtls")}
+    if listed != installed:
+        problems.append(f"Chart.yaml artifacthub.io/images lists {sorted(listed)}, the chart installs {sorted(installed)}")
+
     with open(helm_custom) as f:
         raw = f.read()
     if NAMESPACE in raw:

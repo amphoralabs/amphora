@@ -8,3 +8,32 @@ sources:
 # appVersion is the release whose images the chart installs unless a value names others.
 version: 0.1.0-alpha.13
 appVersion: v0.1.0-alpha.13
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: Apache-2.0
+  artifacthub.io/operator: "true"
+  artifacthub.io/prerelease: "true"
+  # The images the chart installs by default; make chart-check fails unless they carry appVersion.
+  artifacthub.io/images: |
+    - name: manager
+      image: ghcr.io/amphoralabs/amphora:v0.1.0-alpha.13
+    - name: proxy
+      image: ghcr.io/amphoralabs/amphora-proxy:v0.1.0-alpha.13
+    - name: podtls
+      image: ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.13
+  artifacthub.io/links: |
+    - name: Install guide
+      url: https://github.com/amphoralabs/amphora/blob/main/docs/install.md
+    - name: Limitations
+      url: https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md
+    - name: Security policy
+      url: https://github.com/amphoralabs/amphora/blob/main/SECURITY.md
+    - name: support
+      url: https://github.com/amphoralabs/amphora/issues
+keywords:
+  - security
+  - ai
+  - llm
+  - inference
+  - gpu
+  - operator
