@@ -610,6 +610,8 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		}, 2*time.Minute, 5*time.Second).Should(ContainSubstring("model=" + modelName))
 	})
 
+	It("keeps serving under steady traffic and repeated releases for DEPLOY_SOAK", soak)
+
 	It("uninstalls in the order docs/uninstall.md gives and leaves nothing of amphora behind", func() {
 		By("a namespace under the pod gate, and the network policies an operator applies")
 		kubectl("create", "namespace", gatedNS)
