@@ -176,7 +176,7 @@ files 46 s, node back in its allowed region 47 s, gated vLLM Deployment to ready
 |---|---|
 | Machines | two AWS `g6.xlarge` (1x NVIDIA L4 24 GB, 4 vCPUs each), `eu-central-1`, one k3s server and one k3s agent |
 | OS, Kubernetes, GPU Operator, vLLM, model, cert-manager, audit store | as in the [certificate run](#l4-run-with-certificate-signed-model-files-2026-12-17) (driver 595.91.07) |
-| Amphora | `9edea96` (`main` at [#153](https://github.com/amphoralabs/amphora/pull/153) plus the setup fix [#154](https://github.com/amphoralabs/amphora/pull/154)), images built from that commit |
+| Amphora | `main` at `639e5a0` ([#154](https://github.com/amphoralabs/amphora/pull/154), the setup fix), run from its branch commit `9edea96` (the same files), images built from it |
 
 Each L4 was time-sliced into 4 shares. `c01`-`c10` and `c15` passed as on one machine, and so did the
 two-node checks:
