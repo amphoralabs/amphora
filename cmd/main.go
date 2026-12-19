@@ -478,6 +478,7 @@ func setupControllers(mgr ctrl.Manager, c controllers) error {
 		Client:    mgr.GetClient(),
 		Scheme:    mgr.GetScheme(),
 		Scheduler: scheduler.NewScheduler(metrics.Registry),
+		Events:    mgr.GetEventRecorderFor(controller.EventRecorderName),
 
 		EvalProber:    &controller.HTTPEvalProber{TLS: c.podClientTLS},
 		CanaryRunner:  canaries,

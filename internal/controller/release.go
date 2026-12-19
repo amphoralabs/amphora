@@ -342,7 +342,7 @@ func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *ampho
 			ev := auditEvent(md, auditKindModelFiles, auditDecisionRefuse, reasonModelFilesRefused)
 			ev.Details[auditDetailPod] = pod.Name
 			ev.Details[auditDetailMessage] = msg
-			r.recordDecision(ctx, ev)
+			r.recordDecision(ctx, md, ev)
 			return r.failRelease(ctx, md, model, pod, reasonModelFilesRefused, errors.New(msg))
 		}
 		if term != nil && term.ExitCode == 0 {
@@ -477,11 +477,11 @@ func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphora
 	r.Scheduler.Release(candidateKey(model))
 	md.Status.CandidatePod = ""
 	md.Status.EvalFailures++
-	ev := auditEvent(md, auditKindRelease, "fail", reason)
+	ev := auditEvent(md, auditKindRelease, auditDecisionFail, reason)
 	ev.Details[auditDetailCandidate] = pod.Name
 	ev.Details[auditDetailPod] = md.Status.ActivePod
 	ev.Details[auditDetailMessage] = truncate(cause.Error(), auditMessageMax)
-	r.recordDecision(ctx, ev)
+	r.recordDecision(ctx, md, ev)
 	// Remove first so LastTransitionTime marks this failure: it times the
 	// next attempt (releaseRetryWait).
 	meta.RemoveStatusCondition(&md.Status.Conditions, conditionReleased)

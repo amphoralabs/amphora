@@ -37,6 +37,15 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
   back-off, the kubelet re-runs a failed check), and every attempt is an entry, so one refused change
   usually appears several times.
 
+The controller's decisions about a `ModelDeployment` also appear as Kubernetes Events on it, whether
+or not the audit record is on: `kubectl describe modeldeployment <name>` or `kubectl get events`
+shows reasons such as `Promoted`, `PromotionWithheld`, `RolledBack`, `PromotionPaused`, `Rejected`,
+`ModelFilesRefused`, `ReleaseFailed` and `RolloutStep` (refusals and failures as `Warning`). Events are
+for following what happens, not evidence: Kubernetes keeps them for about an hour by default and may
+drop them, and anyone who can edit Events in the namespace can change them. With the record on, a
+`Promoted` Event is emitted only once the promotion is on record. Pod gate decisions are in the audit
+record only.
+
 ## Verifying and reporting
 
 `amphora-audit verify` checks a record independently and reports any segment that was overwritten,
