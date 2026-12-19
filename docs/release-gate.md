@@ -46,8 +46,9 @@ redirect, a reply over 1 MiB or with unknown fields, invalid cases, a prompt the
 a verdict without `passed`, or the deadline. A pass sets `QualityVerified` to `CheckerPassed`, and
 the promotion's audit entry records the checker, its summary and score, and a SHA-256 of the cases
 and answers exchanged.
-It **fails closed**: a failed pod is deleted, and
-after 3 consecutive failures promotion pauses until an operator approves. Without canaries only
+It **fails closed**: a failed pod is deleted, the next attempt waits 10s after a first failure and 20s
+after a second (`status.lastEvalFailureTime` records the last one), and after 3 consecutive failures
+promotion pauses until an operator approves. Without canaries only
 latency is checked and `QualityVerified` stays `False`.
 
 ## Replacing a serving model
@@ -62,7 +63,7 @@ recorded, does `status.endpoint` switch to it in one update, and the label
 moves to it from the old pod; the old pod is then deleted with its normal grace period, so requests
 it is answering can finish. If the new version fails, it is removed
 and the old one keeps serving (condition `Released=False`, reason `ReleaseFailed`), and it is
-retried after 5s; after 3 failures the release pauses until an operator approves, and a newer spec
+retried after 10s, then after 20s; after 3 failures the release pauses until an operator approves, and a newer spec
 gets fresh attempts. A newer spec during a release replaces the candidate. A new pod is always
 created, never taken from a pause pool, and both pods need room at once: without it the release
 waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an

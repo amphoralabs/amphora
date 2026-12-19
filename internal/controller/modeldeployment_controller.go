@@ -236,6 +236,14 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		}
 	}
 
+	// After a failed eval gate, the next pod waits out the backoff (the
+	// rolled-back status write triggers this reconcile at once).
+	if md.Status.ActivePod == "" {
+		if wait := evalRetryWait(&md); wait > 0 {
+			return ctrl.Result{RequeueAfter: wait}, nil
+		}
+	}
+
 	placement, err := r.Scheduler.Place(placementReq)
 	if err != nil {
 		if errors.Is(err, scheduler.ErrResidencyViolation) {

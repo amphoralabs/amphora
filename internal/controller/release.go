@@ -476,17 +476,15 @@ func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphora
 	}
 	r.Scheduler.Release(candidateKey(model))
 	md.Status.CandidatePod = ""
-	md.Status.EvalFailures++
+	countEvalFailure(md)
 	ev := auditEvent(md, auditKindRelease, auditDecisionFail, reason)
 	ev.Details[auditDetailCandidate] = pod.Name
 	ev.Details[auditDetailPod] = md.Status.ActivePod
 	ev.Details[auditDetailMessage] = truncate(cause.Error(), auditMessageMax)
 	r.recordDecision(ctx, md, ev)
-	// Remove first so LastTransitionTime marks this failure: it times the
-	// next attempt (releaseRetryWait).
 	meta.RemoveStatusCondition(&md.Status.Conditions, conditionReleased)
 	return r.holdRelease(ctx, md, model, reasonReleaseFailed, fmt.Sprintf("%s: %s; pod %s keeps serving", reason,
-		cause.Error(), md.Status.ActivePod), evalRetryInterval*time.Second)
+		cause.Error(), md.Status.ActivePod), evalRetryWait(md))
 }
 
 // releaseRetryWait is how long the next attempt at md's release must still
@@ -497,5 +495,5 @@ func releaseRetryWait(md *amphorav1beta1.ModelDeployment) time.Duration {
 		c.ObservedGeneration != md.Generation {
 		return 0
 	}
-	return max(evalRetryInterval*time.Second-time.Since(c.LastTransitionTime.Time), 0)
+	return evalRetryWait(md)
 }

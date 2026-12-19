@@ -107,7 +107,7 @@ kubectl get pods -n team-a -w     # a candidate pod llm-serve-2 starts beside ll
 ```
 
 The new version starts beside the serving one and must pass the same test. It fails, is removed, is
-tried again, and after three failures in a row the release pauses:
+tried again (10s, then 20s later), and after three failures in a row the release pauses:
 
 ```bash
 kubectl get modeldeployment llm -n team-a \

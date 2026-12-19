@@ -403,6 +403,14 @@ type ModelDeploymentStatus struct {
 	// an operator approves (circuit breaker).
 	EvalFailures int32 `json:"evalFailures,omitempty"`
 
+	// LastEvalFailureTime is when the eval gate last failed for this
+	// deployment. The next attempt waits a backoff that doubles with each
+	// consecutive failure, so a short outage (for example a node whose pod
+	// network is not routed yet) does not use up the attempts before
+	// promotion pauses.
+	// +optional
+	LastEvalFailureTime *metav1.Time `json:"lastEvalFailureTime,omitempty"`
+
 	// ModelFilesDigest is the root digest ("sha256:<hex>") of the model files
 	// the active pod verified against spec.modelFiles' signature: a digest
 	// over every file's digest, as the signature records it. Empty until
