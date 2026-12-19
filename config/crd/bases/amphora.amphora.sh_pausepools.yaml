@@ -30,7 +30,267 @@ spec:
     - jsonPath: .status.currentSize
       name: Current
       type: integer
+    deprecated: true
+    deprecationWarning: amphora.amphora.sh/v1alpha1 is deprecated; use amphora.amphora.sh/v1beta1
+      (same fields)
     name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: PausePool is the Schema for the pausepools API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              PausePoolSpec defines the desired state of a pre-provisioned pause-pod pool
+              for a single (node, tenancyClass, gpuSlice) tuple. A PausePool only
+              maintains idle placeholder pods; the ModelDeployment controller hijacks one
+              when it places a matching deployment on that node.
+            properties:
+              gpuSlice:
+                description: |-
+                  GPUSlice declares the packing mode this pool's pods reserve: "full"
+                  for a dedicated whole GPU, "timeslice" for a logical time-sliced share
+                  (no guaranteed VRAM/fault isolation), or a MIG profile (e.g.
+                  "1g.10gb", same naming convention as ModelDeployment.Spec.GPUFraction)
+                  for a hardware-isolated slice. Validated against the isolation
+                  matrix for the declared tenancyClass — e.g. RegulatedMultiTenant
+                  requires a MIG profile; "full"/"timeslice" are rejected.
+                minLength: 1
+                type: string
+              nodeName:
+                description: |-
+                  NodeName pins this pool to a single Kubernetes node. Pause pods are
+                  pre-bound via the pod's spec.nodeName (skipping the kube-scheduler),
+                  so a hijack only has to patch an already-running pod in place.
+                minLength: 1
+                type: string
+              pauseImage:
+                default: registry.k8s.io/pause:3.9
+                description: |-
+                  PauseImage is the placeholder container image idle pause pods run
+                  before being hijacked. Hijack swaps in the real serving image; the
+                  RuntimeClass and env shape are fixed at pool-fill time, because a
+                  running pod cannot change them. This image never serves traffic.
+                type: string
+              resources:
+                description: |-
+                  Resources are the resource requests and limits of each idle pool pod's
+                  model container, used verbatim. This is what reserves the GPU or MIG
+                  slice while the pod is idle: the pod holds it until a deployment hijacks
+                  the pod, and the model then runs in that reservation. A deployment can
+                  hijack a pool pod only when its own spec.resources are identical, since a
+                  running pod's resources cannot change. Immutable after creation.
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
+              targetSize:
+                default: 1
+                description: |-
+                  TargetSize is the number of idle pause pods to keep warm for this
+                  tuple. A fixed, operator-set number for now — predictive/autoscaled
+                  sizing is not supported.
+                format: int32
+                minimum: 0
+                type: integer
+              tenancyClass:
+                description: |-
+                  TenancyClass gates which packing modes/co-location rules apply to pods
+                  drawn from this pool. Immutable post-creation, for the same
+                  reason ModelDeployment.Spec.TenancyClass is: changing isolation
+                  guarantees on a pool that may already have hijacked (live) pods
+                  requires deleting and recreating it.
+                enum:
+                - SingleTenant
+                - TrustedMultiTenant
+                - RegulatedMultiTenant
+                type: string
+                x-kubernetes-validations:
+                - message: tenancyClass is immutable; delete and recreate to change
+                    isolation guarantees
+                  rule: self == oldSelf
+            required:
+            - gpuSlice
+            - nodeName
+            - tenancyClass
+            type: object
+            x-kubernetes-validations:
+            - message: resources are immutable; delete and recreate to change them
+              rule: has(self.resources) == has(oldSelf.resources) && (!has(self.resources)
+                || self.resources == oldSelf.resources)
+          status:
+            description: PausePoolStatus defines the observed state of a PausePool.
+            properties:
+              conditions:
+                description: |-
+                  Conditions surfaces pool health, e.g. a "Ready" condition that is
+                  False with reason InvalidSpec when the declared tenancyClass/gpuSlice
+                  combination violates the isolation matrix, or reason
+                  CapacityUnavailable when pod creation is failing.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              currentSize:
+                description: |-
+                  CurrentSize is the number of pause pods the controller currently
+                  observes for this pool (may transiently differ from TargetSize while
+                  pods are being created/deleted, or while capacity is unavailable).
+                format: int32
+                type: integer
+              observedGeneration:
+                description: ObservedGeneration is the most recent generation reconciled
+                  by the controller.
+                format: int64
+                type: integer
+              pausePodNames:
+                description: PausePodNames lists the pods currently backing this pool.
+                items:
+                  type: string
+                type: array
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.nodeName
+      name: Node
+      type: string
+    - jsonPath: .spec.tenancyClass
+      name: Tenancy
+      type: string
+    - jsonPath: .spec.gpuSlice
+      name: Slice
+      type: string
+    - jsonPath: .spec.targetSize
+      name: Target
+      type: integer
+    - jsonPath: .status.currentSize
+      name: Current
+      type: integer
+    name: v1beta1
     schema:
       openAPIV3Schema:
         description: PausePool is the Schema for the pausepools API

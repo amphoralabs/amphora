@@ -429,7 +429,7 @@ tenants() {
   if mig_mode; then tenant "$NS_B"; fi
   # Admission is served by the manager; wait until it answers.
   cat >"$STATE/admission-probe.yaml" <<EOF
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: admission-probe, namespace: $NS}
 spec: {image: "$(model_image)", tenancyClass: SingleTenant}

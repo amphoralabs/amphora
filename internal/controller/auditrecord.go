@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 )
 
@@ -101,7 +101,7 @@ func init() {
 }
 
 // auditEvent returns an entry about md with the details every entry carries.
-func auditEvent(md *amphorav1alpha1.ModelDeployment, kind, decision, reason string) audit.Event {
+func auditEvent(md *amphorav1beta1.ModelDeployment, kind, decision, reason string) audit.Event {
 	return audit.Event{
 		Kind:     kind,
 		Subject:  md.Namespace + "/" + md.Name,
@@ -120,7 +120,7 @@ func auditEvent(md *amphorav1alpha1.ModelDeployment, kind, decision, reason stri
 // it as a Kubernetes Event on md. It is used
 // for decisions that take traffic away or refuse something: those must never
 // wait on the audit store. A failure is logged and counted.
-func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	ev audit.Event) {
 	emitEvent(r.Events, md, ev)
 	if r.Audit == nil {
@@ -135,7 +135,7 @@ func (r *ModelDeploymentReconciler) recordDecision(ctx context.Context, md *amph
 
 // recordPhaseChange queues a phase change of md (not a promotion: see
 // recordPromotion). cause, when set, is why.
-func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	from, packingMode string, cause error) {
 	ev := auditEvent(md, auditKindPhase, md.Status.Phase, "")
 	ev.Details[auditDetailFrom] = from
@@ -155,7 +155,7 @@ func (r *ModelDeploymentReconciler) recordPhaseChange(ctx context.Context, md *a
 // store and waits for it. No traffic may reach a model whose promotion is
 // not on record, so an error here must stop the promotion. The Event about
 // the promotion is emitted only once it is on record (or the record is off).
-func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	node, packingMode, endpoint, quality string, details map[string]string) error {
 	ev := auditEvent(md, auditKindPhase, PhaseServing, audit.ReasonEvalGatePassed)
 	ev.Details[auditDetailFrom] = md.Status.Phase

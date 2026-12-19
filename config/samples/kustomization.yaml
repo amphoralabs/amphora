@@ -1,5 +1,5 @@
 ## Append samples of your project ##
 resources:
-- amphora_v1alpha1_modeldeployment.yaml
-- amphora_v1alpha1_pausepool.yaml
+- amphora_v1beta1_modeldeployment.yaml
+- amphora_v1beta1_pausepool.yaml
 #+kubebuilder:scaffold:manifestskustomizesamples

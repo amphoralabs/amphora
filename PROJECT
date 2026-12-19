@@ -18,12 +18,28 @@ resources:
   domain: amphora.sh
   group: amphora
   kind: ModelDeployment
+  path: github.com/amphoralabs/amphora/api/v1beta1
+  version: v1beta1
+- api:
+    crdVersion: v1
+    namespaced: true
+  controller: true
+  domain: amphora.sh
+  group: amphora
+  kind: PausePool
+  path: github.com/amphoralabs/amphora/api/v1beta1
+  version: v1beta1
+- api:
+    crdVersion: v1
+    namespaced: true
+  domain: amphora.sh
+  group: amphora
+  kind: ModelDeployment
   path: github.com/amphoralabs/amphora/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
     namespaced: true
-  controller: true
   domain: amphora.sh
   group: amphora
   kind: PausePool

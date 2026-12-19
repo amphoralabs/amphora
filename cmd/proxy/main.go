@@ -42,7 +42,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/proxy"
 )
@@ -215,7 +215,7 @@ func main() {
 	defer cancelSync()
 	if syncFromCluster {
 		scheme := runtime.NewScheme()
-		if err := amphorav1alpha1.AddToScheme(scheme); err != nil {
+		if err := amphorav1beta1.AddToScheme(scheme); err != nil {
 			logger.Error("registering scheme", "error", err)
 			os.Exit(1)
 		}

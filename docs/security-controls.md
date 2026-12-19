@@ -4,7 +4,7 @@ How Amphora controls who reaches a model, which tenants share hardware, where mo
 
 ## The ModelDeployment resource
 
-`ModelDeployment` (`amphora.amphora.sh/v1alpha1`) declares an immutable `tenancyClass`
+`ModelDeployment` (`amphora.amphora.sh/v1beta1`) declares an immutable `tenancyClass`
 (`SingleTenant` / `TrustedMultiTenant` / `RegulatedMultiTenant`), `gpuFraction` (a MIG profile, or
 `timeslice` for a time-sliced share),
 `allowedRegions`, and `evalGate`.

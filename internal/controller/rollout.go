@@ -28,7 +28,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
@@ -61,14 +61,14 @@ const (
 func tallyKey(model, pod string) string { return model + "|" + pod }
 
 // startRollout sends the first step's share of traffic to the candidate.
-func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, pod *corev1.Pod, res releaseResult) (ctrl.Result, error) {
 	counts, err := r.Traffic.ReadNext(ctx, model, pod.Name)
 	if err != nil {
 		return r.failRelease(ctx, md, model, pod, reasonRolloutUnmeasured, err)
 	}
 	r.tallies.Store(tallyKey(model, pod.Name), newTrafficTally(counts))
-	md.Status.Rollout = &amphorav1alpha1.RolloutStatus{
+	md.Status.Rollout = &amphorav1beta1.RolloutStatus{
 		Pod: pod.Name, Endpoint: res.endpoint, Weight: md.Spec.Rollout.Steps[0], StepStartedAt: metav1.Now(),
 		ModelFilesDigest: res.digest, QualityReason: res.qualityReason, QualityMessage: res.qualityMessage,
 	}
@@ -81,7 +81,7 @@ func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphor
 // advanceRollout judges the candidate on its traffic so far: rolls it back,
 // keeps the step, moves to the next one, or, after the last, gives it all
 // traffic.
-func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod) (ctrl.Result, error) {
 	ro, spec := md.Status.Rollout, md.Spec.Rollout
 	if !pod.DeletionTimestamp.IsZero() || !podReady(pod) {
@@ -151,7 +151,7 @@ func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amph
 
 // stopRollout sends all traffic back to the current version, before the
 // candidate is removed, so no request goes to a pod being deleted.
-func (r *ModelDeploymentReconciler) stopRollout(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) stopRollout(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string) error {
 	ro := md.Status.Rollout
 	if ro == nil {
@@ -174,7 +174,7 @@ func (r *ModelDeploymentReconciler) stopRollout(ctx context.Context, md *amphora
 }
 
 // recordRolloutStep records a change of the candidate's share of traffic.
-func (r *ModelDeploymentReconciler) recordRolloutStep(ctx context.Context, md *amphorav1alpha1.ModelDeployment) {
+func (r *ModelDeploymentReconciler) recordRolloutStep(ctx context.Context, md *amphorav1beta1.ModelDeployment) {
 	ro := md.Status.Rollout
 	ev := auditEvent(md, auditKindRelease, auditDecisionRolloutStep, reasonRolloutInProgress)
 	ev.Details[auditDetailCandidate] = ro.Pod
@@ -183,7 +183,7 @@ func (r *ModelDeploymentReconciler) recordRolloutStep(ctx context.Context, md *a
 	r.recordDecision(ctx, md, ev)
 }
 
-func rolloutMessage(md *amphorav1alpha1.ModelDeployment) string {
+func rolloutMessage(md *amphorav1beta1.ModelDeployment) string {
 	ro := md.Status.Rollout
 	return fmt.Sprintf("pod %s gets %d%% of requests (step %d of %d; %d failed of %d); pod %s serves the rest",
 		ro.Pod, ro.Weight, ro.Step+1, len(md.Spec.Rollout.Steps), ro.Errors, ro.Requests, md.Status.ActivePod)

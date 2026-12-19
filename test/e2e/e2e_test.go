@@ -279,7 +279,7 @@ func secondNode() string {
 }
 
 func modelDeployment(name string) string {
-	return fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
+	return fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata:
   name: %s
@@ -319,7 +319,7 @@ func intField(kind, name, jsonpath string) int {
 }
 
 func singleTenantPool(node string) string {
-	return fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
+	return fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
 metadata:
   name: e2e-pool
@@ -462,7 +462,7 @@ var _ = Describe("controller + proxy on a real cluster", Ordered, func() {
 		const md = "e2e-hijack"
 		node := gpuNode()
 
-		apply(fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1alpha1
+		apply(fmt.Sprintf(`apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
 metadata:
   name: e2e-pool

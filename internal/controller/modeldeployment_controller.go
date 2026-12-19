@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -169,7 +169,7 @@ type ModelDeploymentReconciler struct {
 func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 
-	var md amphorav1alpha1.ModelDeployment
+	var md amphorav1beta1.ModelDeployment
 	if err := r.Get(ctx, req.NamespacedName, &md); err != nil {
 		if apierrors.IsNotFound(err) {
 			return ctrl.Result{}, nil
@@ -282,7 +282,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 // reconcileAssigned continues once md has a pod: a promoted, healthy pod
 // is left serving (and a changed spec released beside it); otherwise the
 // pod is gated.
-func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model, podName string, placement scheduler.Placement, placementReq scheduler.PlacementRequest) (ctrl.Result,
 	error) {
 	logger := log.FromContext(ctx)
@@ -338,7 +338,7 @@ func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context, names
 // not a transient failure; only a failure to persist status is.
 // A phase change other than a promotion (see recordPromotion) is added to the
 // audit record once the status write succeeds.
-func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *amphorav1alpha1.ModelDeployment, phase, packingMode string, placeErr error) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *amphorav1beta1.ModelDeployment, phase, packingMode string, placeErr error) (ctrl.Result, error) {
 	if placeErr != nil {
 		log.FromContext(ctx).Info("placement not scheduled", "phase", phase, "reason", placeErr)
 	}
@@ -379,7 +379,7 @@ func (r *ModelDeploymentReconciler) recordOutcome(ctx context.Context, md *ampho
 // SetupWithManager sets up the controller with the Manager.
 func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&amphorav1alpha1.ModelDeployment{}).
+		For(&amphorav1beta1.ModelDeployment{}).
 		Owns(&corev1.Pod{}).
 		// Node label changes (region, GPU capacity) must re-check the
 		// deployments on that node promptly: residency is enforced on
@@ -393,7 +393,7 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 // observedNode returns the node of md's live pod (hijacked or cold-created),
 // or "" if it has none. Pods are matched by the hijackedBy label the
 // controller sets on every pod it assigns to a deployment.
-func (r *ModelDeploymentReconciler) observedNode(ctx context.Context, md *amphorav1alpha1.ModelDeployment) (string, error) {
+func (r *ModelDeploymentReconciler) observedNode(ctx context.Context, md *amphorav1beta1.ModelDeployment) (string, error) {
 	var owned corev1.PodList
 	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
 		return "", fmt.Errorf("listing pods to find the observed node: %w", err)
@@ -407,7 +407,7 @@ func (r *ModelDeploymentReconciler) observedNode(ctx context.Context, md *amphor
 }
 
 // observedCandidateNode returns the node of md's release candidate, if any.
-func (r *ModelDeploymentReconciler) observedCandidateNode(ctx context.Context, md *amphorav1alpha1.ModelDeployment) (string, error) {
+func (r *ModelDeploymentReconciler) observedCandidateNode(ctx context.Context, md *amphorav1beta1.ModelDeployment) (string, error) {
 	var owned corev1.PodList
 	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace),
 		client.MatchingLabels{hijackedByLabel: md.Name, roleLabel: roleCandidate}); err != nil {
@@ -428,7 +428,7 @@ func (r *ModelDeploymentReconciler) observedCandidateNode(ctx context.Context, m
 // keeps running somewhere the rules forbid, then the deployment is re-placed
 // from scratch on the next reconcile (Pending if no suitable node exists).
 // Traffic stops because status.endpoint is cleared by the non-Serving phase.
-func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model string, cause error) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amphorav1beta1.ModelDeployment, model string, cause error) (ctrl.Result, error) {
 	log.FromContext(ctx).Info("evicting: live placement violates current constraints", "model", model, "reason", cause.Error())
 	if err := r.deleteOwnedPods(ctx, md); err != nil {
 		return ctrl.Result{}, err
@@ -444,7 +444,7 @@ func (r *ModelDeploymentReconciler) evictAndReplace(ctx context.Context, md *amp
 }
 
 // deleteOwnedPods force-deletes every pod assigned to md (no drain).
-func (r *ModelDeploymentReconciler) deleteOwnedPods(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
+func (r *ModelDeploymentReconciler) deleteOwnedPods(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	var owned corev1.PodList
 	if err := r.List(ctx, &owned, client.InNamespace(md.Namespace), client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {
 		return fmt.Errorf("listing pods to evict: %w", err)
@@ -459,7 +459,7 @@ func (r *ModelDeploymentReconciler) deleteOwnedPods(ctx context.Context, md *amp
 
 // placementRequestFor derives the Packing Scheduler request from md's spec. An
 // unparseable gpuFraction is an error (the webhook normally rejects it first).
-func placementRequestFor(md *amphorav1alpha1.ModelDeployment) (scheduler.PlacementRequest, error) {
+func placementRequestFor(md *amphorav1beta1.ModelDeployment) (scheduler.PlacementRequest, error) {
 	vramMB, err := ParseGPUFractionVRAMMB(md.Spec.GPUFraction)
 	if err != nil {
 		return scheduler.PlacementRequest{}, err
@@ -500,7 +500,7 @@ func (r *ModelDeploymentReconciler) ensureRestored(ctx context.Context) error {
 	if err := r.syncSchedulerNodes(ctx); err != nil {
 		return fmt.Errorf("syncing GPU nodes before restoring placements: %w", err)
 	}
-	var all amphorav1alpha1.ModelDeploymentList
+	var all amphorav1beta1.ModelDeploymentList
 	if err := r.List(ctx, &all); err != nil {
 		return fmt.Errorf("listing ModelDeployments to restore placements: %w", err)
 	}

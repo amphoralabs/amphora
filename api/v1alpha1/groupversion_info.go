@@ -14,7 +14,8 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package v1alpha1 contains API Schema definitions for the amphora v1alpha1 API group
+// Package v1alpha1 contains API Schema definitions for the amphora v1alpha1 API group. It is
+// deprecated and still served, with the same schema as v1beta1, which is the version stored.
 // +kubebuilder:object:generate=true
 // +groupName=amphora.amphora.sh
 package v1alpha1

@@ -34,7 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/modelverify"
 	"github.com/amphoralabs/amphora/internal/scheduler"
@@ -106,17 +106,17 @@ var _ = Describe("Model file signature gate", func() {
 		})
 	})
 
-	modelFiles := func() *amphorav1alpha1.ModelFilesSpec {
-		return &amphorav1alpha1.ModelFilesSpec{
+	modelFiles := func() *amphorav1beta1.ModelFilesSpec {
+		return &amphorav1beta1.ModelFilesSpec{
 			PersistentVolumeClaim: testModelClaim, Path: testModelPath, SignaturePath: testModelSigPath,
 		}
 	}
-	create := func(name string, mf *amphorav1alpha1.ModelFilesSpec) types.NamespacedName {
+	create := func(name string, mf *amphorav1beta1.ModelFilesSpec) types.NamespacedName {
 		key := types.NamespacedName{Name: name, Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, ModelFiles: mf,
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, ModelFiles: mf,
 			},
 		})).To(Succeed())
 		DeferCleanup(func() { deleteAndFinalize(ctx, reconciler, key) })
@@ -128,9 +128,9 @@ var _ = Describe("Model file signature gate", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	get := func(key types.NamespacedName) amphorav1alpha1.ModelDeployment {
+	get := func(key types.NamespacedName) amphorav1beta1.ModelDeployment {
 		GinkgoHelper()
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, key, &md)).To(Succeed())
 		return md
 	}
@@ -354,31 +354,31 @@ var _ = Describe("Model file signature gate", func() {
 })
 
 func TestValidateModelFiles(t *testing.T) {
-	valid := amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: "w", Path: "m/tiny", SignaturePath: "m/tiny.sig"}
+	valid := amphorav1beta1.ModelFilesSpec{PersistentVolumeClaim: "w", Path: "m/tiny", SignaturePath: "m/tiny.sig"}
 	for _, tc := range []struct {
 		name   string
-		change func(*amphorav1alpha1.ModelFilesSpec)
+		change func(*amphorav1beta1.ModelFilesSpec)
 		want   string
 	}{
-		{"valid", func(*amphorav1alpha1.ModelFilesSpec) {}, ""},
-		{"valid mount path", func(m *amphorav1alpha1.ModelFilesSpec) { m.MountPath = "/srv/model" }, ""},
-		{"signature next to a prefix-sharing dir", func(m *amphorav1alpha1.ModelFilesSpec) {
+		{"valid", func(*amphorav1beta1.ModelFilesSpec) {}, ""},
+		{"valid mount path", func(m *amphorav1beta1.ModelFilesSpec) { m.MountPath = "/srv/model" }, ""},
+		{"signature next to a prefix-sharing dir", func(m *amphorav1beta1.ModelFilesSpec) {
 			m.SignaturePath = "m/tiny2.sig"
 		}, ""},
-		{"absolute path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "/m" }, pathField},
-		{"escaping path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "../m" }, pathField},
-		{"unclean path", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "m//tiny" }, pathField},
-		{"volume root", func(m *amphorav1alpha1.ModelFilesSpec) { m.Path = "." }, pathField},
-		{"signature inside the model", func(m *amphorav1alpha1.ModelFilesSpec) {
+		{"absolute path", func(m *amphorav1beta1.ModelFilesSpec) { m.Path = "/m" }, pathField},
+		{"escaping path", func(m *amphorav1beta1.ModelFilesSpec) { m.Path = "../m" }, pathField},
+		{"unclean path", func(m *amphorav1beta1.ModelFilesSpec) { m.Path = "m//tiny" }, pathField},
+		{"volume root", func(m *amphorav1beta1.ModelFilesSpec) { m.Path = "." }, pathField},
+		{"signature inside the model", func(m *amphorav1beta1.ModelFilesSpec) {
 			m.SignaturePath = "m/tiny/model.sig"
 		}, "outside"},
-		{"signature is the model dir", func(m *amphorav1alpha1.ModelFilesSpec) { m.SignaturePath = "m/tiny" }, "outside"},
-		{"escaping signature", func(m *amphorav1alpha1.ModelFilesSpec) {
+		{"signature is the model dir", func(m *amphorav1beta1.ModelFilesSpec) { m.SignaturePath = "m/tiny" }, "outside"},
+		{"escaping signature", func(m *amphorav1beta1.ModelFilesSpec) {
 			m.SignaturePath = "../x.sig"
 		}, "spec.modelFiles.signaturePath"},
-		{"relative mount", func(m *amphorav1alpha1.ModelFilesSpec) { m.MountPath = "models" }, "mountPath"},
-		{"root mount", func(m *amphorav1alpha1.ModelFilesSpec) { m.MountPath = "/" }, "mountPath"},
-		{"no claim", func(m *amphorav1alpha1.ModelFilesSpec) { m.PersistentVolumeClaim = "" }, "persistentVolumeClaim"},
+		{"relative mount", func(m *amphorav1beta1.ModelFilesSpec) { m.MountPath = "models" }, "mountPath"},
+		{"root mount", func(m *amphorav1beta1.ModelFilesSpec) { m.MountPath = "/" }, "mountPath"},
+		{"no claim", func(m *amphorav1beta1.ModelFilesSpec) { m.PersistentVolumeClaim = "" }, "persistentVolumeClaim"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mf := valid

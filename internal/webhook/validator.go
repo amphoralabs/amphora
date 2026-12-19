@@ -37,7 +37,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/controller"
 	"github.com/amphoralabs/amphora/internal/imageverify"
 	"github.com/amphoralabs/amphora/internal/scheduler"
@@ -48,17 +48,17 @@ import (
 // ModelDeployments and PausePools cannot be created or changed while the
 // manager is down; deletes are not intercepted.
 
-//+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1alpha1-modeldeployment,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=modeldeployments,verbs=create;update,versions=v1alpha1,name=vmodeldeployment.kb.io,admissionReviewVersions=v1
-//+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1alpha1-pausepool,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=pausepools,verbs=create;update,versions=v1alpha1,name=vpausepool.kb.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1beta1-modeldeployment,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=modeldeployments,verbs=create;update,versions=v1beta1,name=vmodeldeployment.kb.io,admissionReviewVersions=v1
+//+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1beta1-pausepool,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=pausepools,verbs=create;update,versions=v1beta1,name=vpausepool.kb.io,admissionReviewVersions=v1
 
 // SetupWithManager registers both validators with mgr's webhook server.
 // md configures the ModelDeployment validator from what the manager verifies.
 func SetupWithManager(mgr ctrl.Manager, md ModelDeploymentValidator) error {
-	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.ModelDeployment{}).
+	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1beta1.ModelDeployment{}).
 		WithValidator(&md).Complete(); err != nil {
 		return fmt.Errorf("registering ModelDeployment webhook: %w", err)
 	}
-	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1alpha1.PausePool{}).
+	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1beta1.PausePool{}).
 		WithValidator(&PausePoolValidator{}).Complete(); err != nil {
 		return fmt.Errorf("registering PausePool webhook: %w", err)
 	}
@@ -110,7 +110,7 @@ func (v *ModelDeploymentValidator) ValidateDelete(context.Context, runtime.Objec
 }
 
 func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warnings, error) {
-	md, ok := obj.(*amphorav1alpha1.ModelDeployment)
+	md, ok := obj.(*amphorav1beta1.ModelDeployment)
 	if !ok {
 		return nil, fmt.Errorf("expected a ModelDeployment, got %T", obj)
 	}
@@ -157,8 +157,8 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 
 	knownClass := true
 	switch spec.TenancyClass {
-	case amphorav1alpha1.TenancySingleTenant, amphorav1alpha1.TenancyTrustedMultiTenant:
-	case amphorav1alpha1.TenancyRegulatedMultiTenant:
+	case amphorav1beta1.TenancySingleTenant, amphorav1beta1.TenancyTrustedMultiTenant:
+	case amphorav1beta1.TenancyRegulatedMultiTenant:
 		// MIG-only, hardware-enforced isolation; the CRD documents
 		// gpuFraction as required here.
 		if spec.GPUFraction == "" {
@@ -181,7 +181,7 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	errs = append(errs, validateRegions(spec.AllowedRegions)...)
 
 	errs = append(errs, validateResources("spec.resources", derefResources(spec.Resources))...)
-	if !hasExtendedResource(derefResources(spec.Resources)) && (spec.GPUFraction != "" || spec.TenancyClass == amphorav1alpha1.TenancyRegulatedMultiTenant) {
+	if !hasExtendedResource(derefResources(spec.Resources)) && (spec.GPUFraction != "" || spec.TenancyClass == amphorav1beta1.TenancyRegulatedMultiTenant) {
 		// gpuFraction and tenancyClass steer the Packing Scheduler; only a
 		// resource request makes Kubernetes allocate and isolate a device.
 		warnings = append(warnings, "spec.resources requests no GPU or MIG resource (for example nvidia.com/gpu): "+
@@ -234,7 +234,7 @@ func validateRegions(regions []string) []error {
 }
 
 // validateRollout checks spec.rollout, if set.
-func (v *ModelDeploymentValidator) validateRollout(ro *amphorav1alpha1.RolloutSpec) []error {
+func (v *ModelDeploymentValidator) validateRollout(ro *amphorav1beta1.RolloutSpec) []error {
 	if ro == nil {
 		return nil
 	}
@@ -274,7 +274,7 @@ func (v *PausePoolValidator) ValidateDelete(context.Context, runtime.Object) (ad
 }
 
 func validatePausePool(obj runtime.Object) (admission.Warnings, error) {
-	pool, ok := obj.(*amphorav1alpha1.PausePool)
+	pool, ok := obj.(*amphorav1beta1.PausePool)
 	if !ok {
 		return nil, fmt.Errorf("expected a PausePool, got %T", obj)
 	}

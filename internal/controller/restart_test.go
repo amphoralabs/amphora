@@ -27,7 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -48,9 +48,9 @@ var _ = Describe("ModelDeployment placement survives a controller restart", func
 		}})).To(Succeed())
 	}
 	newMD := func(name string) types.NamespacedName {
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec:       amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant},
+			Spec:       amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant},
 		})).To(Succeed())
 		return types.NamespacedName{Name: name, Namespace: testNamespace}
 	}
@@ -108,7 +108,7 @@ var _ = Describe("ModelDeployment placement survives a controller restart", func
 		restarted := &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Scheduler: scheduler.NewScheduler(nil)}
 		Expect(restarted.syncSchedulerNodes(ctx)).To(Succeed())
 		_, err := restarted.Scheduler.Restore(scheduler.PlacementRequest{
-			Model: "default/squatter", TenancyClass: amphorav1alpha1.TenancySingleTenant, VRAMMB: 8192,
+			Model: "default/squatter", TenancyClass: amphorav1beta1.TenancySingleTenant, VRAMMB: 8192,
 		}, observed)
 		Expect(err).NotTo(HaveOccurred())
 
@@ -116,7 +116,7 @@ var _ = Describe("ModelDeployment placement survives a controller restart", func
 		result, err := restarted.Reconcile(ctx, reconcile.Request{NamespacedName: victim})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).NotTo(BeZero())
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, victim, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhasePending))
 		Expect(md.Status.ActivePod).To(BeEmpty())
@@ -142,7 +142,7 @@ var _ = Describe("ModelDeployment placement survives a controller restart", func
 		newcomer := newMD("restart-newcomer")
 		reconcileN(restarted, newcomer, 2)
 
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, newcomer, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhasePending), "the only node is occupied by a SingleTenant deployment")
 		err := k8sClient.Get(ctx, types.NamespacedName{Name: "restart-newcomer-serve", Namespace: testNamespace}, &corev1.Pod{})
@@ -177,7 +177,7 @@ var _ = Describe("ModelDeployment placement survives a controller restart", func
 		markPodReady(ctx, key)
 		reconcileN(r, md, 1)
 		Expect(prober.lastURL).To(Equal("https://10.0.0.7:8443/health"))
-		var got amphorav1alpha1.ModelDeployment
+		var got amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, md, &got)).To(Succeed())
 		Expect(got.Status.Phase).To(Equal(PhaseServing))
 		Expect(got.Status.Endpoint).To(Equal("https://10.0.0.7:8443"))

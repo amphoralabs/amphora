@@ -27,7 +27,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 // listPausePods returns only non-terminating pods for poolName: envtest has
@@ -60,11 +60,11 @@ var _ = Describe("PausePool Controller", func() {
 			}
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
-			pool := &amphorav1alpha1.PausePool{
+			pool := &amphorav1beta1.PausePool{
 				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.PausePoolSpec{
+				Spec: amphorav1beta1.PausePoolSpec{
 					NodeName:     nodeName,
-					TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant,
 					GPUSlice:     testMIGProfile,
 					TargetSize:   2,
 					PauseImage:   testPauseImage,
@@ -77,7 +77,7 @@ var _ = Describe("PausePool Controller", func() {
 			for _, p := range listPausePods(ctx, poolName) {
 				_ = k8sClient.Delete(ctx, &p)
 			}
-			var pool amphorav1alpha1.PausePool
+			var pool amphorav1beta1.PausePool
 			if err := k8sClient.Get(ctx, key, &pool); err == nil {
 				_ = k8sClient.Delete(ctx, &pool)
 			}
@@ -94,10 +94,10 @@ var _ = Describe("PausePool Controller", func() {
 			for _, p := range pods {
 				Expect(p.Spec.NodeName).To(Equal(nodeName))
 				Expect(p.Spec.Containers[0].Image).To(Equal(testPauseImage))
-				Expect(p.Labels[pausePodTenancyLabel]).To(Equal(string(amphorav1alpha1.TenancyRegulatedMultiTenant)))
+				Expect(p.Labels[pausePodTenancyLabel]).To(Equal(string(amphorav1beta1.TenancyRegulatedMultiTenant)))
 			}
 
-			var updated amphorav1alpha1.PausePool
+			var updated amphorav1beta1.PausePool
 			Expect(k8sClient.Get(ctx, key, &updated)).To(Succeed())
 			Expect(updated.Status.CurrentSize).To(Equal(int32(2)))
 			Expect(updated.Status.PausePodNames).To(HaveLen(2))
@@ -112,7 +112,7 @@ var _ = Describe("PausePool Controller", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listPausePods(ctx, poolName)).To(HaveLen(2))
 
-			var pool amphorav1alpha1.PausePool
+			var pool amphorav1beta1.PausePool
 			Expect(k8sClient.Get(ctx, key, &pool)).To(Succeed())
 			pool.Spec.TargetSize = 1
 			Expect(k8sClient.Update(ctx, &pool)).To(Succeed())
@@ -137,11 +137,11 @@ var _ = Describe("PausePool Controller", func() {
 			node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}}
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
-			pool := &amphorav1alpha1.PausePool{
+			pool := &amphorav1beta1.PausePool{
 				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.PausePoolSpec{
+				Spec: amphorav1beta1.PausePoolSpec{
 					NodeName:     nodeName,
-					TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant,
 					GPUSlice:     testMIGProfile,
 					TargetSize:   1,
 				},
@@ -150,7 +150,7 @@ var _ = Describe("PausePool Controller", func() {
 		})
 
 		AfterEach(func() {
-			var pool amphorav1alpha1.PausePool
+			var pool amphorav1beta1.PausePool
 			if err := k8sClient.Get(ctx, key, &pool); err == nil {
 				_ = k8sClient.Delete(ctx, &pool)
 			}
@@ -164,7 +164,7 @@ var _ = Describe("PausePool Controller", func() {
 
 			Expect(listPausePods(ctx, poolName)).To(BeEmpty())
 
-			var updated amphorav1alpha1.PausePool
+			var updated amphorav1beta1.PausePool
 			Expect(k8sClient.Get(ctx, key, &updated)).To(Succeed())
 			readyCond := findReady(updated.Status.Conditions)
 			Expect(readyCond).NotTo(BeNil())
@@ -192,11 +192,11 @@ var _ = Describe("PausePool Controller", func() {
 			}
 			Expect(k8sClient.Create(ctx, node)).To(Succeed())
 
-			pool := &amphorav1alpha1.PausePool{
+			pool := &amphorav1beta1.PausePool{
 				ObjectMeta: metav1.ObjectMeta{Name: poolName, Namespace: testNamespace},
-				Spec: amphorav1alpha1.PausePoolSpec{
+				Spec: amphorav1beta1.PausePoolSpec{
 					NodeName:     nodeName,
-					TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
+					TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant,
 					GPUSlice:     "timeslice",
 					TargetSize:   1,
 				},
@@ -205,7 +205,7 @@ var _ = Describe("PausePool Controller", func() {
 		})
 
 		AfterEach(func() {
-			var pool amphorav1alpha1.PausePool
+			var pool amphorav1beta1.PausePool
 			if err := k8sClient.Get(ctx, key, &pool); err == nil {
 				_ = k8sClient.Delete(ctx, &pool)
 			}
@@ -223,7 +223,7 @@ var _ = Describe("PausePool Controller", func() {
 
 			Expect(listPausePods(ctx, poolName)).To(BeEmpty())
 
-			var updated amphorav1alpha1.PausePool
+			var updated amphorav1beta1.PausePool
 			Expect(k8sClient.Get(ctx, key, &updated)).To(Succeed())
 			readyCond := findReady(updated.Status.Conditions)
 			Expect(readyCond).NotTo(BeNil())

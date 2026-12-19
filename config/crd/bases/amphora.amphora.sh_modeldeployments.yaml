@@ -27,7 +27,674 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Ready")].reason
       name: Reason
       type: string
+    deprecated: true
+    deprecationWarning: amphora.amphora.sh/v1alpha1 is deprecated; use amphora.amphora.sh/v1beta1
+      (same fields)
     name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: ModelDeployment is the Schema for the modeldeployments API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: ModelDeploymentSpec defines the desired state of ModelDeployment
+            properties:
+              allowedRegions:
+                description: |-
+                  AllowedRegions constrains scheduling/failover to these regions/clusters (data
+                  residency enforcement). Required for RegulatedMultiTenant.
+                items:
+                  type: string
+                type: array
+              args:
+                description: |-
+                  Args are the model container's arguments, passed to its image's
+                  entrypoint (for example vLLM's "--model", "--served-model-name" and
+                  "--gpu-memory-utilization").
+                items:
+                  type: string
+                maxItems: 200
+                type: array
+                x-kubernetes-list-type: atomic
+              env:
+                description: |-
+                  Env are environment variables of the model container. A value is set
+                  inline or read from a key of a ConfigMap or Secret in the deployment's
+                  namespace. Names starting with AMPHORA_ are reserved.
+                items:
+                  description: |-
+                    ModelEnvVar is an environment variable of the model container: Value, or
+                    exactly one of ConfigMapKeyRef and SecretKeyRef.
+                  properties:
+                    configMapKeyRef:
+                      description: ConfigMapKeyRef reads the value from a ConfigMap
+                        of the namespace.
+                      properties:
+                        key:
+                          description: The key to select.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the ConfigMap or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    name:
+                      maxLength: 128
+                      minLength: 1
+                      type: string
+                    secretKeyRef:
+                      description: SecretKeyRef reads the value from a Secret of the
+                        namespace.
+                      properties:
+                        key:
+                          description: The key of the secret to select from.  Must
+                            be a valid secret key.
+                          type: string
+                        name:
+                          default: ""
+                          description: |-
+                            Name of the referent.
+                            This field is effectively required, but due to backwards compatibility is
+                            allowed to be empty. Instances of this type with an empty value here are
+                            almost certainly wrong.
+                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                          type: string
+                        optional:
+                          description: Specify whether the Secret or its key must
+                            be defined
+                          type: boolean
+                      required:
+                      - key
+                      type: object
+                      x-kubernetes-map-type: atomic
+                    value:
+                      type: string
+                  required:
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set at most one of value, configMapKeyRef and secretKeyRef
+                    rule: '(has(self.value) ? 1 : 0) + (has(self.configMapKeyRef)
+                      ? 1 : 0) + (has(self.secretKeyRef) ? 1 : 0) <= 1'
+                maxItems: 100
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+              evalGate:
+                description: EvalGate configures the pre-traffic-flip canary probe.
+                properties:
+                  canaryConfigMapRef:
+                    description: |-
+                      CanaryConfigMapRef names a ConfigMap, in the deployment's own namespace,
+                      whose "canaries.json" key is a JSON array of canaries (all must pass) or
+                      {"min_passing": N, "canaries": [...]}. A canary is {prompt, max_tokens?,
+                      match?, expected?, any_of?, expected_json?, tolerance?}; match is exact
+                      (default), normalized, contains, regex, number or json. Honored only when
+                      Enabled is true. Each prompt is sent to the serving pod's /v1/completions
+                      (temperature 0, model = ServedModelName). All canaries together must
+                      finish within CanaryTimeoutMillis.
+                    type: string
+                  canaryTimeoutMillis:
+                    default: 10000
+                    description: |-
+                      CanaryTimeoutMillis bounds all canary prompts together, after the health
+                      probe passes. Generating text takes far longer than a health check, so
+                      this is separate from TimeoutMillis. Exceeding it fails closed.
+                    format: int32
+                    maximum: 120000
+                    minimum: 1
+                    type: integer
+                  checker:
+                    description: |-
+                      Checker names a checker registered with the manager (--checker
+                      name=url). Honored only when Enabled is true. The controller asks the
+                      checker for prompts, sends them to the serving pod, and promotes only
+                      if the checker's verdict on the answers passes; it runs after the
+                      canaries, if any. A checker that is not registered, unreachable or
+                      malformed fails closed.
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  checkerTimeoutMillis:
+                    default: 30000
+                    description: |-
+                      CheckerTimeoutMillis bounds the whole checker run: fetching the
+                      cases, sending them to the pod and fetching the verdict. Exceeding it
+                      fails closed.
+                    format: int32
+                    maximum: 120000
+                    minimum: 1
+                    type: integer
+                  enabled:
+                    default: false
+                    description: |-
+                      Enabled turns on the eval gate. If false, only the default latency-only probe runs
+                      and the audit trail records the deployment as "quality unverified".
+                    type: boolean
+                  probePort:
+                    default: 8000
+                    description: |-
+                      ProbePort is the port on the serving pod the gate's health probe
+                      targets. Defaults to 8000 (vLLM's default server port).
+                    format: int32
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                  servedModelName:
+                    description: |-
+                      ServedModelName is the "model" value sent with canary prompts. Defaults
+                      to the ModelDeployment name. Set it when the serving image registers the
+                      model under another name (for example vLLM's --served-model-name).
+                    maxLength: 253
+                    type: string
+                  timeoutMillis:
+                    default: 150
+                    description: |-
+                      TimeoutMillis is the deadline for the gate's health probe; on timeout the
+                      controller fails closed (traffic is not flipped, the swap is rolled back).
+                      Canary prompts have their own budget, CanaryTimeoutMillis.
+                    format: int32
+                    minimum: 1
+                    type: integer
+                type: object
+              gpuFraction:
+                description: |-
+                  GPUFraction is the share of a GPU requested: a MIG profile (e.g. "1g.10gb", or
+                  "1g.24gb-me" on GPUs that only offer suffixed profiles) for a hardware-isolated
+                  slice, or "timeslice" for a time-sliced share with no guaranteed VRAM or fault
+                  isolation (TrustedMultiTenant only). Empty states no preference:
+                  TrustedMultiTenant then gets a MIG slice. Required, and a MIG profile, when
+                  TenancyClass is RegulatedMultiTenant (enforced by the admission webhook).
+                type: string
+              image:
+                description: Image is the container image serving the model (e.g.
+                  a vLLM-based image).
+                type: string
+              maxColocatedModels:
+                description: |-
+                  MaxColocatedModels caps how many models the Packing Scheduler may place on the
+                  same physical GPU alongside this one.
+                format: int32
+                minimum: 1
+                type: integer
+              modelFiles:
+                description: |-
+                  ModelFiles names model files the model server loads from a volume and
+                  the signature that must cover them. When set, the files are verified
+                  before the server starts and the deployment always runs in a newly
+                  created pod, never one taken from a PausePool (a running pod cannot
+                  gain the verification step). Requires the manager to be configured
+                  with a model signing key. Immutable after creation.
+                properties:
+                  mountPath:
+                    default: /models
+                    description: |-
+                      MountPath is where the model server sees the model directory,
+                      read-only. Point the server at it (for example vLLM's --model).
+                    maxLength: 1024
+                    type: string
+                  path:
+                    description: |-
+                      Path is the model directory inside the volume, relative to its root.
+                      Every file under it must be covered by the signature.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                  persistentVolumeClaim:
+                    description: |-
+                      PersistentVolumeClaim names the claim, in the deployment's namespace,
+                      that holds the files. Serving pods are bound to a node directly, so the
+                      claim must already be bound and reachable from any node the deployment
+                      may run on (for example a ReadOnlyMany or ReadWriteMany network volume).
+                    maxLength: 253
+                    minLength: 1
+                    type: string
+                  signaturePath:
+                    description: |-
+                      SignaturePath is the signature file inside the volume, relative to its
+                      root, as written by `model_signing sign`. It must be outside Path.
+                    maxLength: 1024
+                    minLength: 1
+                    type: string
+                required:
+                - path
+                - persistentVolumeClaim
+                - signaturePath
+                type: object
+              priorityClass:
+                description: PriorityClass governs preemption order among co-located
+                  models on a shared GPU.
+                type: string
+              resources:
+                description: |-
+                  Resources are the resource requests and limits of the model container,
+                  used verbatim. This is what makes Kubernetes (and the NVIDIA device
+                  plugin) actually allocate a GPU or MIG slice: the Packing Scheduler's
+                  gpuFraction is placement policy, not a reservation. Name the extended
+                  resource your cluster exposes, for example "nvidia.com/gpu" or, with
+                  the mixed MIG strategy, "nvidia.com/mig-1g.10gb". Set limits equal to
+                  requests for every resource (and set cpu and memory) for Guaranteed QoS.
+
+                  A deployment hijacks an idle PausePool pod only when the pool's
+                  resources are identical, since a running pod's resources cannot change.
+                  Immutable after creation.
+                properties:
+                  claims:
+                    description: |-
+                      Claims lists the names of resources, defined in spec.resourceClaims,
+                      that are used by this container.
+
+                      This field depends on the
+                      DynamicResourceAllocation feature gate.
+
+                      This field is immutable. It can only be set for containers.
+                    items:
+                      description: ResourceClaim references one entry in PodSpec.ResourceClaims.
+                      properties:
+                        name:
+                          description: |-
+                            Name must match the name of one entry in pod.spec.resourceClaims of
+                            the Pod where this field is used. It makes that resource available
+                            inside a container.
+                          type: string
+                        request:
+                          description: |-
+                            Request is the name chosen for a request in the referenced claim.
+                            If empty, everything from the claim is made available, otherwise
+                            only the result of this request.
+                          type: string
+                      required:
+                      - name
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Limits describes the maximum amount of compute resources allowed.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: |-
+                      Requests describes the minimum amount of compute resources required.
+                      If Requests is omitted for a container, it defaults to Limits if that is explicitly specified,
+                      otherwise to an implementation-defined value. Requests cannot exceed Limits.
+                      More info: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+                    type: object
+                type: object
+              rollout:
+                description: |-
+                  Rollout moves traffic to a new version gradually. When a Serving
+                  deployment's spec changes, the new version is first gated like any
+                  release; with Rollout set it then receives a growing share of requests
+                  (Steps) instead of all of them at once, and is rolled back if too many
+                  of its requests fail. Without Rollout a new version that passes the
+                  gate takes all traffic at once.
+                properties:
+                  maxErrorPercent:
+                    description: |-
+                      MaxErrorPercent is the share of the new version's requests that may
+                      fail (a 5xx answer, or no answer) before it is rolled back, measured
+                      over the whole rollout. Defaults to 5; 0 rolls back on any failure.
+                    format: int32
+                    maximum: 100
+                    minimum: 0
+                    type: integer
+                  minRequests:
+                    description: |-
+                      MinRequests is how many requests the new version must answer during a
+                      step before the rollout moves on; the step lasts longer until it has.
+                      Defaults to 0 (time alone).
+                    format: int64
+                    minimum: 0
+                    type: integer
+                  stepSeconds:
+                    description: StepSeconds is how long each step lasts. Defaults
+                      to 60.
+                    format: int32
+                    maximum: 86400
+                    minimum: 5
+                    type: integer
+                  steps:
+                    description: |-
+                      Steps are the percentages of requests sent to the new version, in
+                      strictly increasing order; after the last step it takes all of them.
+                    items:
+                      format: int32
+                      maximum: 99
+                      minimum: 1
+                      type: integer
+                    maxItems: 10
+                    minItems: 1
+                    type: array
+                    x-kubernetes-list-type: atomic
+                required:
+                - steps
+                type: object
+              tenancyClass:
+                description: |-
+                  TenancyClass is immutable post-creation: downgrading isolation guarantees on a
+                  running workload requires deleting and recreating the ModelDeployment.
+                enum:
+                - SingleTenant
+                - TrustedMultiTenant
+                - RegulatedMultiTenant
+                type: string
+                x-kubernetes-validations:
+                - message: tenancyClass is immutable; delete and recreate to change
+                    isolation guarantees
+                  rule: self == oldSelf
+              volumes:
+                description: |-
+                  Volumes are mounted into the model container: a PersistentVolumeClaim,
+                  ConfigMap, Secret or emptyDir (for example a memory-backed /dev/shm).
+                  Host paths and other volume types are not allowed.
+                items:
+                  description: |-
+                    ModelVolume is a volume mounted into the model container from exactly one
+                    source.
+                  properties:
+                    configMap:
+                      description: ConfigMap names a ConfigMap of the namespace.
+                      type: string
+                    emptyDir:
+                      description: EmptyDir is scratch space that lives as long as
+                        the pod.
+                      properties:
+                        medium:
+                          description: |-
+                            Medium is "" (node disk) or "Memory" (RAM, counted against the
+                            container's memory).
+                          enum:
+                          - ""
+                          - Memory
+                          type: string
+                        sizeLimit:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          description: SizeLimit caps its size.
+                          pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                          x-kubernetes-int-or-string: true
+                      type: object
+                    mountPath:
+                      description: 'MountPath is where the model container sees it:
+                        a clean absolute path.'
+                      minLength: 2
+                      type: string
+                    name:
+                      description: |-
+                        Name is the volume's name in the pod. Names starting with amphora- are
+                        reserved.
+                      maxLength: 63
+                      minLength: 1
+                      type: string
+                    persistentVolumeClaim:
+                      description: PersistentVolumeClaim names a claim of the namespace.
+                      type: string
+                    readOnly:
+                      description: |-
+                        ReadOnly mounts it read-only. ConfigMaps and Secrets are always
+                        read-only.
+                      type: boolean
+                    secret:
+                      description: Secret names a Secret of the namespace.
+                      type: string
+                  required:
+                  - mountPath
+                  - name
+                  type: object
+                  x-kubernetes-validations:
+                  - message: set exactly one of persistentVolumeClaim, configMap,
+                      secret and emptyDir
+                    rule: '(has(self.persistentVolumeClaim) ? 1 : 0) + (has(self.configMap)
+                      ? 1 : 0) + (has(self.secret) ? 1 : 0) + (has(self.emptyDir)
+                      ? 1 : 0) == 1'
+                maxItems: 20
+                type: array
+                x-kubernetes-list-map-keys:
+                - name
+                x-kubernetes-list-type: map
+            required:
+            - image
+            - tenancyClass
+            type: object
+            x-kubernetes-validations:
+            - message: resources are immutable; delete and recreate to change them
+              rule: has(self.resources) == has(oldSelf.resources) && (!has(self.resources)
+                || self.resources == oldSelf.resources)
+            - message: modelFiles is immutable; delete and recreate to change it
+              rule: has(self.modelFiles) == has(oldSelf.modelFiles) && (!has(self.modelFiles)
+                || self.modelFiles == oldSelf.modelFiles)
+          status:
+            description: ModelDeploymentStatus defines the observed state of ModelDeployment
+            properties:
+              activePod:
+                description: |-
+                  ActivePod names the pod currently serving (or warming up for) this
+                  ModelDeployment: hijacked from a matching PausePool, or cold-created
+                  when none had an idle pod. Empty until a pod has been assigned.
+                type: string
+              candidatePod:
+                description: |-
+                  CandidatePod names the pod of a release in progress: a Serving
+                  deployment whose spec changed keeps serving from ActivePod while a
+                  pod for the new spec is started beside it and gated. It replaces
+                  ActivePod only if it passes; otherwise ActivePod keeps serving.
+                type: string
+              conditions:
+                description: |-
+                  Conditions surfaces gate outcomes, e.g. QualityVerified=False with
+                  reason LatencyOnly while only the default latency probe runs. Ready says
+                  whether the deployment receives traffic and, if not, why (reasons such as
+                  NoNodeFits, Evicted, PodFailed, ImageNotVerified, Warming; the message
+                  gives the details).
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+              effectivePackingMode:
+                description: |-
+                  EffectivePackingMode records what the Packing Scheduler actually assigned (MIG/TimeSlice/None),
+                  so drift from the requested TenancyClass guarantee is observable.
+                type: string
+              endpoint:
+                description: |-
+                  Endpoint is the base URL (e.g. "http://10.0.0.5:8000") of the pod
+                  serving this deployment. Set only while Phase is Serving; the Proxy
+                  watches it to learn which models are warm.
+                type: string
+              evalFailures:
+                description: |-
+                  EvalFailures counts consecutive eval-gate failures for this
+                  deployment. At the controller's threshold, auto-promotion pauses until
+                  an operator approves (circuit breaker).
+                format: int32
+                type: integer
+              modelFilesDigest:
+                description: |-
+                  ModelFilesDigest is the root digest ("sha256:<hex>") of the model files
+                  the active pod verified against spec.modelFiles' signature: a digest
+                  over every file's digest, as the signature records it. Empty until
+                  verification passes for the active pod.
+                type: string
+              observedGeneration:
+                description: ObservedGeneration is the most recent generation reconciled
+                  by the controller.
+                format: int64
+                type: integer
+              phase:
+                description: Phase is a coarse human-readable state (e.g. Pending,
+                  Warm, Serving, RolledBack).
+                type: string
+              rollout:
+                description: |-
+                  Rollout is set while a new version that passed the gate receives part
+                  of the traffic (spec.rollout).
+                properties:
+                  endpoint:
+                    description: |-
+                      Endpoint is the new version's base URL. The Proxy sends Weight percent
+                      of requests there and the rest to status.endpoint.
+                    type: string
+                  errors:
+                    format: int64
+                    type: integer
+                  modelFilesDigest:
+                    description: |-
+                      ModelFilesDigest, QualityReason and QualityMessage are the new
+                      version's gate results, applied when it takes all traffic.
+                    type: string
+                  pod:
+                    description: Pod is the new version's pod (status.candidatePod).
+                    type: string
+                  qualityMessage:
+                    type: string
+                  qualityReason:
+                    type: string
+                  requests:
+                    description: |-
+                      Requests and Errors count the new version's requests, and those that
+                      failed, since the rollout began (as the Proxy reports them).
+                    format: int64
+                    type: integer
+                  step:
+                    description: Step is the index of the current step in spec.rollout.steps.
+                    format: int32
+                    type: integer
+                  stepStartRequests:
+                    description: StepStartRequests is Requests when the current step
+                      began.
+                    format: int64
+                    type: integer
+                  stepStartedAt:
+                    description: StepStartedAt is when the current step began.
+                    format: date-time
+                    type: string
+                  weight:
+                    description: Weight is the percentage of requests sent to Endpoint.
+                    format: int32
+                    type: integer
+                required:
+                - endpoint
+                - pod
+                - step
+                - stepStartedAt
+                - weight
+                type: object
+            type: object
+        type: object
+    served: true
+    storage: false
+    subresources:
+      status: {}
+  - additionalPrinterColumns:
+    - jsonPath: .spec.tenancyClass
+      name: Tenancy
+      type: string
+    - jsonPath: .status.phase
+      name: Phase
+      type: string
+    - jsonPath: .status.effectivePackingMode
+      name: Packing
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Ready")].reason
+      name: Reason
+      type: string
+    name: v1beta1
     schema:
       openAPIV3Schema:
         description: ModelDeployment is the Schema for the modeldeployments API

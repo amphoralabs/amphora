@@ -34,7 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -111,7 +111,7 @@ var _ = Describe("ModelDeployment eval gate", func() {
 
 	// warm creates a node + deployment and reconciles it to Warming with a
 	// cold-created pod (no PausePool exists).
-	warmWithGate := func(name string, gate amphorav1alpha1.EvalGateSpec, withRunner bool) {
+	warmWithGate := func(name string, gate amphorav1beta1.EvalGateSpec, withRunner bool) {
 		mdKey = types.NamespacedName{Name: name, Namespace: testNamespace}
 		prober = &fakeProber{}
 		canary = &fakeCanary{}
@@ -123,10 +123,10 @@ var _ = Describe("ModelDeployment eval gate", func() {
 			reconciler.CanaryRunner = canary
 		}
 		Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "80000"}}})).To(Succeed())
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant,
 				EvalGate: gate,
 			},
 		})).To(Succeed())
@@ -134,14 +134,14 @@ var _ = Describe("ModelDeployment eval gate", func() {
 			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 			Expect(err).NotTo(HaveOccurred())
 		}
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		Expect(md.Status.Phase).To(Equal(PhaseWarming))
 	}
 	warm := func(name string, timeoutMillis int32) {
-		warmWithGate(name, amphorav1alpha1.EvalGateSpec{TimeoutMillis: timeoutMillis}, true)
+		warmWithGate(name, amphorav1beta1.EvalGateSpec{TimeoutMillis: timeoutMillis}, true)
 	}
-	canaryGate := amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150, Enabled: true, CanaryConfigMapRef: canaryCMName}
+	canaryGate := amphorav1beta1.EvalGateSpec{TimeoutMillis: 150, Enabled: true, CanaryConfigMapRef: canaryCMName}
 	putCanaries := func(data string) {
 		cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: canaryCMName, Namespace: testNamespace}, Data: map[string]string{canaryConfigKey: data}}
 		Expect(k8sClient.Create(ctx, cm)).To(Succeed())
@@ -150,8 +150,8 @@ var _ = Describe("ModelDeployment eval gate", func() {
 	podKey := func() types.NamespacedName {
 		return types.NamespacedName{Name: mdKey.Name + "-serve", Namespace: testNamespace}
 	}
-	get := func() amphorav1alpha1.ModelDeployment {
-		var md amphorav1alpha1.ModelDeployment
+	get := func() amphorav1beta1.ModelDeployment {
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		return md
 	}
@@ -301,7 +301,7 @@ var _ = Describe("ModelDeployment eval gate", func() {
 	})
 
 	It("rolls back a release its checker refuses", func() {
-		gate := amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150, Enabled: true, Checker: testChecker}
+		gate := amphorav1beta1.EvalGateSpec{TimeoutMillis: 150, Enabled: true, Checker: testChecker}
 		warmWithGate("eval-checker-refuse", gate, true)
 		reconciler.Checkers = map[string]Checker{testChecker: &fakeChecker{cases: []CheckerCase{{ID: "a", Prompt: "p"}},
 			verdict: CheckerVerdict{Passed: refusing(), Summary: "unsafe answer to case a"}}}
@@ -387,7 +387,7 @@ var _ = Describe("ModelDeployment eval gate", func() {
 
 	It("ignores canaryConfigMapRef unless evalGate.enabled, staying latency-only", func() {
 		putCanaries(`[{"prompt":"2+2=","expected":"4"}]`)
-		warmWithGate("eval-canary-disabled", amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150, CanaryConfigMapRef: canaryCMName}, true)
+		warmWithGate("eval-canary-disabled", amphorav1beta1.EvalGateSpec{TimeoutMillis: 150, CanaryConfigMapRef: canaryCMName}, true)
 		markPodReady(ctx, podKey())
 		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 		Expect(err).NotTo(HaveOccurred())

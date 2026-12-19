@@ -26,7 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 const (
@@ -39,14 +39,14 @@ const (
 	unknownClass      = "Bogus"
 )
 
-func md(spec amphorav1alpha1.ModelDeploymentSpec) *amphorav1alpha1.ModelDeployment {
-	return &amphorav1alpha1.ModelDeployment{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "ns"}, Spec: spec}
+func md(spec amphorav1beta1.ModelDeploymentSpec) *amphorav1beta1.ModelDeployment {
+	return &amphorav1beta1.ModelDeployment{ObjectMeta: metav1.ObjectMeta{Name: "m", Namespace: "ns"}, Spec: spec}
 }
 
 func TestModelDeploymentValidation(t *testing.T) {
-	regulated := func(mut func(*amphorav1alpha1.ModelDeploymentSpec)) *amphorav1alpha1.ModelDeployment {
-		s := amphorav1alpha1.ModelDeploymentSpec{
-			Image: testImage, TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
+	regulated := func(mut func(*amphorav1beta1.ModelDeploymentSpec)) *amphorav1beta1.ModelDeployment {
+		s := amphorav1beta1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant,
 			GPUFraction: "1g.10gb", AllowedRegions: []string{euWest1},
 		}
 		if mut != nil {
@@ -56,32 +56,32 @@ func TestModelDeploymentValidation(t *testing.T) {
 	}
 	tests := []struct {
 		name    string
-		obj     *amphorav1alpha1.ModelDeployment
+		obj     *amphorav1beta1.ModelDeployment
 		wantErr string // substring; empty means admitted
 	}{
-		{"single tenant minimal is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant}), ""},
-		{"trusted with MIG profile is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "3g.40gb"}), ""},
-		{"trusted with timeslice is admitted", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: gpuTimeSlice}), ""},
-		{"single tenant with timeslice is admitted (always a whole GPU)", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
-		{"regulated with timeslice violates the matrix", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = gpuTimeSlice }), errMatrix},
-		{"MIG profile too large to size is refused", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "1g.9007199254740993gb"}), errGPUFraction},
-		{"timeslice is case-sensitive", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancyTrustedMultiTenant, GPUFraction: "TimeSlice"}), errGPUFraction},
-		{"unknown tenancy class is reported once", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice}), "not a known tenancy class"},
+		{"single tenant minimal is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant}), ""},
+		{"trusted with MIG profile is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "3g.40gb"}), ""},
+		{"trusted with timeslice is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: gpuTimeSlice}), ""},
+		{"single tenant with timeslice is admitted (always a whole GPU)", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
+		{"regulated with timeslice violates the matrix", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = gpuTimeSlice }), errMatrix},
+		{"MIG profile too large to size is refused", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "1g.9007199254740993gb"}), errGPUFraction},
+		{"timeslice is case-sensitive", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "TimeSlice"}), errGPUFraction},
+		{"unknown tenancy class is reported once", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice}), "not a known tenancy class"},
 		{"fully specified regulated is admitted", regulated(nil), ""},
-		{"empty image", md(amphorav1alpha1.ModelDeploymentSpec{Image: "  ", TenancyClass: amphorav1alpha1.TenancySingleTenant}), "spec.image"},
-		{"unknown tenancy class", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass}), "not a known tenancy class"},
-		{"malformed gpuFraction", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUFraction: "half"}), errGPUFraction},
-		{"regulated without gpuFraction", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "" }), "gpuFraction is required"},
-		{"regulated without allowedRegions", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = nil }), errAllowedRegions},
-		{"regulated with malformed gpuFraction", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "nope" }), errGPUFraction},
-		{"regulated with a media-engine MIG profile is admitted", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "1g.24gb-me" }), ""},
-		{"regulated with a truncated MIG suffix", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = "1g.24gb-" }), errGPUFraction},
-		{"empty region entry", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{euWest1, " "} }), "allowedRegions[1] must not be empty"},
-		{"region that can never match a label value", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{"eu west/1"} }), "cannot be a node region label value"},
-		{"duplicate region", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.AllowedRegions = []string{"a", "a"} }), "duplicate region"},
-		{"invalid canary configmap name", md(amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
-			EvalGate: amphorav1alpha1.EvalGateSpec{Enabled: true, CanaryConfigMapRef: "Bad_Name/../x"}}), "not a valid ConfigMap name"},
-		{"all problems are reported together", regulated(func(s *amphorav1alpha1.ModelDeploymentSpec) { s.GPUFraction = ""; s.AllowedRegions = nil }), errAllowedRegions},
+		{"empty image", md(amphorav1beta1.ModelDeploymentSpec{Image: "  ", TenancyClass: amphorav1beta1.TenancySingleTenant}), "spec.image"},
+		{"unknown tenancy class", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: unknownClass}), "not a known tenancy class"},
+		{"malformed gpuFraction", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, GPUFraction: "half"}), errGPUFraction},
+		{"regulated without gpuFraction", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = "" }), "gpuFraction is required"},
+		{"regulated without allowedRegions", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.AllowedRegions = nil }), errAllowedRegions},
+		{"regulated with malformed gpuFraction", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = "nope" }), errGPUFraction},
+		{"regulated with a media-engine MIG profile is admitted", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = "1g.24gb-me" }), ""},
+		{"regulated with a truncated MIG suffix", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = "1g.24gb-" }), errGPUFraction},
+		{"empty region entry", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.AllowedRegions = []string{euWest1, " "} }), "allowedRegions[1] must not be empty"},
+		{"region that can never match a label value", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.AllowedRegions = []string{"eu west/1"} }), "cannot be a node region label value"},
+		{"duplicate region", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.AllowedRegions = []string{"a", "a"} }), "duplicate region"},
+		{"invalid canary configmap name", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant,
+			EvalGate: amphorav1beta1.EvalGateSpec{Enabled: true, CanaryConfigMapRef: "Bad_Name/../x"}}), "not a valid ConfigMap name"},
+		{"all problems are reported together", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = ""; s.AllowedRegions = nil }), errAllowedRegions},
 	}
 	v := &ModelDeploymentValidator{}
 	for _, tc := range tests {
@@ -108,7 +108,7 @@ func TestModelDeploymentValidation(t *testing.T) {
 // not report it again as a matrix violation.
 func TestUnknownTenancyClassIsNotAlsoAMatrixViolation(t *testing.T) {
 	v := &ModelDeploymentValidator{}
-	_, err := v.ValidateCreate(context.Background(), md(amphorav1alpha1.ModelDeploymentSpec{
+	_, err := v.ValidateCreate(context.Background(), md(amphorav1beta1.ModelDeploymentSpec{
 		Image: testImage, TenancyClass: unknownClass, GPUFraction: gpuTimeSlice,
 	}))
 	if err == nil || !strings.Contains(err.Error(), "not a known tenancy class") {
@@ -120,8 +120,8 @@ func TestUnknownTenancyClassIsNotAlsoAMatrixViolation(t *testing.T) {
 }
 
 func TestModelDeploymentAllProblemsReported(t *testing.T) {
-	_, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), md(amphorav1alpha1.ModelDeploymentSpec{
-		Image: testImage, TenancyClass: amphorav1alpha1.TenancyRegulatedMultiTenant,
+	_, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), md(amphorav1beta1.ModelDeploymentSpec{
+		Image: testImage, TenancyClass: amphorav1beta1.TenancyRegulatedMultiTenant,
 	}))
 	if err == nil || !strings.Contains(err.Error(), "gpuFraction is required") || !strings.Contains(err.Error(), errAllowedRegions) {
 		t.Fatalf("want both problems in one rejection, got %v", err)
@@ -131,25 +131,25 @@ func TestModelDeploymentAllProblemsReported(t *testing.T) {
 func TestModelDeploymentWarnings(t *testing.T) {
 	v := &ModelDeploymentValidator{}
 	ctx := context.Background()
-	warn := func(spec amphorav1alpha1.ModelDeploymentSpec) string {
+	warn := func(spec amphorav1beta1.ModelDeploymentSpec) string {
 		w, err := v.ValidateCreate(ctx, md(spec))
 		if err != nil {
 			t.Fatalf("unexpected rejection: %v", err)
 		}
 		return strings.Join(w, "|")
 	}
-	base := amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant}
+	base := amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant}
 
 	if got := warn(base); got != "" {
 		t.Errorf("plain spec warnings = %q, want none", got)
 	}
 	s := base
-	s.EvalGate = amphorav1alpha1.EvalGateSpec{Enabled: true}
+	s.EvalGate = amphorav1beta1.EvalGateSpec{Enabled: true}
 	if got := warn(s); !strings.Contains(got, "no canaryConfigMapRef") {
 		t.Errorf("enabled gate without canaries: warnings = %q", got)
 	}
 	s = base
-	s.EvalGate = amphorav1alpha1.EvalGateSpec{CanaryConfigMapRef: "canaries"}
+	s.EvalGate = amphorav1beta1.EvalGateSpec{CanaryConfigMapRef: "canaries"}
 	if got := warn(s); !strings.Contains(got, "ignored unless") {
 		t.Errorf("canary ref without enabled: warnings = %q", got)
 	}
@@ -176,27 +176,27 @@ func TestValidatorsRejectWrongType(t *testing.T) {
 }
 
 func TestPausePoolValidation(t *testing.T) {
-	pool := func(class amphorav1alpha1.TenancyClass, slice, node string) *amphorav1alpha1.PausePool {
-		return &amphorav1alpha1.PausePool{
+	pool := func(class amphorav1beta1.TenancyClass, slice, node string) *amphorav1beta1.PausePool {
+		return &amphorav1beta1.PausePool{
 			ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
-			Spec:       amphorav1alpha1.PausePoolSpec{NodeName: node, TenancyClass: class, GPUSlice: slice, TargetSize: 1},
+			Spec:       amphorav1beta1.PausePoolSpec{NodeName: node, TenancyClass: class, GPUSlice: slice, TargetSize: 1},
 		}
 	}
 	const node = "gpu-node-1"
 	tests := []struct {
 		name    string
-		obj     *amphorav1alpha1.PausePool
+		obj     *amphorav1beta1.PausePool
 		wantErr string
 	}{
-		{"single tenant full", pool(amphorav1alpha1.TenancySingleTenant, "full", node), ""},
-		{"trusted timeslice", pool(amphorav1alpha1.TenancyTrustedMultiTenant, gpuTimeSlice, node), ""},
-		{"regulated MIG", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "1g.10gb", node), ""},
-		{"regulated media-engine MIG", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "1g.24gb-me", node), ""},
-		{"regulated timeslice violates the matrix", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, gpuTimeSlice, node), errMatrix},
-		{"regulated full violates the matrix", pool(amphorav1alpha1.TenancyRegulatedMultiTenant, "full", node), errMatrix},
-		{"trusted full violates the matrix", pool(amphorav1alpha1.TenancyTrustedMultiTenant, "full", node), errMatrix},
-		{"unknown slice form", pool(amphorav1alpha1.TenancySingleTenant, "weird", node), "spec.gpuSlice"},
-		{"bad node name", pool(amphorav1alpha1.TenancySingleTenant, "full", "Not A Node!"), "spec.nodeName"},
+		{"single tenant full", pool(amphorav1beta1.TenancySingleTenant, "full", node), ""},
+		{"trusted timeslice", pool(amphorav1beta1.TenancyTrustedMultiTenant, gpuTimeSlice, node), ""},
+		{"regulated MIG", pool(amphorav1beta1.TenancyRegulatedMultiTenant, "1g.10gb", node), ""},
+		{"regulated media-engine MIG", pool(amphorav1beta1.TenancyRegulatedMultiTenant, "1g.24gb-me", node), ""},
+		{"regulated timeslice violates the matrix", pool(amphorav1beta1.TenancyRegulatedMultiTenant, gpuTimeSlice, node), errMatrix},
+		{"regulated full violates the matrix", pool(amphorav1beta1.TenancyRegulatedMultiTenant, "full", node), errMatrix},
+		{"trusted full violates the matrix", pool(amphorav1beta1.TenancyTrustedMultiTenant, "full", node), errMatrix},
+		{"unknown slice form", pool(amphorav1beta1.TenancySingleTenant, "weird", node), "spec.gpuSlice"},
+		{"bad node name", pool(amphorav1beta1.TenancySingleTenant, "full", "Not A Node!"), "spec.nodeName"},
 	}
 	v := &PausePoolValidator{}
 	for _, tc := range tests {
@@ -256,14 +256,14 @@ func TestResourceValidation(t *testing.T) {
 
 func TestResourcesAreValidatedOnBothKinds(t *testing.T) {
 	bad := corev1.ResourceRequirements{Requests: rl("nvidia.com/gpu", "1")}
-	_, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), md(amphorav1alpha1.ModelDeploymentSpec{
-		Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, Resources: &bad,
+	_, err := (&ModelDeploymentValidator{}).ValidateCreate(context.Background(), md(amphorav1beta1.ModelDeploymentSpec{
+		Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, Resources: &bad,
 	}))
 	if err == nil || !strings.Contains(err.Error(), "spec.resources") {
 		t.Errorf("ModelDeployment with invalid resources: %v", err)
 	}
-	pool := &amphorav1alpha1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
-		Spec: amphorav1alpha1.PausePoolSpec{NodeName: "n", TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUSlice: "full", Resources: &bad}}
+	pool := &amphorav1beta1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+		Spec: amphorav1beta1.PausePoolSpec{NodeName: "n", TenancyClass: amphorav1beta1.TenancySingleTenant, GPUSlice: "full", Resources: &bad}}
 	if _, err := (&PausePoolValidator{}).ValidateCreate(context.Background(), pool); err == nil || !strings.Contains(err.Error(), "spec.resources") {
 		t.Errorf("PausePool with invalid resources: %v", err)
 	}
@@ -272,14 +272,14 @@ func TestResourcesAreValidatedOnBothKinds(t *testing.T) {
 func TestMissingGPUResourceWarnsWhereItMatters(t *testing.T) {
 	ctx := context.Background()
 	withGPU := corev1.ResourceRequirements{Limits: rl("nvidia.com/gpu", "1")}
-	md2 := func(spec amphorav1alpha1.ModelDeploymentSpec) string {
+	md2 := func(spec amphorav1beta1.ModelDeploymentSpec) string {
 		w, err := (&ModelDeploymentValidator{}).ValidateCreate(ctx, md(spec))
 		if err != nil {
 			t.Fatalf("unexpected rejection: %v", err)
 		}
 		return strings.Join(w, "|")
 	}
-	base := amphorav1alpha1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant}
+	base := amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant}
 
 	if got := md2(base); strings.Contains(got, "no GPU or MIG resource") {
 		t.Errorf("a plain spec (a stub or CPU model) must not warn: %q", got)
@@ -295,8 +295,8 @@ func TestMissingGPUResourceWarnsWhereItMatters(t *testing.T) {
 	}
 
 	pool := func(rr corev1.ResourceRequirements) string {
-		p := &amphorav1alpha1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
-			Spec: amphorav1alpha1.PausePoolSpec{NodeName: "n", TenancyClass: amphorav1alpha1.TenancySingleTenant, GPUSlice: "full", Resources: &rr}}
+		p := &amphorav1beta1.PausePool{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"},
+			Spec: amphorav1beta1.PausePoolSpec{NodeName: "n", TenancyClass: amphorav1beta1.TenancySingleTenant, GPUSlice: "full", Resources: &rr}}
 		w, err := (&PausePoolValidator{}).ValidateCreate(ctx, p)
 		if err != nil {
 			t.Fatalf("unexpected rejection: %v", err)
@@ -313,8 +313,8 @@ func TestMissingGPUResourceWarnsWhereItMatters(t *testing.T) {
 
 func TestModelDeploymentImageDigestRequiredWhenVerifying(t *testing.T) {
 	const pinned = "example.com/m:v1@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	spec := func(image string) *amphorav1alpha1.ModelDeployment {
-		return md(amphorav1alpha1.ModelDeploymentSpec{Image: image, TenancyClass: amphorav1alpha1.TenancySingleTenant})
+	spec := func(image string) *amphorav1beta1.ModelDeployment {
+		return md(amphorav1beta1.ModelDeploymentSpec{Image: image, TenancyClass: amphorav1beta1.TenancySingleTenant})
 	}
 	verifying := &ModelDeploymentValidator{RequireImageDigest: true}
 
@@ -334,13 +334,13 @@ func TestModelDeploymentImageDigestRequiredWhenVerifying(t *testing.T) {
 }
 
 func TestModelDeploymentModelFiles(t *testing.T) {
-	spec := func(mf *amphorav1alpha1.ModelFilesSpec) *amphorav1alpha1.ModelDeployment {
-		return md(amphorav1alpha1.ModelDeploymentSpec{
-			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, ModelFiles: mf,
+	spec := func(mf *amphorav1beta1.ModelFilesSpec) *amphorav1beta1.ModelDeployment {
+		return md(amphorav1beta1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, ModelFiles: mf,
 		})
 	}
-	good := &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny", SignaturePath: "m/tiny.sig"}
-	inside := &amphorav1alpha1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny",
+	good := &amphorav1beta1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny", SignaturePath: "m/tiny.sig"}
+	inside := &amphorav1beta1.ModelFilesSpec{PersistentVolumeClaim: "weights", Path: "m/tiny",
 		SignaturePath: "m/tiny/model.sig"}
 	verifying := &ModelDeploymentValidator{VerifyModelFiles: true}
 
@@ -379,31 +379,31 @@ const (
 )
 
 func TestModelDeploymentChecker(t *testing.T) {
-	spec := func(gate amphorav1alpha1.EvalGateSpec) *amphorav1alpha1.ModelDeployment {
-		return md(amphorav1alpha1.ModelDeploymentSpec{
-			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant, EvalGate: gate,
+	spec := func(gate amphorav1beta1.EvalGateSpec) *amphorav1beta1.ModelDeployment {
+		return md(amphorav1beta1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, EvalGate: gate,
 		})
 	}
 	v := &ModelDeploymentValidator{Checkers: []string{registeredChecker}}
 	ctx := context.Background()
-	if w, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Enabled: true, Checker: registeredChecker})); err != nil ||
+	if w, err := v.ValidateCreate(ctx, spec(amphorav1beta1.EvalGateSpec{Enabled: true, Checker: registeredChecker})); err != nil ||
 		len(w) != 0 {
 		t.Errorf("a registered checker: warnings=%v err=%v", w, err)
 	}
-	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Enabled: true, Checker: unregisteredChecker})); err == nil ||
+	if _, err := v.ValidateCreate(ctx, spec(amphorav1beta1.EvalGateSpec{Enabled: true, Checker: unregisteredChecker})); err == nil ||
 		!strings.Contains(err.Error(), "not registered") {
 		t.Errorf("an unregistered checker admitted (err=%v)", err)
 	}
-	if w, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.EvalGateSpec{Checker: registeredChecker})); err != nil || len(w) != 1 {
+	if w, err := v.ValidateCreate(ctx, spec(amphorav1beta1.EvalGateSpec{Checker: registeredChecker})); err != nil || len(w) != 1 {
 		t.Errorf("a checker with the gate off: warnings=%v err=%v, want one warning", w, err)
 	}
 }
 
 func TestModelDeploymentRollout(t *testing.T) {
-	spec := func(steps ...int32) *amphorav1alpha1.ModelDeployment {
-		return md(amphorav1alpha1.ModelDeploymentSpec{
-			Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
-			Rollout: &amphorav1alpha1.RolloutSpec{Steps: steps},
+	spec := func(steps ...int32) *amphorav1beta1.ModelDeployment {
+		return md(amphorav1beta1.ModelDeploymentSpec{
+			Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant,
+			Rollout: &amphorav1beta1.RolloutSpec{Steps: steps},
 		})
 	}
 	measuring := &ModelDeploymentValidator{MeasuresTraffic: true}
@@ -425,25 +425,25 @@ func TestModelDeploymentRollout(t *testing.T) {
 }
 
 func TestModelDeploymentServerConfig(t *testing.T) {
-	spec := func(s amphorav1alpha1.ModelDeploymentSpec) *amphorav1alpha1.ModelDeployment {
-		s.Image, s.TenancyClass = testImage, amphorav1alpha1.TenancySingleTenant
+	spec := func(s amphorav1beta1.ModelDeploymentSpec) *amphorav1beta1.ModelDeployment {
+		s.Image, s.TenancyClass = testImage, amphorav1beta1.TenancySingleTenant
 		return md(s)
 	}
 	v := &ModelDeploymentValidator{}
 	ctx := context.Background()
-	if _, err := v.ValidateCreate(ctx, spec(amphorav1alpha1.ModelDeploymentSpec{
+	if _, err := v.ValidateCreate(ctx, spec(amphorav1beta1.ModelDeploymentSpec{
 		Args: []string{argModel, "/weights/m"},
-		Env:  []amphorav1alpha1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}},
-		Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: modelsClaim,
+		Env:  []amphorav1beta1.ModelEnvVar{{Name: "HF_HUB_OFFLINE", Value: "1"}},
+		Volumes: []amphorav1beta1.ModelVolume{{Name: "w", MountPath: "/weights", PersistentVolumeClaim: modelsClaim,
 			ReadOnly: true}},
 	})); err != nil {
 		t.Errorf("valid settings rejected: %v", err)
 	}
-	for name, s := range map[string]amphorav1alpha1.ModelDeploymentSpec{
-		"reserved env": {Env: []amphorav1alpha1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "x"}}},
-		"reserved volume": {Volumes: []amphorav1alpha1.ModelVolume{{Name: "amphora-tls", MountPath: "/x",
+	for name, s := range map[string]amphorav1beta1.ModelDeploymentSpec{
+		"reserved env": {Env: []amphorav1beta1.ModelEnvVar{{Name: "AMPHORA_MODEL", Value: "x"}}},
+		"reserved volume": {Volumes: []amphorav1beta1.ModelVolume{{Name: "amphora-tls", MountPath: "/x",
 			Secret: "s"}}},
-		"no volume source": {Volumes: []amphorav1alpha1.ModelVolume{{Name: "w", MountPath: "/x"}}},
+		"no volume source": {Volumes: []amphorav1beta1.ModelVolume{{Name: "w", MountPath: "/x"}}},
 	} {
 		if _, err := v.ValidateCreate(ctx, spec(s)); err == nil {
 			t.Errorf("%s admitted", name)

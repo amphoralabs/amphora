@@ -94,7 +94,7 @@ newest pre-release is [`v0.1.0-alpha.12`](https://github.com/amphoralabs/amphora
 its images and `amphora-audit` binaries are signed and come with SBOMs and build provenance), then deploy a model:
 
 ```yaml
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata:
   name: llm

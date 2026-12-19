@@ -25,7 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -41,7 +41,7 @@ const (
 
 // hasServerConfig reports whether md sets any of the model server's own
 // settings.
-func hasServerConfig(md *amphorav1alpha1.ModelDeployment) bool {
+func hasServerConfig(md *amphorav1beta1.ModelDeployment) bool {
 	return len(md.Spec.Args) > 0 || len(md.Spec.Env) > 0 || len(md.Spec.Volumes) > 0
 }
 
@@ -49,7 +49,7 @@ func hasServerConfig(md *amphorav1alpha1.ModelDeployment) bool {
 // admission webhook and the controller both apply it. allowRemoteCode is the
 // operator's choice to let model servers with verified files run the code
 // shipped with them (ModelVerifyConfig.AllowRemoteCode).
-func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec, allowRemoteCode bool) error {
+func ValidateServerConfig(spec *amphorav1beta1.ModelDeploymentSpec, allowRemoteCode bool) error {
 	var errs []error
 	for i, a := range spec.Args {
 		if len(a) > maxArgBytes {
@@ -71,7 +71,7 @@ func ValidateServerConfig(spec *amphorav1alpha1.ModelDeploymentSpec, allowRemote
 // a deployment whose model files are verified: the server would load
 // unverified weights from there. Values read from a ConfigMap or Secret are
 // not visible here; the egress lock covers those.
-func refuseRemoteWeights(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
+func refuseRemoteWeights(spec *amphorav1beta1.ModelDeploymentSpec) []error {
 	var errs []error
 	for i, a := range spec.Args {
 		if s := RemoteModelSource(a); s != "" {
@@ -92,7 +92,7 @@ func refuseRemoteWeights(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
 // deployment whose model files are verified: the server would run Python code
 // from the model folder. Values read from a ConfigMap or Secret are not
 // visible here; the verification step refuses code files in the folder.
-func refuseRemoteCode(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
+func refuseRemoteCode(spec *amphorav1beta1.ModelDeploymentSpec) []error {
 	var errs []error
 	for i, a := range spec.Args {
 		if RemoteCodeSetting(a) != "" {
@@ -111,7 +111,7 @@ func refuseRemoteCode(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
 	return errs
 }
 
-func validateEnv(env []amphorav1alpha1.ModelEnvVar) []error {
+func validateEnv(env []amphorav1beta1.ModelEnvVar) []error {
 	var errs []error
 	seen := map[string]bool{}
 	for i, e := range env {
@@ -156,7 +156,7 @@ func validateKeyRef(field, name, key string) []error {
 	return errs
 }
 
-func validateVolumes(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
+func validateVolumes(spec *amphorav1beta1.ModelDeploymentSpec) []error {
 	var errs []error
 	names, mounts := map[string]bool{}, map[string]bool{}
 	modelMount := ""
@@ -194,7 +194,7 @@ func validateVolumes(spec *amphorav1alpha1.ModelDeploymentSpec) []error {
 	return errs
 }
 
-func validateVolumeSource(field string, v amphorav1alpha1.ModelVolume, mf *amphorav1alpha1.ModelFilesSpec) []error {
+func validateVolumeSource(field string, v amphorav1beta1.ModelVolume, mf *amphorav1beta1.ModelFilesSpec) []error {
 	var errs []error
 	sources := 0
 	for _, ref := range []struct{ kind, name string }{
@@ -235,7 +235,7 @@ func pathsOverlap(a, b string) bool {
 
 // applyServerConfig gives the model container of pod md's args, env and
 // volumes.
-func applyServerConfig(pod *corev1.Pod, md *amphorav1alpha1.ModelDeployment) {
+func applyServerConfig(pod *corev1.Pod, md *amphorav1beta1.ModelDeployment) {
 	model := &pod.Spec.Containers[0]
 	if len(md.Spec.Args) > 0 {
 		model.Args = append([]string(nil), md.Spec.Args...)
@@ -278,7 +278,7 @@ func applyServerConfig(pod *corev1.Pod, md *amphorav1alpha1.ModelDeployment) {
 
 // validDeployment is md's placement request, or why md cannot run: the
 // controller's own check of what admission also refuses.
-func validDeployment(md *amphorav1alpha1.ModelDeployment, allowRemoteCode bool) (scheduler.PlacementRequest, error) {
+func validDeployment(md *amphorav1beta1.ModelDeployment, allowRemoteCode bool) (scheduler.PlacementRequest, error) {
 	req, err := placementRequestFor(md)
 	if err != nil {
 		return req, err

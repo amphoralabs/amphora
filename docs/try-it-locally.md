@@ -27,7 +27,7 @@ may run in. Try one that says neither:
 
 ```bash
 kubectl apply -f - <<'EOF'
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: risky, namespace: team-a}
 spec:
@@ -55,7 +55,7 @@ metadata: {name: llm-canaries, namespace: team-a}
 data:
   canaries.json: '[{"prompt": "2+2=", "match": "number", "expected": "4"}]'
 ---
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: llm, namespace: team-a}
 spec:
@@ -134,7 +134,7 @@ Deploy a model that may run only in `us-east-1`. The only node is in `eu-west-1`
 
 ```bash
 kubectl apply -f - <<'EOF'
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: us-only, namespace: team-a}
 spec:

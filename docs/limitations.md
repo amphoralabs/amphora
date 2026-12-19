@@ -40,8 +40,10 @@ What Amphora does not do, or does only partly, today.
   (no drain) and re-placed elsewhere, or stay `Pending`. A malformed label keeps the node's last
   valid capacity.
 - **Upgrades are tested from the latest release only**, installed and upgraded with kustomize: skipping
-  releases and upgrading a Helm release are not tested. The resource definitions are still `v1alpha1`
-  with no conversion between versions.
+  releases and upgrading a Helm release are not tested. The resource definitions are stored as
+  `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
+  webhook (none is needed while the two versions are identical), and downgrading to a release that
+  only knows `v1alpha1` is not supported once objects are stored as `v1beta1`.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between

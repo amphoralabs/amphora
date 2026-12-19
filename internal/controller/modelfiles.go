@@ -38,7 +38,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
@@ -101,7 +101,7 @@ func init() {
 // ValidateModelFiles checks spec.modelFiles' paths: clean, relative to the
 // volume root, and the signature outside the model directory (otherwise it
 // would be an unsigned file in it).
-func ValidateModelFiles(mf *amphorav1alpha1.ModelFilesSpec) error {
+func ValidateModelFiles(mf *amphorav1beta1.ModelFilesSpec) error {
 	if mf == nil {
 		return nil
 	}
@@ -129,7 +129,7 @@ func cleanRelPath(p string) bool {
 		!strings.HasPrefix(p, "../")
 }
 
-func modelMountPath(mf *amphorav1alpha1.ModelFilesSpec) string {
+func modelMountPath(mf *amphorav1beta1.ModelFilesSpec) string {
 	if mf.MountPath != "" {
 		return mf.MountPath
 	}
@@ -140,7 +140,7 @@ func modelMountPath(mf *amphorav1alpha1.ModelFilesSpec) string {
 // the model container's read-only mount for md.Spec.ModelFiles to pod. The
 // model container sees only the model directory (not the signature) and
 // cannot start until the init container has verified it.
-func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1alpha1.ModelDeployment) {
+func (c *ModelVerifyConfig) addModelVerification(pod *corev1.Pod, md *amphorav1beta1.ModelDeployment) {
 	mf := md.Spec.ModelFiles
 	pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
 		Name: modelFilesVolume,
@@ -244,7 +244,7 @@ func CheckModelPaths(modelPath, signaturePath string) error {
 
 // ensureVerifiable runs before md is placed: its image must have passed
 // verification (when on) and its model files, if any, must be verifiable.
-func (r *ModelDeploymentReconciler) ensureVerifiable(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) ensureVerifiable(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string) (ctrl.Result, bool, error) {
 	if res, stop, err := r.ensureImageVerified(ctx, md, model); stop || err != nil {
 		return res, stop, err
@@ -255,7 +255,7 @@ func (r *ModelDeploymentReconciler) ensureVerifiable(ctx context.Context, md *am
 // ensureModelFilesAllowed runs before md is placed. It stops reconcile when
 // md names model files that cannot be verified (invalid paths, verification
 // not configured) or whose files were refused recently.
-func (r *ModelDeploymentReconciler) ensureModelFilesAllowed(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) ensureModelFilesAllowed(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string) (ctrl.Result, bool, error) {
 	mf := md.Spec.ModelFiles
 	if mf == nil {
@@ -312,7 +312,7 @@ type verifyReport struct {
 // eval gate. Until the step has passed the model container cannot start, so
 // the pod is not Ready and the gate keeps md Warming. A refusal removes the
 // pod and rejects md until modelRefusedRetry has passed.
-func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) checkModelFiles(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, pod *corev1.Pod) (ctrl.Result, bool, error) {
 	if md.Spec.ModelFiles == nil {
 		return ctrl.Result{}, false, nil
@@ -421,7 +421,7 @@ func parseVerifyReport(term *corev1.ContainerStateTerminated) verifyReport {
 	return rep
 }
 
-func isModelFilesVerified(md *amphorav1alpha1.ModelDeployment) bool {
+func isModelFilesVerified(md *amphorav1beta1.ModelDeployment) bool {
 	c := meta.FindStatusCondition(md.Status.Conditions, conditionModelFilesVerified)
 	return c != nil && c.Status == metav1.ConditionTrue && c.ObservedGeneration == md.Generation
 }

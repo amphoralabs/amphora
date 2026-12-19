@@ -24,7 +24,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
 // ServingLabel marks the one pod of a ModelDeployment that passed every check
@@ -42,7 +42,7 @@ const (
 )
 
 // servingPodName is the pod of md that may carry ServingLabel, or "".
-func servingPodName(md *amphorav1alpha1.ModelDeployment) string {
+func servingPodName(md *amphorav1beta1.ModelDeployment) string {
 	if md.Status.Phase != PhaseServing || md.Status.Endpoint == "" {
 		return ""
 	}
@@ -51,7 +51,7 @@ func servingPodName(md *amphorav1alpha1.ModelDeployment) string {
 
 // servingLabels is the ServingLabel value each of md's pods should carry;
 // pods not listed carry none.
-func servingLabels(md *amphorav1alpha1.ModelDeployment) map[string]string {
+func servingLabels(md *amphorav1beta1.ModelDeployment) map[string]string {
 	want := map[string]string{}
 	serving := servingPodName(md)
 	if serving == "" {
@@ -66,7 +66,7 @@ func servingLabels(md *amphorav1alpha1.ModelDeployment) map[string]string {
 
 // syncServingLabel sets ServingLabel on md's pods as servingLabels says.
 // Removals come first, so an error never leaves an extra pod labelled.
-func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
+func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(md.Namespace),
 		client.MatchingLabels{hijackedByLabel: md.Name}); err != nil {

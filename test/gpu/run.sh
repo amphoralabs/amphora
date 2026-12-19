@@ -72,7 +72,7 @@ deploy() {
   local name="$1"; shift
   {
     cat <<EOF
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: $name, namespace: $NS}
 spec:
@@ -144,7 +144,7 @@ c02_cold_create() {
 c03_hijack() {
   undeploy llm hijack
   kubectl apply -f - >/dev/null <<EOF
-apiVersion: amphora.amphora.sh/v1alpha1
+apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
 metadata: {name: gpu-pool, namespace: $NS}
 spec:

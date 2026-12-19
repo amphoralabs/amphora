@@ -49,7 +49,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/controller"
 	"github.com/amphoralabs/amphora/internal/imageverify"
@@ -67,7 +67,7 @@ var (
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
-	utilruntime.Must(amphorav1alpha1.AddToScheme(scheme))
+	utilruntime.Must(amphorav1beta1.AddToScheme(scheme))
 	//+kubebuilder:scaffold:scheme
 }
 

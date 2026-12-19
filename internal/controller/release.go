@@ -33,7 +33,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
@@ -106,7 +106,7 @@ func podGeneration(pod *corev1.Pod) (gen int64, ok bool) {
 
 // replaceStalePod deletes md's not-yet-promoted pod if it was built for an
 // earlier spec, so the new spec is placed and gated instead.
-func (r *ModelDeploymentReconciler) replaceStalePod(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) replaceStalePod(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	podName string) (ctrl.Result, bool, error) {
 	var pod corev1.Pod
 	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: podName}, &pod); err != nil {
@@ -130,7 +130,7 @@ func (r *ModelDeploymentReconciler) replaceStalePod(ctx context.Context, md *amp
 // servingGeneration returns the generation md's serving pod runs. A pod
 // from before generations were recorded is taken to run the generation
 // last promoted (status.observedGeneration) and is annotated with it.
-func (r *ModelDeploymentReconciler) servingGeneration(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) servingGeneration(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	pod *corev1.Pod) (int64, error) {
 	if gen, ok := podGeneration(pod); ok {
 		return gen, nil
@@ -151,7 +151,7 @@ func (r *ModelDeploymentReconciler) servingGeneration(ctx context.Context, md *a
 // built for an earlier spec: a failure of the new spec then holds the
 // release instead of stopping what serves.
 func (r *ModelDeploymentReconciler) servingOlderGeneration(ctx context.Context,
-	md *amphorav1alpha1.ModelDeployment) (bool, error) {
+	md *amphorav1beta1.ModelDeployment) (bool, error) {
 	if md.Status.Phase != PhaseServing || md.Status.ActivePod == "" {
 		return false, nil
 	}
@@ -166,7 +166,7 @@ func (r *ModelDeploymentReconciler) servingOlderGeneration(ctx context.Context,
 	return gen < md.Generation, err
 }
 
-func setReleased(md *amphorav1alpha1.ModelDeployment, status metav1.ConditionStatus, reason, msg string) {
+func setReleased(md *amphorav1beta1.ModelDeployment, status metav1.ConditionStatus, reason, msg string) {
 	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 		Type: conditionReleased, Status: status, Reason: reason, Message: truncate(msg, 512),
 		ObservedGeneration: md.Generation,
@@ -175,7 +175,7 @@ func setReleased(md *amphorav1alpha1.ModelDeployment, status metav1.ConditionSta
 
 // holdRelease keeps md serving from its current pod and reports why the
 // release cannot go ahead; requeue 0 waits for a spec change.
-func (r *ModelDeploymentReconciler) holdRelease(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model,
+func (r *ModelDeploymentReconciler) holdRelease(ctx context.Context, md *amphorav1beta1.ModelDeployment, model,
 	reason, msg string, requeue time.Duration) (ctrl.Result, error) {
 	if reason != reasonReleaseInProgress && reason != reasonRolloutInProgress {
 		log.FromContext(ctx).Info("release held; the current version keeps serving", "model", model,
@@ -194,7 +194,7 @@ func (r *ModelDeploymentReconciler) holdRelease(ctx context.Context, md *amphora
 
 // removeCandidates deletes md's release candidates other than keep, and
 // frees the candidate placement when none is kept.
-func (r *ModelDeploymentReconciler) removeCandidates(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) removeCandidates(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model, keep string) error {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(md.Namespace),
@@ -233,7 +233,7 @@ func (r *ModelDeploymentReconciler) removeCandidates(ctx context.Context, md *am
 
 // reconcileRelease runs for a Serving deployment with a healthy pod: it
 // finishes, continues or starts the release of md's current spec.
-func (r *ModelDeploymentReconciler) reconcileRelease(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) reconcileRelease(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, req scheduler.PlacementRequest) (ctrl.Result, error) {
 	var serving corev1.Pod
 	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &serving); err != nil {
@@ -302,7 +302,7 @@ func (r *ModelDeploymentReconciler) reconcileRelease(ctx context.Context, md *am
 // settleRelease runs when the serving pod runs the current spec: leftover
 // candidates (a release superseded by a spec reverted to what serves) are
 // removed and Released is reported.
-func (r *ModelDeploymentReconciler) settleRelease(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) settleRelease(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string) (ctrl.Result, error) {
 	before := md.Status.DeepCopy()
 	if err := r.removeCandidates(ctx, md, model, ""); err != nil {
@@ -327,7 +327,7 @@ func (r *ModelDeploymentReconciler) settleRelease(ctx context.Context, md *ampho
 
 // gateCandidate checks the candidate like a first promotion and, if it
 // passes, makes it the serving pod.
-func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) gateCandidate(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod) (ctrl.Result, error) {
 	if ro := md.Status.Rollout; ro != nil && ro.Pod == pod.Name {
 		return r.advanceRollout(ctx, md, model, req, pod, serving)
@@ -409,7 +409,7 @@ type releaseResult struct {
 
 // switchToCandidate makes the gated candidate the serving pod: traffic
 // moves when status.endpoint changes, then the old pod is removed.
-func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, req scheduler.PlacementRequest, pod, serving *corev1.Pod, res releaseResult) (ctrl.Result, error) {
 	mode := md.Status.EffectivePackingMode
 	if p, ok := r.Scheduler.Placement(candidateKey(model)); ok {
@@ -463,7 +463,7 @@ func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *a
 
 // failRelease removes a candidate that failed and keeps the current
 // version serving.
-func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphorav1alpha1.ModelDeployment, model string,
+func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphorav1beta1.ModelDeployment, model string,
 	pod *corev1.Pod, reason string, cause error) (ctrl.Result, error) {
 	log.FromContext(ctx).Info("release failed; the current version keeps serving", "model", model,
 		"candidate", pod.Name, "reason", reason, "error", cause.Error())
@@ -491,7 +491,7 @@ func (r *ModelDeploymentReconciler) failRelease(ctx context.Context, md *amphora
 
 // releaseRetryWait is how long the next attempt at md's release must still
 // wait after the last failed one (0 if it may start now).
-func releaseRetryWait(md *amphorav1alpha1.ModelDeployment) time.Duration {
+func releaseRetryWait(md *amphorav1beta1.ModelDeployment) time.Duration {
 	c := meta.FindStatusCondition(md.Status.Conditions, conditionReleased)
 	if c == nil || c.Status != metav1.ConditionFalse || c.Reason != reasonReleaseFailed ||
 		c.ObservedGeneration != md.Generation {

@@ -23,7 +23,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/record"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 )
 
@@ -89,7 +89,7 @@ func TestEventMessage(t *testing.T) {
 }
 
 func TestEmitEventWithoutRecorder(t *testing.T) {
-	md := &amphorav1alpha1.ModelDeployment{}
+	md := &amphorav1beta1.ModelDeployment{}
 	emitEvent(nil, md, audit.Event{Kind: auditKindPhase, Decision: PhaseServing}) // must not panic
 
 	rec := record.NewFakeRecorder(1)

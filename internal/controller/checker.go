@@ -33,7 +33,7 @@ import (
 	"strings"
 	"time"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 )
 
@@ -246,7 +246,7 @@ type checkerOutcome struct {
 
 // runChecker runs md's checker against the candidate at base. Every
 // failure, including the checker's own, fails closed.
-func (r *ModelDeploymentReconciler) runChecker(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) runChecker(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	base PodTarget) (checkerOutcome, error) {
 	name := md.Spec.EvalGate.Checker
 	checker, ok := r.Checkers[name]
@@ -313,7 +313,7 @@ func (r *ModelDeploymentReconciler) runChecker(ctx context.Context, md *amphorav
 }
 
 // servedModelName is the "model" value prompts are sent with.
-func servedModelName(md *amphorav1alpha1.ModelDeployment) string {
+func servedModelName(md *amphorav1beta1.ModelDeployment) string {
 	if md.Spec.EvalGate.ServedModelName != "" {
 		return md.Spec.EvalGate.ServedModelName
 	}
@@ -324,7 +324,7 @@ func servedModelName(md *amphorav1alpha1.ModelDeployment) string {
 // unset.
 const defaultCheckerTimeout = 30 * time.Second
 
-func checkerTimeoutFor(md *amphorav1alpha1.ModelDeployment) time.Duration {
+func checkerTimeoutFor(md *amphorav1beta1.ModelDeployment) time.Duration {
 	if ms := md.Spec.EvalGate.CheckerTimeoutMillis; ms > 0 {
 		return time.Duration(ms) * time.Millisecond
 	}

@@ -32,7 +32,7 @@ import (
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
@@ -95,9 +95,9 @@ var _ = Describe("Audit record of controller decisions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return res
 	}
-	get := func() amphorav1alpha1.ModelDeployment {
+	get := func() amphorav1beta1.ModelDeployment {
 		GinkgoHelper()
-		var md amphorav1alpha1.ModelDeployment
+		var md amphorav1beta1.ModelDeployment
 		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
 		return md
 	}
@@ -109,11 +109,11 @@ var _ = Describe("Audit record of controller decisions", func() {
 	readyToPromote := func(name string) {
 		GinkgoHelper()
 		mdKey = types.NamespacedName{Name: name, Namespace: testNamespace}
-		Expect(k8sClient.Create(ctx, &amphorav1alpha1.ModelDeployment{
+		Expect(k8sClient.Create(ctx, &amphorav1beta1.ModelDeployment{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: testNamespace},
-			Spec: amphorav1alpha1.ModelDeploymentSpec{
-				Image: testImage, TenancyClass: amphorav1alpha1.TenancySingleTenant,
-				EvalGate: amphorav1alpha1.EvalGateSpec{TimeoutMillis: 150},
+			Spec: amphorav1beta1.ModelDeploymentSpec{
+				Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant,
+				EvalGate: amphorav1beta1.EvalGateSpec{TimeoutMillis: 150},
 			},
 		})).To(Succeed())
 		DeferCleanup(func() { deleteAndFinalize(ctx, reconciler, mdKey) })

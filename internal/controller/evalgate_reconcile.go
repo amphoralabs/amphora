@@ -31,7 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
-	amphorav1alpha1 "github.com/amphoralabs/amphora/api/v1alpha1"
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -40,7 +40,7 @@ import (
 // deadline applies to probing a live pod, not to pod startup. A failed or
 // timed-out probe fails closed: the pod is deleted (rollback), the failure
 // is counted, and at evalFailureThreshold promotion pauses for approval.
-func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (ctrl.Result, error) {
 	class := string(md.Spec.TenancyClass)
 
 	if md.Status.EvalFailures >= evalFailureThreshold {
@@ -132,7 +132,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 // because its promotion could not be written to the audit record. The pod is
 // kept (it is not at fault) and the gate is re-run shortly; models already
 // Serving are not affected.
-func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *amphorav1alpha1.ModelDeployment, placement scheduler.Placement, auditErr error) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement, auditErr error) (ctrl.Result, error) {
 	log.FromContext(ctx).Error(auditErr, "promotion withheld: it could not be written to the audit record", "model", md.Name)
 	meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 		Type: conditionPromotionRecorded, Status: metav1.ConditionFalse, Reason: reasonAuditUnavailable,
@@ -152,7 +152,7 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 
 // consumeApproval removes an operator's approve-promotion annotation,
 // records it and resets the failure count.
-func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amphorav1alpha1.ModelDeployment) error {
+func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	status := md.Status.DeepCopy()
 	delete(md.Annotations, approvePromotionAnnotation)
 	if err := r.Update(ctx, md); err != nil {
@@ -168,7 +168,7 @@ func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amp
 
 // probeAndCheck runs the gate's health probe (within timeoutMillis) and
 // then md's quality checks against pod, returning where the pod is reached.
-func (r *ModelDeploymentReconciler) probeAndCheck(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) probeAndCheck(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	pod *corev1.Pod) (PodTarget, quality, error) {
 	timeout := time.Duration(md.Spec.EvalGate.TimeoutMillis) * time.Millisecond
 	if timeout <= 0 {
@@ -195,7 +195,7 @@ type quality struct {
 
 // runQualityChecks runs md's canaries and then its checker, each within its
 // own budget.
-func (r *ModelDeploymentReconciler) runQualityChecks(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) runQualityChecks(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	base PodTarget) (quality, error) {
 	q := quality{reason: reasonLatencyOnly}
 	gate := md.Spec.EvalGate
@@ -228,7 +228,7 @@ func (r *ModelDeploymentReconciler) runQualityChecks(ctx context.Context, md *am
 // runCanaries loads and runs md's canary set against the serving pod and
 // summarises a pass. A missing, unreadable, or malformed set fails closed: a
 // pod whose quality cannot be verified is not promoted.
-func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphorav1alpha1.ModelDeployment,
+func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	base PodTarget) (string, error) {
 	if r.CanaryRunner == nil {
 		return "", errors.New("canary evaluation requires a CanaryRunner; refusing to promote without one")
@@ -249,7 +249,7 @@ func (r *ModelDeploymentReconciler) runCanaries(ctx context.Context, md *amphora
 const defaultCanaryTimeout = 10 * time.Second
 
 // canaryTimeoutFor returns the budget for all of md's canary prompts together.
-func canaryTimeoutFor(md *amphorav1alpha1.ModelDeployment) time.Duration {
+func canaryTimeoutFor(md *amphorav1beta1.ModelDeployment) time.Duration {
 	if ms := md.Spec.EvalGate.CanaryTimeoutMillis; ms > 0 {
 		return time.Duration(ms) * time.Millisecond
 	}
@@ -259,7 +259,7 @@ func canaryTimeoutFor(md *amphorav1alpha1.ModelDeployment) time.Duration {
 // failGate is the fail-closed rollback: delete the pod, count the failure,
 // and re-place after a backoff. reason is the QualityVerified reason to record
 // when the failure was a canary mismatch (empty for a plain health failure).
-func (r *ModelDeploymentReconciler) failGate(ctx context.Context, md *amphorav1alpha1.ModelDeployment, pod *corev1.Pod, placement scheduler.Placement, gateErr error, reason string) (ctrl.Result, error) {
+func (r *ModelDeploymentReconciler) failGate(ctx context.Context, md *amphorav1beta1.ModelDeployment, pod *corev1.Pod, placement scheduler.Placement, gateErr error, reason string) (ctrl.Result, error) {
 	log.FromContext(ctx).Info("eval gate failed, rolling back", "model", md.Name, "pod", pod.Name, "reason", gateErr.Error())
 	evalGateResults.WithLabelValues("fail", string(md.Spec.TenancyClass)).Inc()
 	// Force-delete: a failed pod holds no state worth draining, and a
