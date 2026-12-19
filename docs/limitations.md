@@ -34,7 +34,8 @@ What Amphora does not do, or does only partly, today.
   deployment is re-adopted at the node its pod actually occupies, validated against the same
   tenancy, region and capacity rules, and one that no longer fits is evicted and re-placed. The
   state itself is not persisted, so this relies on pod labels and node state being readable, and
-  there is no handoff of scheduler state between replicas. A GPU node that is deleted, or loses its
+  there is no handoff of scheduler state between replicas: the replica that becomes leader rebuilds
+  it the same way. A GPU node that is deleted, or loses its
   `amphora.amphora.sh/gpu-vram-mb` label, leaves the scheduler at once: deployments on it are evicted
   (no drain) and re-placed elsewhere, or stay `Pending`. A malformed label keeps the node's last
   valid capacity.

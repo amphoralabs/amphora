@@ -38,6 +38,8 @@ const (
 	modelName = "deploy-model"
 	gatedNS   = "gated"
 	repoRoot  = "../.."
+	// leaderLease is the manager's leader election lease (cmd/main.go).
+	leaderLease = "fac29b2f.amphora.sh"
 
 	// publishedRegistry is where releases are published (see release.yml).
 	publishedRegistry = "ghcr.io/amphoralabs"
@@ -90,6 +92,16 @@ func applyStdin(manifest string) error {
 
 func jsonpath(kind, name, ns, path string) string {
 	out, _ := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	return out
+}
+
+// jsonpathOrEmpty is jsonpath, but "" when kubectl fails (it prints its error
+// on stdout, which would otherwise compare as a value).
+func jsonpathOrEmpty(kind, name, ns, path string) string {
+	out, err := kubectlTry("get", kind, name, "-n", ns, "-o", "jsonpath="+path)
+	if err != nil {
+		return ""
+	}
 	return out
 }
 
@@ -308,6 +320,53 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 			"http://amphora-proxy.amphora-system.svc:8080/")
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(out).To(ContainSubstring("model=" + modelName))
+	})
+
+	It("runs two replicas of the manager and proxy, and keeps reconciling when the leader's pod is deleted", func() {
+		By("two ready replicas each, with a disruption budget")
+		for _, d := range []string{"amphora-controller-manager", "amphora-proxy"} {
+			Expect(jsonpath("deployment", d, systemNS, "{.status.readyReplicas}")).To(Equal("2"), d)
+			Expect(jsonpath("poddisruptionbudget", d, systemNS, "{.spec.minAvailable}")).To(Equal("1"), d)
+		}
+
+		By("deleting the pod that holds the leader lease")
+		holder := func() string {
+			id := jsonpathOrEmpty("lease", leaderLease, systemNS, "{.spec.holderIdentity}")
+			pod, _, _ := strings.Cut(id, "_")
+			return pod
+		}
+		leader := holder()
+		Expect(leader).To(HavePrefix("amphora-controller-manager-"))
+		kubectl("delete", "pod", leader, "-n", systemNS, "--wait=false")
+		Eventually(holder, 90*time.Second, 2*time.Second).ShouldNot(Or(Equal(leader), BeEmpty()),
+			"the other replica never took the lease")
+
+		By("the new leader brings the model back after its pod is deleted")
+		// The pod may come back under the same name: compare UIDs.
+		uidOfActive := func() string {
+			pod := jsonpathOrEmpty("modeldeployment", modelName, tenantNS, "{.status.activePod}")
+			if pod == "" {
+				return ""
+			}
+			return jsonpathOrEmpty("pod", pod, tenantNS, "{.metadata.uid}")
+		}
+		pod := jsonpath("modeldeployment", modelName, tenantNS, "{.status.activePod}")
+		oldUID := uidOfActive()
+		Expect(oldUID).NotTo(BeEmpty())
+		kubectl("delete", "pod", pod, "-n", tenantNS, "--wait=false")
+		Eventually(func() bool {
+			uid := uidOfActive()
+			return uid != "" && uid != oldUID &&
+				jsonpath("modeldeployment", modelName, tenantNS, "{.status.phase}") == "Serving"
+		}, 4*time.Minute, 3*time.Second).Should(BeTrue(), "the deployment was not served again under the new leader")
+
+		By("and requests reach it through the proxy")
+		Eventually(func() string {
+			out, _ := curlPod("deploy-curl-failover", "default", "-sS", "-m", "30",
+				"-H", fmt.Sprintf("X-Amphora-Model: %s/%s", tenantNS, modelName),
+				"http://amphora-proxy.amphora-system.svc:8080/")
+			return out
+		}, 2*time.Minute, 5*time.Second).Should(ContainSubstring("model=" + modelName))
 	})
 
 	It("uninstalls in the order docs/uninstall.md gives and leaves nothing of amphora behind", func() {

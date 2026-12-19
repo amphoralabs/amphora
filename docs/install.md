@@ -49,6 +49,12 @@ exits on a flag it does not know, so new serving pods would not start.
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
 in `amphora-system` to become Available.
 
+Both run two replicas, spread across nodes where the cluster has more than one, each with a
+PodDisruptionBudget that keeps one running during a node drain. The manager replicas elect a leader:
+only the leader reconciles, while both serve the admission webhooks. If the leader's pod stops, the
+other replica takes over. On a single-node cluster both replicas share the node, so a node failure
+still stops them.
+
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
 in `ContainerCreating` until it exists (first command). The network policies apply either way:
 
