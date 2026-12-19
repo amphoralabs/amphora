@@ -26,6 +26,10 @@ limitations under the License.
 // the JSON report is also written to that file, so a Kubernetes init
 // container's result is readable from the pod's status.
 //
+// A folder holding Python files is refused unless -allow-remote-code is
+// given, and one holding pickle-format weights beside safetensors ones is
+// always refused: a model server would run them as code.
+//
 // It is meant to run before a model server starts, for example as an init
 // container. Exit status: 0 the files are exactly what a trusted signer
 // signed; 1 they are not, or the signature cannot be trusted or is in an
@@ -68,6 +72,7 @@ type report struct {
 	Digest    string `json:"digest,omitempty"`
 	Files     int    `json:"files,omitempty"`
 	Signer    string `json:"signer,omitempty"`
+	CodeFiles int    `json:"codeFiles,omitempty"`
 	Error     string `json:"error,omitempty"`
 	Signature string `json:"signature"`
 }
@@ -89,6 +94,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	policyEnv := fs.String("policy-env", "",
 		"environment variable holding the trusted signers as a JSON policy, instead of a public key")
 	termLog := fs.String("termination-log", "", "also write the JSON report to this file (e.g. /dev/termination-log)")
+	allowCode := fs.Bool("allow-remote-code", false,
+		"accept Python files in the model folder (for servers allowed to run code shipped with a model)")
 	if err := fs.Parse(args); err != nil {
 		return exitError
 	}
@@ -126,6 +133,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		rep.Result = resultError
 		return emit(stderr, exitError, err)
 	}
+	v.AllowCodeFiles = *allowCode
 	sig, err := readCapped(*sigPath, modelverify.MaxSignatureBytes)
 	if err != nil {
 		rep.Result = resultError
@@ -137,10 +145,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case err == nil:
 		rep.Result, rep.Model, rep.Digest, rep.Files, rep.Signer = resultVerified, res.Name, res.Digest, res.Files,
 			res.Signer
+		rep.CodeFiles = res.CodeFiles
 		return emit(stdout, exitVerified, nil)
 	case errors.Is(err, modelverify.ErrSignatureInvalid),
 		errors.Is(err, modelverify.ErrUnsupported),
-		errors.Is(err, modelverify.ErrModelMismatch):
+		errors.Is(err, modelverify.ErrModelMismatch),
+		errors.Is(err, modelverify.ErrUnsafeFiles):
 		rep.Result = resultRefused
 		return emit(stderr, exitRefused, err)
 	default:

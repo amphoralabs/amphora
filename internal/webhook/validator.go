@@ -76,6 +76,10 @@ type ModelDeploymentValidator struct {
 	// Without one, spec.modelFiles could never be verified, so it is
 	// refused at admission.
 	VerifyModelFiles bool
+	// AllowRemoteCode is the operator's choice to let model servers with
+	// verified files run the code shipped with them; without it, settings
+	// that turn on remote code are refused for such deployments.
+	AllowRemoteCode bool
 	// Checkers are the names of the checkers registered with the manager;
 	// spec.evalGate.checker must name one of them.
 	Checkers []string
@@ -185,7 +189,7 @@ func (v *ModelDeploymentValidator) validate(obj runtime.Object) (admission.Warni
 	}
 
 	errs = append(errs, v.validateRollout(spec.Rollout)...)
-	if err := controller.ValidateServerConfig(&spec); err != nil {
+	if err := controller.ValidateServerConfig(&spec, v.AllowRemoteCode); err != nil {
 		errs = append(errs, err)
 	}
 

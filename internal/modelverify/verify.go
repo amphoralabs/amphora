@@ -35,6 +35,11 @@ limitations under the License.
 // Verification is strict: every file in the directory must be listed with a
 // matching digest and every listed file must exist, apart from the paths the
 // signature itself says to ignore.
+//
+// A signed folder is also refused when it holds files a model server would
+// run as code: Python files (unless the Verifier allows code files), or
+// pickle-format weights beside safetensors ones, where a server choosing a
+// format by itself could load the pickle files.
 package modelverify
 
 import (
@@ -93,6 +98,7 @@ var (
 	ErrSignatureInvalid = errors.New("model signature does not verify against a trusted signer")
 	ErrUnsupported      = errors.New("unsupported model signature")
 	ErrModelMismatch    = errors.New("model files do not match the signature")
+	ErrUnsafeFiles      = errors.New("model folder holds files that run code when loaded")
 )
 
 // Result describes a verified model.
@@ -107,6 +113,9 @@ type Result struct {
 	// Signer says who signed: "key sha256:<fingerprint>", "certificate
 	// <subject>" or "keyless <identity> (<issuer>)".
 	Signer string
+	// CodeFiles is the number of Python files in the folder. It can only be
+	// non-zero when the Verifier allows code files.
+	CodeFiles int
 }
 
 // Policy names the signers whose model signatures are trusted. Each part
@@ -142,6 +151,10 @@ type Keyless struct {
 
 // Verifier verifies model signatures against a Policy.
 type Verifier struct {
+	// AllowCodeFiles accepts Python files in the model folder, for servers
+	// the operator lets run code shipped with a model. Off, they are refused.
+	AllowCodeFiles bool
+
 	keys      []keyVerifier
 	certRoots *x509.CertPool
 	keyless   *keylessVerifier
@@ -320,14 +333,68 @@ func (v *Verifier) Verify(ctx context.Context, modelDir string, bundleJSON []byt
 	if err != nil {
 		return nil, err
 	}
-	actual, err := v.hashDir(ctx, modelDir, m)
+	actual, all, err := v.hashDir(ctx, modelDir, m)
 	if err != nil {
 		return nil, err
 	}
 	if err := compare(m.files, actual); err != nil {
 		return nil, err
 	}
-	return &Result{Name: m.name, Digest: m.rootDigest, Files: len(actual), Signer: signer}, nil
+	code, err := checkLoadable(all, v.AllowCodeFiles)
+	if err != nil {
+		return nil, err
+	}
+	return &Result{Name: m.name, Digest: m.rootDigest, Files: len(actual), Signer: signer, CodeFiles: code}, nil
+}
+
+// Extensions, lower-cased, of files a model server runs as code: Python
+// (remote code) and pickle-format weights, which execute code when loaded.
+var (
+	codeExts   = []string{".py", ".pyc"}
+	pickleExts = []string{".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt"}
+)
+
+// checkLoadable refuses a folder holding Python files (unless allowCode) or
+// pickle weights beside safetensors ones, and returns how many Python files
+// it holds. files are every file under the folder, ignored ones included:
+// a server reads those too.
+func checkLoadable(files []string, allowCode bool) (int, error) {
+	var code, pickle []string
+	safetensors := false
+	for _, f := range files {
+		ext := strings.ToLower(path.Ext(f))
+		switch {
+		case slices.Contains(codeExts, ext):
+			code = append(code, f)
+		case slices.Contains(pickleExts, ext):
+			pickle = append(pickle, f)
+		case ext == ".safetensors":
+			safetensors = true
+		}
+	}
+	var problems []string
+	if len(code) > 0 && !allowCode {
+		problems = append(problems, fmt.Sprintf("%d Python files (%s), which a server with remote code on would run",
+			len(code), listed(code)))
+	}
+	if len(pickle) > 0 && safetensors {
+		problems = append(problems, fmt.Sprintf("%d pickle-format weight files beside safetensors ones (%s); "+
+			"remove them before signing so the server loads only the safetensors", len(pickle), listed(pickle)))
+	}
+	if len(problems) > 0 {
+		return 0, fmt.Errorf("%w: %s", ErrUnsafeFiles, strings.Join(problems, "; "))
+	}
+	return len(code), nil
+}
+
+// listed is up to maxReported of names, sorted, for an error message.
+func listed(names []string) string {
+	sort.Strings(names)
+	out := strings.Join(names[:min(len(names), maxReported)], ", ")
+	if len(names) > maxReported {
+		out += ", ..."
+	}
+	return out
 }
 
 // verifySignature checks the bundle's signature and returns the manifest it
@@ -583,21 +650,22 @@ func (m *manifest) ignored(rel string) bool {
 }
 
 // hashDir returns the SHA-256 of every file under root that the manifest does
-// not ignore, keyed by slash path relative to root. Like the reference
+// not ignore, keyed by slash path relative to root, and the paths of all
+// files under root, ignored ones included. Like the reference
 // implementation it refuses symlinks unless the signature allows them, and
 // special files always. A symlink to a directory is always refused: its
 // contents would be readable by the model server but not covered by the
 // signature.
-func (v *Verifier) hashDir(ctx context.Context, root string, m *manifest) (map[string]string, error) {
+func (v *Verifier) hashDir(ctx context.Context, root string, m *manifest) (map[string]string, []string, error) {
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("model path %s is not a directory", root)
+		return nil, nil, fmt.Errorf("model path %s is not a directory", root)
 	}
 
-	var files []string
+	var files, all []string
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -629,13 +697,14 @@ func (v *Verifier) hashDir(ctx context.Context, root string, m *manifest) (map[s
 		case !t.IsRegular():
 			return fmt.Errorf("%w: %s is not a regular file or directory", ErrModelMismatch, rel)
 		}
+		all = append(all, rel)
 		if !m.ignored(rel) {
 			files = append(files, rel)
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	digests := make([]string, len(files))
@@ -652,13 +721,13 @@ func (v *Verifier) hashDir(ctx context.Context, root string, m *manifest) (map[s
 		})
 	}
 	if err := g.Wait(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[string]string, len(files))
 	for i, rel := range files {
 		out[rel] = digests[i]
 	}
-	return out, nil
+	return out, all, nil
 }
 
 func hashFile(ctx context.Context, p string) (string, error) {

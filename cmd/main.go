@@ -232,7 +232,7 @@ func main() {
 	}
 	if modelVerify != nil {
 		setupLog.Info("model file verification enabled", "signers", modelSigning.signers(),
-			"image", modelSigning.verifierImage)
+			"image", modelSigning.verifierImage, "allowRemoteCode", modelVerify.AllowRemoteCode)
 	}
 
 	checkers, err := checkerFlags.open(checkerCA)
@@ -275,6 +275,7 @@ func main() {
 		if err = amphorawebhook.SetupWithManager(mgr, amphorawebhook.ModelDeploymentValidator{
 			RequireImageDigest: imageVerifier != nil,
 			VerifyModelFiles:   modelVerify != nil,
+			AllowRemoteCode:    modelVerify != nil && modelVerify.AllowRemoteCode,
 			Checkers:           checkerFlags.names(),
 			MeasuresTraffic:    measuresTraffic(proxyMetricsPort, podTLS), // a bad setting stopped setupControllers
 		}); err != nil {
@@ -350,6 +351,7 @@ type controllers struct {
 type modelSigningFlags struct {
 	publicKey, certificateRoots, verifierImage    string
 	issuer, identity, identityRegexp, trustedRoot string
+	allowRemoteCode                               bool
 }
 
 func (f *modelSigningFlags) bind(fs *flag.FlagSet) {
@@ -369,6 +371,9 @@ func (f *modelSigningFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.verifierImage, "model-verifier-image", "",
 		"amphora-modelverify image run as an init container to verify model files before the model server "+
 			"starts. Required with any trusted model signer; deployments that set spec.modelFiles need both")
+	fs.BoolVar(&f.allowRemoteCode, "allow-model-remote-code", false,
+		"let model servers with verified model files run code shipped with them: accept settings that turn on "+
+			"remote code (--trust-remote-code) and Python files in the model folder. Off, both are refused")
 }
 
 // config returns the model file verification settings, or nil when no
@@ -406,12 +411,15 @@ func (f *modelSigningFlags) config() (*controller.ModelVerifyConfig, error) {
 		return nil, errors.New("a trusted model signer and -model-verifier-image must be set together")
 	}
 	if !trusted {
+		if f.allowRemoteCode {
+			return nil, errors.New("-allow-model-remote-code needs a trusted model signer")
+		}
 		return nil, nil
 	}
 	if _, err := modelverify.New(p); err != nil {
 		return nil, err
 	}
-	return &controller.ModelVerifyConfig{Image: f.verifierImage, Policy: p}, nil
+	return &controller.ModelVerifyConfig{Image: f.verifierImage, Policy: p, AllowRemoteCode: f.allowRemoteCode}, nil
 }
 
 // signers describes the trusted model signers for the startup log.

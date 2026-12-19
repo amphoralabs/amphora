@@ -226,6 +226,18 @@ object storage (`s3://`, `s3a://`, `gs://`, `gcs://`, `az://`, `abfs(s)://`, `wa
 addresses streaming loaders such as vLLM's `--load-format runai_streamer` read from; stream from
 `spec.modelFiles.mountPath` instead. Weights from anywhere else (a model hub, an address in a
 ConfigMap or Secret) are not checked ([limitations](limitations.md)).
+A signature says who published the files, not that they are safe to run, so the check also refuses a
+folder holding files a model server would run as code: Python files (`.py`, `.pyc`), which a server
+runs with remote code turned on, and pickle-format weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`,
+`.ckpt`) beside `.safetensors` ones, where a server choosing a format by itself could load the pickle
+copy. This covers every file in the folder, including those the signature ignores. A folder with only
+pickle weights passes. A deployment with `spec.modelFiles` is also refused when `spec.args` or an
+inline `spec.env` setting turns on remote code (`--trust-remote-code`, `TRUST_REMOTE_CODE=true`,
+`"trust_remote_code": true`; only an explicit off value such as `--no-trust-remote-code` or `=false`
+is accepted). The cluster operator can allow remote code with the manager flag
+`--allow-model-remote-code`: such settings and Python files are then accepted for every deployment,
+and each passed check records how many Python files the folder held (`modelCodeFiles` in the audit
+record). Pickle weights beside safetensors are refused either way.
 
 ## Pod gate for model servers Amphora does not run (opt-in)
 
@@ -259,7 +271,8 @@ labelled are not checked until they are re-created. Setting it up: [install](ins
   itself must be unchanged; no second volume may use the same claim; and the declaration cannot
   change on a running pod; and none of those containers may name object storage (the schemes listed
   under [signed model files](#signed-model-files-opt-in)) in its command, args or inline env values
-  (init containers before the check may: they fetch what it checks). Declaring model files requires a
+  (init containers before the check may: they fetch what it checks), or turn on remote code in them
+  (unless the manager has `--allow-model-remote-code`). Declaring model files requires a
   trusted model signer and `--model-verifier-image`; that image is not sent to image verification. With the namespace
   annotation `amphora.amphora.sh/require-model-files: "true"`, every pod must declare its files.
   With the audit record on as well, every run of the check in such a pod is an entry of kind

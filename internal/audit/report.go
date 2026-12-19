@@ -351,10 +351,14 @@ func summaryFor(e Entry, what string) string {
 
 func modelFilesSummary(e Entry) string {
 	if dg := e.Details[DetailModelFilesDigest]; dg != "" {
-		if s := e.Details[DetailModelSigner]; s != "" {
-			return "model files " + dg + ", signed by " + s
+		s := "model files " + dg
+		if signer := e.Details[DetailModelSigner]; signer != "" {
+			s += ", signed by " + signer
 		}
-		return "model files " + dg
+		if n := e.Details[DetailModelCodeFiles]; n != "" {
+			s += ", with " + n + " Python files the operator allows to run"
+		}
+		return s
 	}
 	if m := e.Details[DetailMessage]; m != "" {
 		return e.Reason + ": " + m

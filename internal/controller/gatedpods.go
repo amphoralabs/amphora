@@ -177,6 +177,9 @@ func gatedModelFilesEvent(pod *corev1.Pod, files string, term *corev1.ContainerS
 		if rep.Signer != "" {
 			ev.Details[auditDetailModelSigner] = rep.Signer
 		}
+		if rep.CodeFiles > 0 {
+			ev.Details[auditDetailCodeFiles] = strconv.Itoa(rep.CodeFiles)
+		}
 	case exitModelRefused:
 		ev.Decision, ev.Reason = auditDecisionRefuse, reasonModelFilesRefused
 		ev.Details[auditDetailMessage] = truncate(rep.Error, auditMessageMax)

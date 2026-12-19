@@ -86,6 +86,7 @@ const (
 	auditDetailEvalFailures = "evalFailures"
 	auditDetailModelDigest  = audit.DetailModelFilesDigest
 	auditDetailModelSigner  = audit.DetailModelSigner
+	auditDetailCodeFiles    = audit.DetailModelCodeFiles
 )
 
 var auditRecordFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
