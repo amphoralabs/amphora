@@ -1,0 +1,10 @@
+apiVersion: v2
+name: amphora
+description: Amphora operator and proxy, with TLS to model pods (the config/samples/podtls install).
+type: application
+home: https://github.com/amphoralabs/amphora
+sources:
+  - https://github.com/amphoralabs/amphora
+# appVersion is the release whose images the chart installs unless a value names others.
+version: 0.1.0-alpha.12
+appVersion: v0.1.0-alpha.12

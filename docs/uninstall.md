@@ -43,9 +43,19 @@ kubectl delete -k "https://github.com/amphoralabs/amphora//config/samples/podtls
   --ignore-not-found --timeout=5m
 ```
 
-This removes the `amphora-system` namespace (with the manager, the proxy, their certificates and any
-signing-key or audit-key Secrets and ConfigMaps you created there), the custom resource definitions,
-the admission webhooks, the cluster roles and the cert-manager issuers.
+If you installed with Helm (the chart in `charts/amphora`), uninstall the release, then delete what the
+chart keeps on purpose: the resource definitions (so that uninstalling never deletes every tenant's
+deployments) and the namespace:
+
+```bash
+helm uninstall amphora -n amphora-system --wait --timeout 5m
+kubectl delete crd modeldeployments.amphora.amphora.sh pausepools.amphora.amphora.sh --ignore-not-found
+kubectl delete namespace amphora-system --ignore-not-found --timeout=5m
+```
+
+Either way, this removes the `amphora-system` namespace (with the manager, the proxy, their
+certificates and any signing-key or audit-key Secrets and ConfigMaps you created there), the custom
+resource definitions, the admission webhooks, the cluster roles and the cert-manager issuers.
 
 ## 4. Clean up the tenant namespaces and the cluster
 

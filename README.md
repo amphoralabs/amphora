@@ -152,6 +152,7 @@ make shellcheck       # every shell script
 make test-deploy      # installs the shipped manifests with a real cert-manager
 make test-gateway     # installs gateway mode with a real cert-manager and Istio, or agentgateway with GATEWAY=agentgateway, and sends requests through it
 make test-objectlock  # audit store tests against a throwaway MinIO server
+make chart-check      # the Helm chart (charts/amphora) is current and installs what config/samples/podtls does
 make fuzz             # fuzz the parsers of untrusted input, FUZZTIME each (default 30s); CI runs it weekly
 make build-audit      # the amphora-audit CLI
 ```

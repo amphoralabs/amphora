@@ -51,6 +51,30 @@ const (
 // test fixture and is always built locally.
 var releaseTag = os.Getenv("DEPLOY_RELEASE_TAG")
 
+// withHelm, when DEPLOY_INSTALL=helm, installs and uninstalls with the Helm
+// chart in charts/amphora instead of kustomize. The chart installs the same
+// objects (make chart-check), so every other check is the same.
+var withHelm = os.Getenv("DEPLOY_INSTALL") == "helm"
+
+// helmInstall installs charts/amphora as release "amphora" with the images
+// under test.
+func helmInstall() {
+	GinkgoHelper()
+	helm := os.Getenv("HELM")
+	Expect(helm).NotTo(BeEmpty(), "HELM unset: run via `make test-deploy INSTALL=helm`")
+	manager, proxy, podtls := imageRefs()
+	images := map[string]string{"manager.image": manager, "proxy.image": proxy, "podTLS.sidecarImage": podtls}
+	args := make([]string, 0, 7+4*len(images))
+	args = append(args, "install", "amphora", filepath.Join(repoRoot, "charts", "amphora"),
+		"-n", systemNS, "--create-namespace", "--timeout", "5m")
+	for key, ref := range images {
+		i := strings.LastIndex(ref, ":")
+		args = append(args, "--set", key+".repository="+ref[:i], "--set", key+".tag="+ref[i+1:])
+	}
+	out, err := run(helm, args...)
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
 // imageRefs returns the manager, proxy and sidecar images under test.
 func imageRefs() (manager, proxy, podtls string) {
 	if releaseTag != "" {
@@ -182,6 +206,17 @@ func uninstallStep(n int) string {
 	return m[1]
 }
 
+// uninstallHelm returns the bash block of docs/uninstall.md that follows
+// "If you installed with Helm", with `helm` replaced by "$HELM".
+func uninstallHelm() string {
+	GinkgoHelper()
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "docs", "uninstall.md")) // #nosec G304 -- in-repo path
+	Expect(err).NotTo(HaveOccurred())
+	m := regexp.MustCompile("(?s)If you installed with Helm[^\n]*\n.*?```bash\n(.*?)```").FindStringSubmatch(string(raw))
+	Expect(m).NotTo(BeNil(), "docs/uninstall.md has no bash block for Helm")
+	return regexp.MustCompile(`(?m)^helm `).ReplaceAllString(m[1], `"$$HELM" `)
+}
+
 // bash runs script with errexit and pipefail, failing the spec on error.
 func bash(script string) string {
 	GinkgoHelper()
@@ -243,12 +278,17 @@ var _ = Describe("amphora installed from the shipped manifests with a real cert-
 		kubectl("apply", "-f", certManagerManifest)
 		kubectl("wait", "--for=condition=Available", "deployment", "--all", "-n", "cert-manager", "--timeout=300s")
 
-		By("amphora, rendered from config/samples/podtls")
-		manifest := overlay()
-		// CRDs and the resources that use them are in one document set; the
-		// first pass can race CRD establishment, so retry.
-		Eventually(func() error { return applyStdin(manifest) }, 120*time.Second, 5*time.Second).
-			Should(Succeed(), "applying the shipped manifests")
+		if withHelm {
+			By("amphora, installed with the Helm chart")
+			helmInstall()
+		} else {
+			By("amphora, rendered from config/samples/podtls")
+			manifest := overlay()
+			// CRDs and the resources that use them are in one document set; the
+			// first pass can race CRD establishment, so retry.
+			Eventually(func() error { return applyStdin(manifest) }, 120*time.Second, 5*time.Second).
+				Should(Succeed(), "applying the shipped manifests")
+		}
 
 		By("the manager and proxy become Available")
 		kubectl("wait", "--for=condition=Available", "deployment/amphora-controller-manager",
@@ -399,11 +439,16 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		By("step 2: namespaces leave the pod gate")
 		bash(uninstallStep(2))
 
-		By("step 3: the shipped manifests are deleted (the guide's `kubectl delete -k .`)")
-		cmd := exec.Command("kubectl", "delete", "--ignore-not-found", "--timeout=5m", "-f", "-")
-		cmd.Stdin = strings.NewReader(overlay())
-		out, err := cmd.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), string(out))
+		if withHelm {
+			By("step 3: the guide's Helm commands remove the release, the resource definitions and the namespace")
+			bash("HELM=" + os.Getenv("HELM") + "\n" + uninstallHelm())
+		} else {
+			By("step 3: the shipped manifests are deleted (the guide's `kubectl delete -k .`)")
+			cmd := exec.Command("kubectl", "delete", "--ignore-not-found", "--timeout=5m", "-f", "-")
+			cmd.Stdin = strings.NewReader(overlay())
+			out, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+		}
 
 		By("step 4: tenant namespaces and the cluster are cleaned up")
 		bash(uninstallStep(4))

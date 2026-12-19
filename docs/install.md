@@ -49,6 +49,11 @@ exits on a flag it does not know, so new serving pods would not start.
 `kubectl apply -k .`, then wait for `deployment/amphora-controller-manager` and `deployment/amphora-proxy`
 in `amphora-system` to become Available.
 
+With Helm instead: the chart in `charts/amphora` installs the same objects as `config/samples/podtls`
+(its [README](../charts/amphora/README.md) lists the values). It is not published to a chart registry,
+so install it from a checkout of the repository at the release you want:
+`helm install amphora ./charts/amphora -n amphora-system --create-namespace`.
+
 Both run two replicas, spread across nodes where the cluster has more than one, each with a
 PodDisruptionBudget that keeps one running during a node drain. The manager replicas elect a leader:
 only the leader reconciles, while both serve the admission webhooks. If the leader's pod stops, the
