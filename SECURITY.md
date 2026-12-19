@@ -14,9 +14,8 @@ receives security fixes. Once `v1beta1` ships, the last two minor versions (n-2)
 
 Report privately via GitHub's
 [private vulnerability reporting](https://github.com/amphoralabs/amphora/security/advisories/new)
-on this repository. This opens a draft security advisory that only you and the maintainers can see.
-If you cannot use it, open a public issue that asks for a private contact and contains no details
-of the problem.
+on this repository (it needs only a GitHub account). This opens a draft security advisory that
+only you and the maintainers can see.
 
 Please include:
 - Affected component (proxy, controller, packing scheduler, admission webhook, TLS sidecar,
@@ -28,16 +27,16 @@ Please include:
 
 ## How a report is handled
 
-1. **Acknowledge:** within 3 business days, in the advisory.
-2. **Triage:** within 7 business days we confirm (or rule out) the issue, list the affected releases
+1. **Acknowledge:** we aim to reply within 3 business days, in the advisory.
+2. **Triage:** within 7 business days we aim to confirm (or rule out) the issue, list the affected releases
    and give it a severity, scored with CVSS v3.1. These count as at least **High**: crossing a tenant
    boundary, getting a workload past a check that should refuse it (unsigned image or model file,
    blocked egress, wrong tenant, wrong location, failed eval gate), and changing or removing audit
    entries without verification noticing.
 3. **Fix:** worked on in the private advisory (with a private fork where needed), with a regression
-   test. Targets from triage: **Critical** 7 days, **High** 30 days, **Medium** and **Low** the next
-   release or 90 days, whichever is sooner. If a target will be missed we tell the reporter why and
-   give a new date.
+   test. From triage we aim to release a fix within: **Critical** 7 days, **High** 30 days,
+   **Medium** and **Low** the next release or 90 days, whichever is sooner. If we will miss that, we
+   tell the reporter why and give a new date.
 4. **Release and disclose:** the fix ships in a new tagged release. At the same time we publish the
    GitHub security advisory with a CVE (requested through GitHub), the affected and fixed versions,
    the upgrade steps and any workaround, and link it from the release notes.
