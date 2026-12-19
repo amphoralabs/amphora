@@ -64,9 +64,22 @@ func helmInstall() {
 	Expect(helm).NotTo(BeEmpty(), "HELM unset: run via `make test-deploy INSTALL=helm`")
 	manager, proxy, podtls := imageRefs()
 	images := map[string]string{"manager.image": manager, "proxy.image": proxy, "podTLS.sidecarImage": podtls}
-	args := make([]string, 0, 7+4*len(images))
-	args = append(args, "install", "amphora", filepath.Join(repoRoot, "charts", "amphora"),
-		"-n", systemNS, "--create-namespace", "--timeout", "5m")
+	args := make([]string, 0, 9+4*len(images))
+	// DEPLOY_CHART (with DEPLOY_RELEASE_TAG) installs a published chart, at
+	// the release's version and with its default values, instead of the one
+	// in this checkout.
+	chart, published := filepath.Join(repoRoot, "charts", "amphora"), os.Getenv("DEPLOY_CHART")
+	if published != "" {
+		Expect(releaseTag).NotTo(BeEmpty(), "DEPLOY_CHART needs DEPLOY_RELEASE_TAG")
+		chart = published
+	}
+	args = append(args, "install", "amphora", chart, "-n", systemNS, "--create-namespace", "--timeout", "5m")
+	if published != "" {
+		// Its default images are the release's: install with them unchanged
+		// (the spec then checks they are the ones expected).
+		args = append(args, "--version", strings.TrimPrefix(releaseTag, "v"))
+		images = nil
+	}
 	for key, ref := range images {
 		i := strings.LastIndex(ref, ":")
 		args = append(args, "--set", key+".repository="+ref[:i], "--set", key+".tag="+ref[i+1:])
