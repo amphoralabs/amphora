@@ -1,0 +1,44 @@
+name: Scorecard
+
+# OpenSSF Scorecard: checks the repository's security practices (branch
+# protection, pinned dependencies, token permissions, signed releases, ...),
+# publishes the result to api.scorecard.dev for the README badge, and shows the
+# findings under Security -> Code scanning. Runs only on the default branch.
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: "15 6 * * 1"
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  analysis:
+    runs-on: ubuntu-latest
+    if: github.event.repository.default_branch == github.ref_name
+    permissions:
+      security-events: write # upload the findings to code scanning
+      id-token: write # sign the results published to api.scorecard.dev
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run Scorecard
+        uses: ossf/scorecard-action@v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: true
+
+      - name: Upload to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
