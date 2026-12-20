@@ -80,8 +80,8 @@ What Amphora does not do, or does only partly, today.
   llm-d, ...) behind the same gateway: they have no sidecar, and the check approves a request by its
   body's `model` only, so a route that picks the backend by path (such as KServe's
   `/<namespace>/<name>/v1/...`) or by a header the client sets can send one tenant's approved request to
-  another tenant's server, and the audit record names the approved model. Pool pods created before `--pod-tls-gateway-clients` was set keep
-  their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it with
+  another tenant's server, and the audit record names the approved model. Pool pods created before
+  `--pod-tls-gateway-clients` was set keep their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it with
   Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster only; other gateways and
   real GPUs are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
