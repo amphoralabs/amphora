@@ -80,14 +80,15 @@
 <text x="1026" y="248" class="s" font-size="13" font-weight="400" text-anchor="start">(S3 Object Lock)</text>
 <rect x="1010" y="435" width="180" height="95" rx="10" class="card"/>
 <text x="1026" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">amphora-audit</text>
-<text x="1026" y="485" class="s" font-size="13" font-weight="400" text-anchor="start">verifies the chain,</text>
-<text x="1026" y="504" class="s" font-size="13" font-weight="400" text-anchor="start">writes a report</text>
+<text x="1026" y="483" class="s" font-size="13" font-weight="400" text-anchor="start">verifies the chain,</text>
+<text x="1026" y="500" class="s" font-size="13" font-weight="400" text-anchor="start">writes a report and</text>
+<text x="1026" y="517" class="s" font-size="13" font-weight="400" text-anchor="start">an inventory</text>
 <line x1="172.5" y1="76" x2="172.5" y2="160" class="edge" marker-end="url(#ah)"/>
 <text x="182.5" y="102" class="lbl" font-size="12" font-weight="400" text-anchor="start">ModelDeployment, or Pods</text>
 <text x="182.5" y="118" class="lbl" font-size="12" font-weight="400" text-anchor="start">in a gated namespace</text>
 <line x1="700" y1="76" x2="700" y2="160" class="edge" marker-end="url(#ah)"/>
 <text x="690" y="102" class="lbl" font-size="12" font-weight="400" text-anchor="end">request with a</text>
-<text x="690" y="118" class="lbl" font-size="12" font-weight="400" text-anchor="end">client certificate</text>
+<text x="690" y="118" class="lbl" font-size="12" font-weight="400" text-anchor="end">certificate or token</text>
 <line x1="285" y1="235" x2="355" y2="235" class="edge" marker-end="url(#ah)"/>
 <text x="320" y="226" class="lbl" font-size="12" font-weight="400" text-anchor="middle">admitted</text>
 <line x1="580" y1="235" x2="650" y2="235" class="edge" marker-end="url(#ah)"/>
