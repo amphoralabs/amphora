@@ -154,7 +154,11 @@ patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --pod-tls-sidecar-image=amphora-podtls:gateway}
-`, rel)
+# Callers without a client certificate may identify with a token from Dex.
+- target: {kind: Deployment, labelSelector: app.kubernetes.io/component=gatekeeper}
+  patch: |-
+%s
+`, rel, gatekeeperOIDCPatch())
 	Expect(os.WriteFile(filepath.Join(dir, "kustomization.yaml"), []byte(kustomization), 0o600)).To(Succeed())
 	kustomize := os.Getenv("KUSTOMIZE")
 	if kustomize == "" {
@@ -186,22 +190,33 @@ func requestPath(name, caller, model, path string, n int, headers ...string) map
 	for range n {
 		args = append(args, "-o", "/dev/null", "https://"+gatewayService()+"."+gatewayNS+".svc"+path) // -o is per URL
 	}
+	return statusCodes(curl(name, gatewayNS, caller, args))
+}
+
+// curl runs curl with args in a pod in namespace ns, with Secret secret
+// mounted at /c, and returns what it printed.
+func curl(name, ns, secret string, args []string) string {
+	GinkgoHelper()
 	const key = "name"
 	overrides, err := json.Marshal(map[string]any{"spec": map[string]any{
 		"restartPolicy": "Never",
-		"volumes":       []any{map[string]any{key: "c", "secret": map[string]any{"secretName": caller}}},
+		"volumes":       []any{map[string]any{key: "c", "secret": map[string]any{"secretName": secret}}},
 		"containers": []any{map[string]any{
 			key: name, "image": "curlimages/curl:8.10.1", "command": []string{"curl"}, "args": args,
 			"volumeMounts": []any{map[string]any{key: "c", "mountPath": "/c"}},
 		}},
 	}})
 	Expect(err).NotTo(HaveOccurred())
-	defer func() { _, _ = kubectlTry("delete", "pod", name, "-n", gatewayNS, "--ignore-not-found", "--now") }()
-	kubectl("run", name, "-n", gatewayNS, "--restart=Never", "--image=curlimages/curl:8.10.1",
+	defer func() { _, _ = kubectlTry("delete", "pod", name, "-n", ns, "--ignore-not-found", "--now") }()
+	kubectl("run", name, "-n", ns, "--restart=Never", "--image=curlimages/curl:8.10.1",
 		"--overrides="+string(overrides))
-	Eventually(func() string { return field(kindPod, name, gatewayNS, "{.status.phase}") },
+	Eventually(func() string { return field(kindPod, name, ns, "{.status.phase}") },
 		3*time.Minute, 2*time.Second).Should(BeElementOf("Succeeded", "Failed"))
-	logs := kubectl("logs", name, "-n", gatewayNS)
+	return kubectl("logs", name, "-n", ns)
+}
+
+// statusCodes counts the status codes curl printed, one per line.
+func statusCodes(logs string) map[string]int {
 	codes := map[string]int{}
 	for _, line := range strings.Split(logs, "\n") {
 		if line = strings.TrimSpace(line); line != "" {
@@ -383,6 +398,26 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			To(Equal(map[string]int{code200: 2}))
 		Expect(requestPath("other-path", "caller-team-a", model, "/team-b/"+model+pathCompletions, 2)).
 			To(Equal(map[string]int{"403": 2}), "team-a's own model on a path that names team-b")
+	})
+
+	It("lets a caller without a client certificate identify with a token from a real identity provider", func() {
+		By("Dex, with users team-a and team-b")
+		users := setUpDex(tenantNS, "team-b")
+		tokenA, tokenB := users.token(tenantNS), users.token("team-b")
+
+		By("a caller with its own tenant's token, on the port that asks for no certificate")
+		Eventually(func() map[string]int { return requestWithToken("token-own", tokenA, "/", 3) },
+			2*time.Minute, 5*time.Second).Should(Equal(map[string]int{code200: 3}))
+		Expect(requestWithToken("token-not-forwarded", tokenA, "/v1/authorization", 2)).
+			To(Equal(map[string]int{"204": 2}), "the model server must not receive the token")
+
+		By("and no one else")
+		Expect(requestWithToken("token-other", tokenB, "/", 2)).
+			To(Equal(map[string]int{"403": 2}), "team-b's token for team-a's model")
+		Expect(requestWithToken("token-none", "", "/", 2)).
+			To(Equal(map[string]int{"401": 2}), "no token")
+		Expect(requestWithToken("token-forged", forged(tokenA, tokenB), "/", 2)).
+			To(Equal(map[string]int{"401": 2}), "team-a's claims with team-b's signature")
 	})
 
 	It("refuses every request while the access check is down", func() {

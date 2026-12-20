@@ -44,6 +44,15 @@ func main() {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]string{{"text": " " + answer}}})
 	})
+	// 204 when the request carried no Authorization header, 400 when it did:
+	// the gateway suite checks that a caller's token never reaches the model.
+	mux.HandleFunc("/v1/authorization", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			http.Error(w, "the model server received the caller's credential", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/dial", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := net.DialTimeout("tcp", r.URL.Query().Get("addr"), 3*time.Second)
 		if err != nil {

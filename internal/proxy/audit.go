@@ -63,6 +63,9 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 	switch {
 	case len(h.cfg.ExtAuthzGateways) > 0:
 		tenantSource = audit.TenantSourceGatewayCertificate
+		if source, ok := r.Context().Value(tenantSourceKey{}).(string); ok {
+			tenantSource = source // a bearer token the check verified
+		}
 		gateway, _ = clientIdentity(r)
 	case r.Context().Value(tenantSourceKey{}) != nil:
 		tenantSource, _ = r.Context().Value(tenantSourceKey{}).(string)

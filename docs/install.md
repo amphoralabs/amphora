@@ -164,6 +164,18 @@ v1.7.0 and Gateway API Inference Extension v1.6.2 on a single-node kind cluster)
    `amphora.amphora.sh/serving: "next"` and a route rule that sends `X-Amphora-Version: next` to it
    ([example](security-controls.md#behind-an-inference-gateway-opt-in)). `test/gateway/testdata/`
    has a complete example.
+5. Optional: to let callers without a client certificate sign in with your OpenID Connect provider,
+   give `amphora-gatekeeper` the `--oidc-*` flags of step 3 (with the target
+   `labelSelector: app.kubernetes.io/component=gatekeeper`), add to the Gateway a second HTTPS listener
+   that does not ask for a client certificate (Istio: without the `MUTUAL` option; agentgateway: an entry
+   for its port under `spec.tls.frontend.perPort` with no `validation`), and remove the token in each
+   tenant route rule so model servers never receive it:
+
+   ```yaml
+   filters: [{type: RequestHeaderModifier, requestHeaderModifier: {remove: [Authorization]}}]
+   ```
+
+   `test/gateway/testdata/` has an example, with Dex as the provider.
 
 **Optional: require signed model images.** Sign each model image by digest with cosign v3.1 or newer
 (tested with v3.1.6) and give the manager the public key:

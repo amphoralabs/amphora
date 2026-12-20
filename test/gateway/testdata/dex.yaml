@@ -1,0 +1,49 @@
+# Dex, a real OpenID Connect provider, for the bearer-token checks: its
+# serving certificate comes from amphora-ca (the CA amphora-gatekeeper
+# already trusts), and its configuration, with users team-a and team-b and
+# random passwords, from Secret dex-config, which the test creates.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: dex-tls, namespace: dex}
+spec:
+  secretName: dex-tls
+  dnsNames: [dex.dex.svc]
+  usages: [server auth, digital signature]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: amphora-ca, kind: ClusterIssuer}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: dex, namespace: dex}
+spec:
+  selector:
+    matchLabels: {app: dex}
+  template:
+    metadata:
+      labels: {app: dex}
+    spec:
+      containers:
+      - name: dex
+        image: ghcr.io/dexidp/dex:v2.46.1@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab
+        args: [dex, serve, /etc/dex/config.yaml]
+        ports:
+        - {name: https, containerPort: 5556}
+        readinessProbe:
+          httpGet: {path: /dex/.well-known/openid-configuration, port: https, scheme: HTTPS}
+          periodSeconds: 3
+        volumeMounts:
+        - {name: config, mountPath: /etc/dex, readOnly: true}
+        - {name: tls, mountPath: /tls, readOnly: true}
+      volumes:
+      - name: config
+        secret: {secretName: dex-config}
+      - name: tls
+        secret: {secretName: dex-tls}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: dex, namespace: dex}
+spec:
+  selector: {app: dex}
+  ports:
+  - {name: https, port: 5556, targetPort: https}

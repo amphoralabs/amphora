@@ -26,6 +26,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/validation"
 
+	"github.com/amphoralabs/amphora/internal/audit"
+
 	"github.com/amphoralabs/amphora/internal/controller"
 )
 
@@ -91,6 +93,18 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant, ok := xfccTenant(r.Header.Values(XFCCHeader))
+	if !ok && h.cfg.Tokens != nil && noClientCertificate(r.Header.Values(XFCCHeader)) {
+		// The caller presented no certificate the gateway verified: its
+		// tenant may come from a bearer token instead.
+		r = withTenantSource(r, audit.TenantSourceOIDC)
+		var refused *refusal
+		if tenant, refused = h.tokenIdentity(r); refused != nil {
+			h.requestsTotal.WithLabelValues(deniedModelLabel, refused.reason).Inc()
+			h.deny(w, r, "", "", refused.reason, refused.status, refused.msg)
+			return
+		}
+		ok = len(validation.IsDNS1123Label(tenant)) == 0
+	}
 	if !ok {
 		h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnauthenticated).Inc()
 		h.deny(w, r, "", "", pathUnauthenticated, http.StatusUnauthorized, "a verified client certificate is required")
@@ -255,6 +269,13 @@ func modelField(body io.Reader) (string, bool) {
 }
 
 func isDNS1123Subdomain(s string) bool { return len(validation.IsDNS1123Subdomain(s)) == 0 }
+
+// noClientCertificate reports whether a gateway's X-Forwarded-Client-Cert
+// says the caller presented no verified certificate: absent (Envoy with
+// SANITIZE_SET), or the "none" the shipped agentgateway policy sends.
+func noClientCertificate(values []string) bool {
+	return len(values) == 0 || (len(values) == 1 && values[0] == "none")
+}
 
 // xfccTenant returns the tenant named by the X-Forwarded-Client-Cert value
 // the gateway set: the common name of the one certificate it holds (Envoy
