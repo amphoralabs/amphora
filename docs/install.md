@@ -266,8 +266,8 @@ an earlier verifier image does not know the flag the manager then passes to it.
 OpenShift AI predictor that Amphora does not create, the [pod gate](security-controls.md#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
 checks every pod of a namespace you label. Turn on signed images, and signed model files if you use
 them, as above; then mark the namespace and block its outbound connections (below). The gate checks what
-runs, not who reaches it: behind a gateway in gateway mode, such servers are not protected from
-another tenant's approved requests (see [limitations](limitations.md)).
+runs, not who reaches it: behind a gateway in gateway mode, such servers are only partly protected
+from another tenant's approved requests (see [limitations](limitations.md)).
 
 ```bash
 NS=team-a

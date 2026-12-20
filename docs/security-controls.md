@@ -75,7 +75,12 @@ caller presenting a certificate signed by `-tls-client-ca` whose common name is 
 `-ext-authz-gateways` (both are required): any other caller gets `403`, one without a certificate
 `401`. A header that does not name exactly one tenant is `401`, and so is one whose `Subject` is not a
 whole field (for example a quote in the certificate's name that a gateway did not escape); a missing or invalid model is `400`;
-another tenant's model, an unknown one and one that is not serving all get the same `403`; and
+another tenant's model, an unknown one and one that is not serving all get the same `403`. The
+request's path must not name another tenant, because a route may pick its backend by path (KServe's
+routes are `/<namespace>/<name>/v1/...` and `/publishers/<namespace>/models/<model>/...`): it is let
+through only when it is `/`, starts with `/v1/`, or starts with the tenant's own namespace or with
+`/publishers/<tenant>/`; any other path, and one with escaped characters, backslashes, empty, `.` or
+`..` segments, gets `403`. And
 until the model list is loaded every check is `503` and `/readyz` reports not ready. On `200` it
 returns `X-Amphora-Tenant` and `X-Amphora-Model` for the gateway to set on the forwarded request.
 Every decision goes to the audit record with tenant source `gateway-certificate` and the gateway's
@@ -90,8 +95,8 @@ tenant's pod is refused there. The sidecar takes that header from the gateway, s
 certificate only to gateways that send every request through this check, and allow the gateway's
 namespace to reach the sidecar port in the model-pod ingress policy. Model servers that Amphora did
 not create (such as KServe or llm-d) have no sidecar: where a route on the same gateway picks one of
-them by path (as KServe's routes do) or by a header the client can set, it can receive another
-tenant's approved request (see `limitations.md`).
+them by a header the client can set, it can receive another tenant's approved request (see
+`limitations.md`).
 
 The controller labels the one pod of a deployment that is published as `status.endpoint` with
 `amphora.amphora.sh/serving: "true"`; a pod that is starting, being checked, a release candidate,
