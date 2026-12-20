@@ -45,6 +45,8 @@ type GatedNamespaceReconciler struct {
 	client.Client
 	// Now returns the current time; time.Now when nil.
 	Now func() time.Time
+	// Sleep waits for d or until ctx ends; a timer when nil.
+	Sleep func(ctx context.Context, d time.Duration)
 }
 
 // SetupWithManager watches namespaces.
@@ -75,9 +77,16 @@ func (r *GatedNamespaceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 			ns.Annotations = map[string]string{}
 		}
 		// Rounded up to the next second: creation times have whole seconds,
-		// so a pod created in the same second as the stamp is not trusted.
-		ns.Annotations[GatedSinceAnnotation] = now().UTC().Truncate(time.Second).Add(time.Second).
-			Format(time.RFC3339)
+		// so a pod created in the same second as the label is not trusted.
+		// Written only once that second has come, so that every pod created
+		// after the stamp appears has a creation time at or after it.
+		at := now().UTC()
+		stamp := at.Truncate(time.Second).Add(time.Second)
+		r.sleep(ctx, stamp.Sub(at))
+		if ctx.Err() != nil {
+			return ctrl.Result{}, ctx.Err()
+		}
+		ns.Annotations[GatedSinceAnnotation] = stamp.Format(time.RFC3339)
 		if err := r.Patch(ctx, &ns, patch); err != nil {
 			return ctrl.Result{}, client.IgnoreNotFound(err)
 		}
@@ -91,6 +100,19 @@ func (r *GatedNamespaceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 		}
 	}
 	return ctrl.Result{}, nil
+}
+
+func (r *GatedNamespaceReconciler) sleep(ctx context.Context, d time.Duration) {
+	if r.Sleep != nil {
+		r.Sleep(ctx, d)
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // GatedSince returns the time from which every pod created in ns went

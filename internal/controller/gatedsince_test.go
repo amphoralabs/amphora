@@ -39,7 +39,13 @@ func reconcileNamespace(t *testing.T, ns *corev1.Namespace) *corev1.Namespace {
 	t.Helper()
 	c := fake.NewClientBuilder().WithObjects(ns).Build()
 	r := &GatedNamespaceReconciler{Client: c,
-		Now: func() time.Time { return time.Date(2026, 12, 20, 10, 0, 0, 400e6, time.UTC) }}
+		Now: func() time.Time { return time.Date(2026, 12, 20, 10, 0, 0, 400e6, time.UTC) },
+		// The stamp is written only once its time has come.
+		Sleep: func(_ context.Context, d time.Duration) {
+			if d != 600*time.Millisecond {
+				t.Fatalf("waited %v before stamping, want 600ms", d)
+			}
+		}}
 	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: types.NamespacedName{
 		Name: gatedNamespace}}); err != nil {
 		t.Fatal(err)
