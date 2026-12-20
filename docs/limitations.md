@@ -86,8 +86,8 @@ What Amphora does not do, or does only partly, today.
   `X-Gateway-Base-Model-Name` names a model the tenant may not use, but it approves a request by its
   body's `model`, its path and those two headers, not by the route the gateway then picks: where a route
   picks its backend by any other header the client can set, one tenant's approved request can reach
-  another tenant's server. A gateway that does not pass those two headers to the check (as the shipped
-  configurations do) leaves routes on them open in the same way. A request on the tenant's own
+  another tenant's server. A gateway that does not pass those two headers to the check (the shipped
+  configurations pass both) leaves routes on them open in the same way. A request on the tenant's own
   KServe path reaches that server when the body names any serving model of the tenant, and the audit
   record names that model, not the server. Pool pods created before `--pod-tls-gateway-clients` was set
   keep their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it
