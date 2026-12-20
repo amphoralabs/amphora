@@ -233,7 +233,8 @@ func (b *reportBuilder) addAccess(e Entry) {
 	if e.Actor != "" {
 		t.tenants[e.Actor] = struct{}{}
 	}
-	if src := e.Details[DetailTenantSource]; src != TenantSourceCertificate && src != TenantSourceGatewayCertificate {
+	if src := e.Details[DetailTenantSource]; src != TenantSourceCertificate && src != TenantSourceGatewayCertificate &&
+		src != TenantSourceOIDC {
 		t.AssertedTenant++
 	}
 }

@@ -70,7 +70,7 @@ func newPKI(t *testing.T, name string) *pki {
 		t.Fatal(err)
 	}
 	cert, _ := x509.ParseCertificate(der)
-	return &pki{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), next: 1}
+	return &pki{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}), next: 1}
 }
 
 // issue returns a PEM certificate/key for cn, usable as a server (DNS SAN
@@ -93,7 +93,7 @@ func (p *pki) issue(t *testing.T, cn string, usage x509.ExtKeyUsage) (certPEM, k
 		t.Fatal(err)
 	}
 	keyDER, _ := x509.MarshalECPrivateKey(key)
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+	return pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 }
 
@@ -121,10 +121,20 @@ type identityFixture struct {
 
 func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Helper()
+	return newIdentityFixtureWith(t, nil, nil)
+}
+
+// newIdentityFixtureWith is newIdentityFixture with configure applied to the
+// handler's Config and seen called with every request the upstream gets.
+func newIdentityFixtureWith(t *testing.T, configure func(*Config), seen func(*http.Request)) *identityFixture {
+	t.Helper()
 	f := &identityFixture{ca: newPKI(t, "clients-ca"), dir: t.TempDir()}
 	f.upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.upstreamN.Add(1)
 		f.lastTen.Store(r.Header.Get(TenantHeader))
+		if seen != nil {
+			seen(r)
+		}
 		_, _ = io.WriteString(w, "ok")
 	}))
 	t.Cleanup(f.upstream.Close)
@@ -132,7 +142,11 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	reg := NewRegistry()
 	reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: f.upstream.URL})
 	reg.MarkWarm(Target{Model: modelB, Tenant: tenantB, Upstream: f.upstream.URL})
-	h := NewHandler(reg, nil, Config{RequireClientIdentity: true}, nil, nil)
+	cfg := Config{RequireClientIdentity: true}
+	if configure != nil {
+		configure(&cfg)
+	}
+	h := NewHandler(reg, nil, cfg, nil, nil)
 
 	serverCert, serverKey := f.ca.issue(t, cnServer, x509.ExtKeyUsageServerAuth)
 	f.cert = writeFile(t, f.dir, "tls.crt", serverCert)
@@ -141,12 +155,12 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	cfg, err := ServerTLSConfig(ctx, f.cert, f.key, caFile)
+	tlsCfg, err := ServerTLSConfig(ctx, f.cert, f.key, caFile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewUnstartedServer(h)
-	srv.TLS = cfg
+	srv.TLS = tlsCfg
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	f.proxyURL = srv.URL

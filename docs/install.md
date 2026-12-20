@@ -89,7 +89,21 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 **3. Deploy a model.** Create a `ModelDeployment` in the tenant namespace, then send requests to the
 `amphora-proxy` Service with `X-Amphora-Model: <namespace>/<name>`. For client authentication at the
 proxy, give it `-tls-cert`, `-tls-key` and `-tls-client-ca`; the tenant is then taken from the client
-certificate's common name.
+certificate's common name. To let callers sign in with your OpenID Connect provider instead (or as
+well), add to the proxy, with one patch in the kustomization of step 1 (the tenant claim must hold the
+caller's tenant namespace; how tokens are checked is in
+[OpenID Connect tokens](security-controls.md#openid-connect-tokens-opt-in)):
+
+```yaml
+- target: {kind: Deployment, labelSelector: app.kubernetes.io/component=proxy}
+  patch: |-
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --oidc-issuer=https://idp.example.com/realms/ai}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --oidc-audience=amphora}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --oidc-tenant-claim=amphora_tenant}
+```
+
+Callers then send `Authorization: Bearer <token>`. The proxy must be able to reach the issuer over
+https (add `--oidc-ca` for a private CA).
 
 **Optional: behind an inference gateway.** To keep an Envoy-based inference gateway in front instead
 of the `amphora-proxy` Service, Amphora answers the gateway's external authorization checks and the

@@ -74,4 +74,7 @@ const (
 	// TenantSourceGatewayCertificate: a gateway verified the client
 	// certificate and passed it on; the proxy verified the gateway's.
 	TenantSourceGatewayCertificate = "gateway-certificate"
+	// TenantSourceOIDC: the proxy verified the client's OpenID Connect
+	// bearer token and took the tenant from one of its claims.
+	TenantSourceOIDC = "oidc"
 )

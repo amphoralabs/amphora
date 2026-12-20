@@ -73,6 +73,14 @@ type Config struct {
 	// with ServerTLSConfig and a client CA.
 	RequireClientIdentity bool
 
+	// Tokens, when set, also lets callers identify with an OpenID Connect
+	// bearer token ("Authorization: Bearer"), whose verified tenant claim is
+	// the tenant, with the same rules as a certificate. A verified client
+	// certificate is used first. A token that does not verify gets 401; one
+	// that cannot be checked because the identity provider is unreachable
+	// gets 503. The token is removed before the request is forwarded.
+	Tokens TokenVerifier
+
 	// MaxDeferredPerModel and MaxDeferredTotal bound how many requests may be
 	// parked waiting on cold models, per model and overall; beyond them the
 	// proxy answers 503 with Retry-After instead of holding the connection.
@@ -238,14 +246,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.cfg.RequireClientIdentity {
-		identity, ok := clientIdentity(r)
-		if !ok {
+	if h.cfg.RequireClientIdentity || h.cfg.Tokens != nil {
+		identity, source, refusal := h.callerIdentity(r)
+		r = withTenantSource(r, source)
+		if refusal != nil {
 			// The model label is client-controlled, so denied requests are
 			// not labeled with it (bounded metric cardinality).
-			h.requestsTotal.WithLabelValues(deniedModelLabel, "unauthenticated").Inc()
-			h.deny(w, r, model, "", "unauthenticated", http.StatusUnauthorized,
-				"a verified client certificate is required")
+			h.requestsTotal.WithLabelValues(deniedModelLabel, refusal.reason).Inc()
+			h.deny(w, r, model, "", refusal.reason, refusal.status, refusal.msg)
 			return
 		}
 		// Same answer for "not yours" and "does not exist": a tenant cannot

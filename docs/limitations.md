@@ -132,8 +132,12 @@ What Amphora does not do, or does only partly, today.
   `--audit-max-pending` for your request rate (the default, 100,000 entries, covers 5 minutes at about
   330 requests per second). `--audit-dir` writes to a local directory with no protection against
   deletion; use it for testing only.
-- **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
-  the model's namespace. A single client certificate cannot span several tenants.
+- **Client authentication is a client certificate or an OpenID Connect token** (no API keys), and the
+  tenant must equal the model's namespace. A single certificate or token cannot span several tenants:
+  the tenant claim must be one string (a list of groups or roles is not read). Tokens are checked at
+  the proxy only, not in gateway mode. Tokens from one issuer are accepted; a revoked token stays
+  valid until it expires (no introspection). Tested against an in-process OpenID Connect provider,
+  not against a specific identity product.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
   by `make test-deploy` against cert-manager v1.21.2 (pinned, fetched over the network) and by the
   GPU validation suite against v1.21.3; the main e2e mints its own certificates.
