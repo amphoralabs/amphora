@@ -89,9 +89,9 @@ request must name exactly one model in the pod's own namespace, so one the gatew
 tenant's pod is refused there. The sidecar takes that header from the gateway, so give the
 certificate only to gateways that send every request through this check, and allow the gateway's
 namespace to reach the sidecar port in the model-pod ingress policy. Model servers that Amphora did
-not create (KServe, llm-d) have no sidecar: a route of theirs on the same gateway that picks its
-backend by path or by a client-set header can receive another tenant's approved request (see
-`limitations.md`).
+not create (such as KServe or llm-d) have no sidecar: where a route on the same gateway picks one of
+them by path (as KServe's routes do) or by a header the client can set, it can receive another
+tenant's approved request (see `limitations.md`).
 
 The controller labels the one pod of a deployment that is published as `status.endpoint` with
 `amphora.amphora.sh/serving: "true"`; a pod that is starting, being checked, a release candidate,
