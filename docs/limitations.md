@@ -138,6 +138,12 @@ What Amphora does not do, or does only partly, today.
   the proxy only, not in gateway mode. Tokens from one issuer are accepted; a revoked token stays
   valid until it expires (no introspection). Tested against an in-process OpenID Connect provider,
   not against a specific identity product.
+- **Inventory limits.** `amphora-audit inventory` shows only what the record holds. A record written by
+  v0.1.0-alpha.13 or earlier has no region, no deletions and no completed releases: there, a version
+  counts as replaced when its successor is promoted, and a deleted deployment as still serving. The record
+  has no entry when a pod the pod gate let in stops, so such pods have no end time. During a gradual
+  rollout the proxy does not record which version served a request, so both versions list the tenants
+  of that time.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised
   by `make test-deploy` against cert-manager v1.21.2 (pinned, fetched over the network) and by the
   GPU validation suite against v1.21.3; the main e2e mints its own certificates.

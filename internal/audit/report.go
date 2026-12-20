@@ -33,6 +33,7 @@ const (
 	WhatPaused       = "paused"
 	WhatApproved     = "approved"
 	WhatTrafficShare = "traffic share"
+	WhatReleased     = "released"
 	WhatVerified     = "verified"
 	WhatRefused      = "refused"
 	WhatError        = "error"
@@ -294,6 +295,8 @@ func whatFor(e Entry) string {
 			return WhatRolledBack
 		case decisionStep:
 			return WhatTrafficShare
+		case DecisionReleaseComplete:
+			return WhatReleased
 		}
 		return WhatPhase
 	case KindDeploymentApproval:
@@ -334,6 +337,8 @@ func summaryFor(e Entry, what string) string {
 	case what == WhatTrafficShare:
 		return fmt.Sprintf("new version %s receives %s%% of requests; %s serves the rest", d[DetailCandidate],
 			d[DetailWeight], d[DetailPod])
+	case what == WhatReleased:
+		return fmt.Sprintf("pod %s serves all requests; %s stopped serving", d[DetailPod], d[DetailReplaces])
 	case what == WhatApproved:
 		return "an operator approved a retry after " + d["evalFailures"] + " failed attempts"
 	case e.Kind == KindImageVerification:

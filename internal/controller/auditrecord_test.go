@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -52,7 +53,10 @@ func (s *switchableStore) Put(ctx context.Context, name string, data []byte) err
 }
 
 var _ = Describe("Audit record of controller decisions", func() {
-	const nodeName = "gpu-node-audit"
+	const (
+		nodeName        = "gpu-node-audit"
+		auditTestRegion = "eu-audit-1"
+	)
 	ctx := context.Background()
 	var (
 		reconciler *ModelDeploymentReconciler
@@ -82,7 +86,7 @@ var _ = Describe("Audit record of controller decisions", func() {
 			EvalProber: prober, APIReader: k8sClient, Audit: rec, Events: events,
 		}
 		Expect(k8sClient.Create(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{
-			Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "80000"},
+			Name: nodeName, Labels: map[string]string{NodeVRAMLabel: "80000", RegionLabel: auditTestRegion},
 		}})).To(Succeed())
 		DeferCleanup(func() {
 			_ = k8sClient.Delete(ctx, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName}})
@@ -184,6 +188,7 @@ var _ = Describe("Audit record of controller decisions", func() {
 		for _, e := range entries {
 			if e.Kind == auditKindPhase && e.Decision == PhaseServing {
 				Expect(e.Details).To(HaveKeyWithValue(auditDetailNode, nodeName))
+				Expect(e.Details).To(HaveKeyWithValue(auditDetailRegion, auditTestRegion))
 				Expect(e.Details).To(HaveKeyWithValue(auditDetailEndpoint, md.Status.Endpoint))
 				Expect(e.Details).To(HaveKeyWithValue(auditDetailQuality, reasonLatencyOnly))
 				Expect(e.Details).To(HaveKeyWithValue(auditDetailImage, testImage))
@@ -232,6 +237,28 @@ var _ = Describe("Audit record of controller decisions", func() {
 		reconcileOnce()
 		Expect(get().Status.Phase).To(Equal(PhaseServing))
 		Expect(get().Status.Endpoint).NotTo(BeEmpty())
+	})
+
+	It("records a deletion, which ends what the inventory shows serving", func() {
+		readyToPromote("audit-delete")
+		reconcileOnce()
+		Expect(get().Status.Phase).To(Equal(PhaseServing))
+		emitted()
+
+		deleteAndFinalize(ctx, reconciler, mdKey)
+		Expect(emitted()).To(ContainElement(HavePrefix(corev1.EventTypeNormal + " " + audit.PhaseDeleted)))
+		Expect(rec.Flush(ctx)).To(Succeed())
+		Expect(decisions(written())).To(ContainElement(auditKindPhase + " " + audit.PhaseDeleted))
+
+		inv, err := audit.BuildInventory(ctx, store, []ed25519.PublicKey{pub},
+			audit.ReportScope{Deployment: mdKey.String()}, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(inv.Models).To(HaveLen(1))
+		m := inv.Models[0]
+		Expect(m.Pod).To(Equal(podKey().Name))
+		Expect(m.Region).To(Equal(auditTestRegion))
+		Expect(m.Node).To(Equal(nodeName))
+		Expect(m.EndedBy).To(Equal(audit.EndedDeleted))
 	})
 
 	It("records a rollback without waiting for the store", func() {

@@ -33,6 +33,8 @@ const (
 	controllerID = "controller"
 	teamA        = "team-a"
 	servingPod   = "llm-serve"
+	candidatePod = "llm-serve-2"
+	teamB        = "team-b"
 )
 
 // recordActivity writes one chain holding a deployment's whole life, as the
@@ -58,10 +60,10 @@ func recordActivity(t *testing.T, priv ed25519.PrivateKey) DirStore {
 			Reason: ReasonEvalGatePassed, Details: md("1", imageV1, map[string]string{DetailPod: servingPod,
 				DetailQuality: "CanariesPassed", DetailModelFilesDigest: "sha256:files"})},
 		{Kind: KindDeploymentRelease, Subject: testSubject, Actor: controllerID, Decision: decisionStep,
-			Reason: "RolloutInProgress", Details: md("2", imageV2, map[string]string{DetailCandidate: "llm-serve-2",
+			Reason: "RolloutInProgress", Details: md("2", imageV2, map[string]string{DetailCandidate: candidatePod,
 				DetailPod: servingPod, DetailWeight: "10"})},
 		{Kind: KindDeploymentRelease, Subject: testSubject, Actor: controllerID, Decision: decisionFail,
-			Reason: "RolloutErrors", Details: md("2", imageV2, map[string]string{DetailCandidate: "llm-serve-2",
+			Reason: "RolloutErrors", Details: md("2", imageV2, map[string]string{DetailCandidate: candidatePod,
 				DetailPod: servingPod, DetailMessage: "3 of 20 requests | failed"})},
 		{Kind: KindDeploymentApproval, Subject: testSubject, Actor: controllerID, Decision: decisionAllow,
 			Details: md("2", imageV2, map[string]string{"evalFailures": "3"})},
@@ -75,7 +77,7 @@ func recordActivity(t *testing.T, priv ed25519.PrivateKey) DirStore {
 			Details: map[string]string{DetailTenantSource: "asserted"}},
 		{Kind: KindAccess, Subject: testSubject, Actor: teamA, Decision: decisionAllow,
 			Details: map[string]string{DetailTenantSource: TenantSourceGatewayCertificate, DetailGateway: "gw"}},
-		{Kind: KindAccess, Subject: testSubject, Actor: "team-b", Decision: decisionDeny, Reason: "forbidden"},
+		{Kind: KindAccess, Subject: testSubject, Actor: teamB, Decision: decisionDeny, Reason: "forbidden"},
 		{Kind: KindPodAdmission, Subject: gatedPod, Decision: decisionAllow},
 		{Kind: KindPodAdmission, Subject: "team-a/rogue", Decision: decisionDeny, Reason: "ImageUnverified",
 			Details: map[string]string{"user": "alice", DetailMessage: "image is not signed"}},
@@ -152,7 +154,7 @@ func TestReportSummarisesTheRecord(t *testing.T) {
 func TestReportScope(t *testing.T) {
 	priv, pub := newKey(t)
 	store := recordActivity(t, priv)
-	if r := buildReport(t, store, pub, ReportScope{Namespace: "team-b"}); r.Entries != 1 ||
+	if r := buildReport(t, store, pub, ReportScope{Namespace: teamB}); r.Entries != 1 ||
 		len(r.Deployments) != 1 || len(r.Access) != 0 {
 		t.Errorf("namespace team-b: %d entries, %+v", r.Entries, r.Deployments)
 	}
@@ -241,6 +243,30 @@ func TestModelFilesSummaryNamesAllowedCodeFiles(t *testing.T) {
 		Details: map[string]string{DetailModelFilesDigest: digest, DetailModelCodeFiles: "2"}}}
 	if got, want := modelFilesSummary(e), "model files "+digest+", with 2 Python files the operator allows to run"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestReportShowsACompletedRelease(t *testing.T) {
+	priv, pub := newKey(t)
+	store := DirStore{Root: t.TempDir()}
+	r, err := NewRecorder(Config{Chain: testChain, Key: priv, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Record(Event{Kind: KindDeploymentRelease, Subject: testSubject, Decision: DecisionReleaseComplete,
+		Reason: "Released", Details: map[string]string{DetailPod: candidatePod, DetailReplaces: servingPod}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rep := buildReport(t, store, pub, ReportScope{})
+	if len(rep.Deployments) != 1 || len(rep.Deployments[0].Events) != 1 {
+		t.Fatalf("deployments %+v", rep.Deployments)
+	}
+	e := rep.Deployments[0].Events[0]
+	if e.What != WhatReleased || e.Summary != "pod llm-serve-2 serves all requests; llm-serve stopped serving" {
+		t.Errorf("event %+v", e)
 	}
 }
 
