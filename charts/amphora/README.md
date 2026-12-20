@@ -1,14 +1,46 @@
-# Amphora Helm chart
+# Amphora
 
-Installs the Amphora operator (manager) and proxy with TLS to model pods: the same objects as
-`config/samples/podtls` (see [install](../../docs/install.md)). The templates are generated from that
-overlay by `make chart`, and CI (`make chart-check`) fails if the chart installs anything else.
+**A security and release gate for the AI models you run on your own Kubernetes GPU clusters.**
 
-Needs cert-manager in the `cert-manager` namespace, as the kustomize install does.
+Amphora sits between your users and your model servers (for example vLLM) and checks five things before
+a model may serve:
 
-Each release publishes the chart to ghcr.io (listed on
-[Artifact Hub](https://artifacthub.io/packages/helm/amphora/amphora)), signed like the images
-([verifying a release](../../docs/install.md#verifying-a-release)):
+| Check | What it stops |
+|---|---|
+| **Load** | A tampered or unknown model going live: images must be signed and are pinned to their digest; model files must carry an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature from a signer you trust. |
+| **Connect** | A model server sending data out: shipped network policies, applied per tenant namespace, block outbound traffic from model pods. |
+| **Access** | One team or customer reaching another's model: callers identify with a client certificate or an OpenID Connect token and reach only their own namespace's models. |
+| **Location** | A model running outside its allowed regions: models are placed only on nodes in those regions. |
+| **Release** | A bad version reaching users: a new version must pass a health probe and, if you set them, canary prompts before it takes traffic, and is rolled back if its requests start failing. |
+
+Every decision and every request allowed or refused goes into a signed, hash-chained record in S3 Object
+Lock storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check fails
+closed.
+
+> **Early development, not production-ready.** See the
+> [known limitations](https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md) and
+> [what has been validated on GPUs](https://github.com/amphoralabs/amphora/blob/main/docs/gpu-validation.md).
+
+## What this chart installs
+
+The Amphora manager (controller, packing scheduler and admission webhooks) and the proxy, with mutual TLS
+between them and the model pods: the same objects as the kustomize overlay `config/samples/podtls`. The
+templates are generated from that overlay, and CI fails if the chart installs anything else.
+
+## Prerequisites
+
+- Kubernetes 1.34 or newer (OpenShift 4.21 or newer).
+- [cert-manager](https://cert-manager.io) in the `cert-manager` namespace.
+- GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>`, and a `RuntimeClass` named `nvidia`.
+- Recommended: a CNI that enforces `NetworkPolicy`.
+
+The [install guide](https://github.com/amphoralabs/amphora/blob/main/docs/install.md) has the details and
+the steps after installing (signers, tenants, network policies, the audit record).
+
+## Install
+
+Each release publishes the chart to ghcr.io, signed like the images
+([verifying a release](https://github.com/amphoralabs/amphora/blob/main/docs/install.md#verifying-a-release)):
 
 ```bash
 helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.14 \
@@ -34,8 +66,15 @@ same chart.
 
 Everything else is fixed, as in the kustomize install: cluster-wide objects (resource definitions,
 cluster roles, webhooks, cert-manager issuers) have fixed names, so install the chart once per cluster.
-The resource definitions are kept when the release is uninstalled, so `helm uninstall` never deletes
-every tenant's deployments; [uninstall](../../docs/uninstall.md) removes them afterwards.
 
-Plaintext model-pod traffic (`config/default`) and gateway mode (`config/samples/gateway`) are installed
-with kustomize only.
+## Uninstall
+
+The resource definitions are kept when the release is uninstalled, so `helm uninstall` never deletes
+every tenant's deployments;
+[uninstall](https://github.com/amphoralabs/amphora/blob/main/docs/uninstall.md) removes them afterwards.
+
+## Other install modes
+
+Plaintext model-pod traffic (`config/default`) and gateway mode behind Istio or agentgateway
+(`config/samples/gateway`) are installed with kustomize only; see the
+[install guide](https://github.com/amphoralabs/amphora/blob/main/docs/install.md).
