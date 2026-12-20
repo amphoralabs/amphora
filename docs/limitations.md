@@ -2,7 +2,6 @@
 
 What Amphora does not do, or does only partly, today.
 
-
 - **Validated on single-GPU nodes only, with at most two nodes.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
   on one NVIDIA L4, time-sliced into four shares; all fourteen, including the four MIG checks, on one

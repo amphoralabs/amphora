@@ -67,5 +67,4 @@ Be respectful and constructive. Maintainers may close issues/PRs that are abusiv
    to change that. An organization owner must open each package (Packages -> the package -> Package
    settings -> Change visibility) and make it public. Then confirm an anonymous pull works, with no
    credentials in your Docker config: `docker manifest inspect ghcr.io/amphoralabs/amphora:<tag>`.
-4. Bump the pinned submodule commit in the private `amphora-internal` repo.
 

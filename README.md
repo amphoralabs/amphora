@@ -60,7 +60,7 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
        alt="Platform teams deploy through the admission webhooks and the controller; apps and users go through the proxy; models run on network-locked GPU nodes in allowed regions; every decision and request goes to a signed audit record that amphora-audit verifies.">
 </p>
 
-**Two ways in, one set of checks.**
+**Where the checks apply.**
 
 1. **Models Amphora runs.** You describe each model in a `ModelDeployment`: image, server settings,
    tenancy class, allowed regions and release checks. The admission webhooks refuse invalid or unsafe
@@ -73,8 +73,9 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
 3. **Model servers you already run.** Label a namespace `amphora.amphora.sh/gate=enforce` and every new
    pod in it passes the same Load and Location checks: its image must be signed and pinned, its allowed
    regions are enforced, and its declared model files are verified before the server starts. The rest
-   of the cluster is not affected. These servers keep their own Services; the proxy's caller checks
-   cover the models Amphora runs.
+   of the cluster is not affected. These servers keep their own Services: the proxy's caller checks
+   cover only the models Amphora runs, and in gateway mode the gateway's access check also covers servers
+   whose pods all went through the gate ([details](docs/security-controls.md#behind-an-inference-gateway-opt-in)).
 4. **Requests.** The proxy checks who each caller is, by client certificate or OpenID Connect token, and lets them reach only
    their own team's models. Shipped network policies, applied per namespace, stop model pods from
    opening outbound connections, and only Amphora can reach them.
@@ -83,6 +84,7 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
 region label, or an audit record that can no longer be written each stop the model or the request. The
 reason shows on the deployment (`kubectl get modeldeployment` has a Reason column) and in the audit
 record, which `amphora-audit` verifies and reports on independently of the components that wrote it.
+
 ## Quick start
 
 To see it work first, on a laptop with no GPU: `make demo`, then follow
