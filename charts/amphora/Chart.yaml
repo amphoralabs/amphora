@@ -17,7 +17,7 @@ annotations:
   # The images the chart installs by default; make chart-check fails unless they carry appVersion.
   artifacthub.io/images: |
     - name: manager
-      image: ghcr.io/amphoralabs/amphora:v0.1.0-alpha.14
+      image: ghcr.io/amphoralabs/amphora-manager:v0.1.0-alpha.14
     - name: proxy
       image: ghcr.io/amphoralabs/amphora-proxy:v0.1.0-alpha.14
     - name: podtls

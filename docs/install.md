@@ -21,7 +21,7 @@ To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md).
 - Optional but recommended: a CNI that enforces `NetworkPolicy`.
 
 **1. Install the operator and proxy.** Reference the release you want (the images are published to
-`ghcr.io/amphoralabs/amphora`, `amphora-proxy`, `amphora-podtls` and `amphora-modelverify`). Use `config/samples/podtls` for
+`ghcr.io/amphoralabs/amphora-manager`, `amphora-proxy`, `amphora-podtls` and `amphora-modelverify`). Use `config/samples/podtls` for
 mutual TLS to model pods, or `config/default` for plaintext:
 
 ```yaml
@@ -29,7 +29,7 @@ mutual TLS to model pods, or `config/default` for plaintext:
 resources:
 - https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.14
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora, newTag: v0.1.0-alpha.14}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora-manager, newTag: v0.1.0-alpha.14}
 - {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-alpha.14}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
@@ -67,6 +67,10 @@ not ready and keeps serving for `-shutdown-delay` (default 5s) before it closes,
 connections stop reaching it first; CI restarts the proxy under traffic and requires every request to
 succeed. Proxies of v0.1.0-alpha.12 and earlier stop at once, so while they are
 replaced during an upgrade from those releases a few requests can get no response.
+
+Releases up to v0.1.0-alpha.14 published the manager image as `ghcr.io/amphoralabs/amphora`; later
+releases publish it as `ghcr.io/amphoralabs/amphora-manager`. When upgrading from one of those releases,
+change the controller image's `newName` as well as its tag. The Helm chart sets it for you.
 
 The resources are `amphora.amphora.sh/v1beta1`. `v1alpha1` has the same fields and is still served, so
 existing manifests and objects keep working, but the API server returns a deprecation warning for it:
@@ -338,7 +342,7 @@ Images are signed keyless with cosign and each release carries a CycloneDX SBOM 
 To check an image:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora:v0.1.0-alpha.14 \
+cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-alpha.14 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -349,11 +353,12 @@ have none):
 
 ```bash
 V=<version>
-gh attestation verify oci://ghcr.io/amphoralabs/amphora:$V --repo amphoralabs/amphora \
+gh attestation verify oci://ghcr.io/amphoralabs/amphora-manager:$V --repo amphoralabs/amphora \
   --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/$V
 ```
 
 The other images (`amphora-proxy`, `amphora-podtls`, `amphora-modelverify`) are checked the same way.
+For releases up to v0.1.0-alpha.14, check the manager image as `ghcr.io/amphoralabs/amphora`.
 
 The Helm chart is signed and attested the same way, from v0.1.0-alpha.13 on. Its version has no
 leading `v`:

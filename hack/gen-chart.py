@@ -94,7 +94,7 @@ def main():
     if missing:
         sys.exit(f"gen-chart: no Deployment for {sorted(missing)}")
 
-    values["manager"]["image"]["repository"] = "ghcr.io/amphoralabs/amphora"
+    values["manager"]["image"]["repository"] = "ghcr.io/amphoralabs/amphora-manager"
     values["proxy"]["image"]["repository"] = "ghcr.io/amphoralabs/amphora-proxy"
     values["podTLS"] = {"sidecarImage": {"repository": "ghcr.io/amphoralabs/amphora-podtls", "tag": ""}}
 

@@ -2,7 +2,7 @@
 # An empty image tag means the chart's appVersion (the release it was published with).
 manager:
   image:
-    repository: ghcr.io/amphoralabs/amphora
+    repository: ghcr.io/amphoralabs/amphora-manager
     tag: ''
   replicas: 2
   resources:
