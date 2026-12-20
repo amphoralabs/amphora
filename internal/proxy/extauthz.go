@@ -61,7 +61,14 @@ const (
 	reasonNotGateway    = "not_gateway"
 	reasonMissingModel  = "missing_model"
 	reasonOtherPath     = "other_path"
+	reasonOtherHeader   = "other_header"
 )
+
+// GatewayModelHeaders are the headers by which an inference gateway's routes
+// may pick a model server (llm-d's payload processor sets them from the
+// body; KServe matches the first). A client can set them where nothing
+// overwrites them, so the check reads them too.
+var GatewayModelHeaders = []string{"X-Gateway-Model-Name", "X-Gateway-Base-Model-Name"}
 
 // ExtAuthz returns the handler answering a gateway's authorization checks.
 // Config.ExtAuthzGateways must be set and the listener must verify client
@@ -116,6 +123,14 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		h.deny(w, r, model, tenant, "starting", http.StatusServiceUnavailable, "still loading the model list")
 		return
 	}
+	// A route may pick its backend by one of these headers, which the body's
+	// model does not bind: each must name the same model or one the check
+	// would approve for this tenant on its own.
+	if !h.headerModelsAllowed(r, tenant, name) {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, reasonOtherHeader).Inc()
+		h.deny(w, r, model, tenant, reasonOtherHeader, http.StatusForbidden, "forbidden")
+		return
+	}
 	if h.cfg.External != nil {
 		switch verdict, pools := h.cfg.External.verdict(tenant, name); verdict {
 		case externalRefused:
@@ -153,6 +168,33 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(ModelHeader, model)
 	w.Header().Set(VersionHeader, version)
 	w.WriteHeader(http.StatusOK)
+}
+
+// headerModelsAllowed reports whether every non-empty value of the gateway's
+// model headers is name or a model the check approves for tenant: one of
+// its servable external models, or one of its warm ModelDeployments.
+func (h *Handler) headerModelsAllowed(r *http.Request, tenant, name string) bool {
+	for _, header := range GatewayModelHeaders {
+		for _, v := range r.Header.Values(header) {
+			if v == "" || v == name {
+				continue
+			}
+			verdict := externalNone
+			if h.cfg.External != nil {
+				verdict, _ = h.cfg.External.verdict(tenant, v)
+			}
+			switch verdict {
+			case externalServable:
+				continue
+			case externalNone:
+				if _, warm := h.registry.Warm(tenant + "/" + v); warm && isDNS1123Subdomain(v) {
+					continue
+				}
+			}
+			return false
+		}
+	}
+	return true
 }
 
 // tenantPath reports whether a request path (as the gateway sent it, still

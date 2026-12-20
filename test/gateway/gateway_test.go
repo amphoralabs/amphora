@@ -36,11 +36,12 @@ const (
 	gatewayAPIManifest  = "https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml"
 	inferenceCRDs       = "github.com/kubernetes-sigs/gateway-api-inference-extension/config/crd?ref=v1.6.2"
 
-	repoRoot  = "../.."
-	systemNS  = "amphora-system"
-	gatewayNS = "ingress"
-	tenantNS  = "team-a"
-	model     = "llm"
+	repoRoot        = "../.."
+	systemNS        = "amphora-system"
+	gatewayNS       = "ingress"
+	tenantNS        = "team-a"
+	model           = "llm"
+	pathCompletions = "/v1/completions"
 
 	stubImage        = "amphora-stubmodel:gateway"
 	stubFailingImage = "amphora-stubmodel:gateway-failing"
@@ -173,12 +174,15 @@ func request(name, caller, model string, n int) map[string]int {
 }
 
 // requestPath is request with the URL path given.
-func requestPath(name, caller, model, path string, n int) map[string]int {
+func requestPath(name, caller, model, path string, n int, headers ...string) map[string]int {
 	GinkgoHelper()
 	body, _ := json.Marshal(map[string]string{"model": model, "prompt": "hi"})
-	args := make([]string, 0, 14+3*n)
+	args := make([]string, 0, 14+2*len(headers)+3*n)
 	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "--cert", "/c/tls.crt", "--key", "/c/tls.key",
 		"-H", "content-type: application/json", "-d", string(body), "-w", "%{http_code}\n")
+	for _, h := range headers {
+		args = append(args, "-H", h)
+	}
 	for range n {
 		args = append(args, "-o", "/dev/null", "https://"+gatewayService()+"."+gatewayNS+".svc"+path) // -o is per URL
 	}
@@ -375,9 +379,9 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			"a certificate named team-a\",x is not team-a")
 		// A route may pick its backend by path (KServe's /<namespace>/<name>/...):
 		// the check sees the path and refuses one that names another tenant.
-		Expect(requestPath("own-path", "caller-team-a", model, "/v1/completions", 2)).
+		Expect(requestPath("own-path", "caller-team-a", model, pathCompletions, 2)).
 			To(Equal(map[string]int{code200: 2}))
-		Expect(requestPath("other-path", "caller-team-a", model, "/team-b/"+model+"/v1/completions", 2)).
+		Expect(requestPath("other-path", "caller-team-a", model, "/team-b/"+model+pathCompletions, 2)).
 			To(Equal(map[string]int{"403": 2}), "team-a's own model on a path that names team-b")
 	})
 
@@ -475,7 +479,17 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 		By("and to no one else")
 		Expect(requestPath("external-other-path", "caller-team-a", qwen, qwenPath, 2)).
 			To(Equal(map[string]int{"403": 2}), "team-a on team-b's path")
-		Expect(requestPath("external-other", "caller-team-a", qwen, "/v1/completions", 2)).
+		Expect(requestPath("external-other", "caller-team-a", qwen, pathCompletions, 2)).
 			To(Equal(map[string]int{"403": 2}), "team-a naming team-b's model")
+
+		By("also where a route picks the server by a header the client sets")
+		byHeader := "X-Gateway-Model-Name: " + qwen
+		Eventually(func() map[string]int {
+			return requestPath("external-header-own", "caller-team-b", qwen, pathCompletions, 3, byHeader)
+		}, 2*time.Minute, 5*time.Second).Should(Equal(map[string]int{code200: 3}))
+		Expect(requestPath("external-header-other", "caller-team-a", model, pathCompletions, 2, byHeader)).
+			To(Equal(map[string]int{"403": 2}), "team-a's own model, with a header naming team-b's")
+		Expect(requestPath("external-header-own-model", "caller-team-a", model, pathCompletions, 2,
+			"X-Gateway-Model-Name: "+model)).To(Equal(map[string]int{code200: 2}), "team-a's own model in the header")
 	})
 })

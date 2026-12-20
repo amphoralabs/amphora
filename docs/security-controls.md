@@ -107,8 +107,12 @@ request must name exactly one model in the pod's own namespace, so one the gatew
 tenant's pod is refused there. The sidecar takes that header from the gateway, so give the
 certificate only to gateways that send every request through this check, and allow the gateway's
 namespace to reach the sidecar port in the model-pod ingress policy. Model servers that Amphora did
-not create (such as KServe or llm-d) have no sidecar: where a route on the same gateway picks one of
-them by a header the client can set, it can receive another tenant's approved request (see
+not create (such as KServe or llm-d) have no sidecar. Their routes may pick a server by
+`X-Gateway-Model-Name` (KServe's do; llm-d's payload processor sets it, and `X-Gateway-Base-Model-Name`,
+from the body), which a client can also set where nothing overwrites it: every value of either header
+must be the body's model or a model the check approves for the tenant on its own, or the request gets
+`403`. The shipped configurations pass both headers to the check. Where a route picks one of these
+servers by any other header the client can set, it can receive another tenant's approved request (see
 `limitations.md`).
 
 The controller labels the one pod of a deployment that is published as `status.endpoint` with
@@ -153,7 +157,7 @@ on a kind cluster (`GATEWAY=agentgateway` for agentgateway) and checks the acces
 a rollout and a rollback through the gateway. agentgateway passes on no `X-Forwarded-Client-Cert`: the
 shipped policy builds one, `Subject="CN=<name>"`, from the client certificate its listener verified,
 only when the name can be a namespace name, and sends no other client header to the check but
-`Content-Type`. It runs the check before choosing a route, so the route can match `X-Amphora-Version`.
+`Content-Type` and the two `X-Gateway-*` model headers. It runs the check before choosing a route, so the route can match `X-Amphora-Version`.
 Its client certificate is mounted into the gateway pod and read from files, because a policy can only
 name a Secret in its own namespace: a tenant allowed to write agentgateway policies could make the
 gateway present that certificate to its own backends, where another tenant's sidecar still refuses the
