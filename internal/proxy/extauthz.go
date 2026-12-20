@@ -57,6 +57,7 @@ const (
 	pathForbidden       = "forbidden"
 	reasonNotGateway    = "not_gateway"
 	reasonMissingModel  = "missing_model"
+	reasonOtherPath     = "other_path"
 )
 
 // ExtAuthz returns the handler answering a gateway's authorization checks.
@@ -83,6 +84,13 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		h.requestsTotal.WithLabelValues(deniedModelLabel, pathUnauthenticated).Inc()
 		h.deny(w, r, "", "", pathUnauthenticated, http.StatusUnauthorized, "a verified client certificate is required")
+		return
+	}
+	// The gateway's routes may pick a backend by path, which the body's model
+	// does not bind: refuse a path that could name another tenant's server.
+	if !tenantPath(r.URL.EscapedPath(), tenant) {
+		h.requestsTotal.WithLabelValues(deniedModelLabel, reasonOtherPath).Inc()
+		h.deny(w, r, "", tenant, reasonOtherPath, http.StatusForbidden, "forbidden")
 		return
 	}
 	name, ok := bodyModel(r.Body)
@@ -117,6 +125,40 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(ModelHeader, model)
 	w.Header().Set(VersionHeader, version)
 	w.WriteHeader(http.StatusOK)
+}
+
+// tenantPath reports whether a request path (as the gateway sent it, still
+// escaped) is one the check lets through for tenant. Model servers that
+// Amphora does not run, such as KServe's, are routed by path
+// (/<namespace>/<name>/v1/... or /publishers/<namespace>/models/...), so the
+// first segment must be the tenant's own namespace, or "v1" (the shared
+// OpenAI-style paths, routed by model), or absent ("/"); under "publishers"
+// the second segment must be the tenant. Anything that could read differently
+// to the gateway and to this check is refused: escaped characters,
+// backslashes, empty segments, "." and "..".
+func tenantPath(path, tenant string) bool {
+	if path == "/" {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, "/")
+	if !ok || strings.ContainsAny(rest, `%\`) {
+		return false
+	}
+	segments := strings.Split(rest, "/")
+	for i, s := range segments {
+		// A trailing slash ("/v1/completions/") leaves one empty last segment.
+		if (s == "" && i != len(segments)-1) || s == "." || s == ".." {
+			return false
+		}
+	}
+	switch segments[0] {
+	case "v1":
+		return true
+	case "publishers":
+		return len(segments) > 1 && segments[1] == tenant
+	default:
+		return segments[0] == tenant
+	}
 }
 
 // bodyModel reads the OpenAI-style "model" field of a request body. A name

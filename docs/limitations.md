@@ -77,10 +77,13 @@ What Amphora does not do, or does only partly, today.
   unchecked pods: anyone allowed to edit pods in the tenant's namespace can set it too. Without
   the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
   request to another tenant's pod. Model servers Amphora does not run behind the same gateway (such as
-  KServe or llm-d) have no sidecar either, and the check approves a request by its body's `model` only:
-  where a route picks its backend by path (KServe's `/<namespace>/<name>/v1/...` routes do) or by a
-  header the client can set, one tenant's approved request can reach another tenant's server, and the
-  audit record names the approved model. Pool pods created before `--pod-tls-gateway-clients` was set
+  KServe or llm-d) have no sidecar either. The check refuses a path that names another tenant (it lets
+  through only `/`, `/v1/...`, `/<tenant>/...` and `/publishers/<tenant>/...`, so a gateway whose routes
+  use any other path prefix gets `403`), but it approves a request by its body's `model` and its path,
+  not by the route the gateway then picks: where a route picks its backend by a header the client can
+  set, one tenant's approved request can reach another tenant's server. A request on the tenant's own
+  KServe path reaches that server when the body names any serving model of the tenant, and the audit
+  record names that model, not the server. Pool pods created before `--pod-tls-gateway-clients` was set
   keep their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it
   with Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster only; other
   gateways and real GPUs are untested.

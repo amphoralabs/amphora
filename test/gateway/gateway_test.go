@@ -169,12 +169,18 @@ patches:
 // namespace), and returns how many got each status code.
 func request(name, caller, model string, n int) map[string]int {
 	GinkgoHelper()
+	return requestPath(name, caller, model, "/", n)
+}
+
+// requestPath is request with the URL path given.
+func requestPath(name, caller, model, path string, n int) map[string]int {
+	GinkgoHelper()
 	body, _ := json.Marshal(map[string]string{"model": model, "prompt": "hi"})
 	args := make([]string, 0, 14+3*n)
 	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "--cert", "/c/tls.crt", "--key", "/c/tls.key",
 		"-H", "content-type: application/json", "-d", string(body), "-w", "%{http_code}\n")
 	for range n {
-		args = append(args, "-o", "/dev/null", "https://"+gatewayService()+"."+gatewayNS+".svc/") // -o is per URL
+		args = append(args, "-o", "/dev/null", "https://"+gatewayService()+"."+gatewayNS+".svc"+path) // -o is per URL
 	}
 	const key = "name"
 	overrides, err := json.Marshal(map[string]any{"spec": map[string]any{
@@ -367,6 +373,12 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			"team-b's certificate for team-a's model")
 		Expect(request("odd-name", "caller-odd", model, 2)).NotTo(HaveKey(code200),
 			"a certificate named team-a\",x is not team-a")
+		// A route may pick its backend by path (KServe's /<namespace>/<name>/...):
+		// the check sees the path and refuses one that names another tenant.
+		Expect(requestPath("own-path", "caller-team-a", model, "/v1/completions", 2)).
+			To(Equal(map[string]int{code200: 2}))
+		Expect(requestPath("other-path", "caller-team-a", model, "/team-b/"+model+"/v1/completions", 2)).
+			To(Equal(map[string]int{"403": 2}), "team-a's own model on a path that names team-b")
 	})
 
 	It("refuses every request while the access check is down", func() {

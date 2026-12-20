@@ -85,3 +85,32 @@ func FuzzBodyModel(f *testing.F) {
 		}
 	})
 }
+
+// FuzzTenantPath: a path the check lets through never starts with another
+// namespace's name, and never holds something the gateway could read as a
+// different path.
+func FuzzTenantPath(f *testing.F) {
+	for _, s := range []string{
+		"/", pathCompletions, "/team-a/llm/v1/completions", "/team-b/llm",
+		"/publishers/team-a/models/x/v1/completions", "/publishers/team-b/models/x",
+		"/team-a/../team-b", "/team-a%2f..%2fteam-b", "//team-b", `/team-a\x`,
+	} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, path string) {
+		if !tenantPath(path, "team-a") {
+			return
+		}
+		if strings.ContainsAny(path, `%\`) || strings.Contains(path, "//") ||
+			strings.Contains(path+"/", "/../") || strings.Contains(path+"/", "/./") {
+			t.Fatalf("path %q let through", path)
+		}
+		segments := strings.Split(strings.TrimPrefix(path, "/"), "/")
+		switch first := segments[0]; {
+		case path == "/", first == "v1", first == "team-a":
+		case first == "publishers" && len(segments) > 1 && segments[1] == "team-a":
+		default:
+			t.Fatalf("path %q let through for team-a", path)
+		}
+	})
+}
