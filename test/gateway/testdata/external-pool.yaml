@@ -68,3 +68,6 @@ spec:
     - type: URLRewrite
       urlRewrite: {path: {type: ReplacePrefixMatch, replacePrefixMatch: /}}
     backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: qwen}]
+  # As KServe's routes do: pick the server by a header, on the shared path.
+  - matches: [{path: {type: PathPrefix, value: /v1/}, headers: [{name: X-Gateway-Model-Name, value: Qwen/Qwen2.5-0.5B-Instruct}]}]
+    backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: qwen}]

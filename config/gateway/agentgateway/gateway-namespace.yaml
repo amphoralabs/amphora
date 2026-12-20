@@ -74,7 +74,9 @@ spec:
       failureMode: FailClosed
       forwardBody: {maxSize: 1048576}
       http:
-        allowedRequestHeaders: [content-type]
+        # Routes may pick a model server by the two x-gateway-* headers: the
+        # check refuses values the tenant may not use.
+        allowedRequestHeaders: [content-type, x-gateway-model-name, x-gateway-base-model-name]
         # agentgateway passes on no X-Forwarded-Client-Cert: build one from the
         # common name of the client certificate the listener verified, only
         # for a name that can be a namespace (so no quote or comma in it).

@@ -401,6 +401,69 @@ func TestExtAuthzApprovesModelsOfServersAmphoraDoesNotRun(t *testing.T) {
 	}
 }
 
+// A route may pick its backend by a gateway model header rather than by the
+// body: a header naming a model the tenant may not use is refused.
+func TestExtAuthzChecksTheGatewayModelHeaders(t *testing.T) {
+	const decls = `{"declarations":[
+		{"name":"Qwen/Qwen2.5-0.5B-Instruct","namespace":"team-a","pool":"qwen","servable":true},
+		{"name":"publishers/team-a/models/qwen","namespace":"team-a","pool":"qwen","servable":true},
+		{"name":"publishers/team-b/models/opt","namespace":"team-b","pool":"opt","servable":true},
+		{"name":"old","namespace":"team-a","pool":"old","servable":false,"reason":"PodsNotThroughGate"}]}`
+	const own, theirs = "Qwen/Qwen2.5-0.5B-Instruct", "publishers/team-b/models/opt"
+	modelHdr, baseHdr := GatewayModelHeaders[0], GatewayModelHeaders[1]
+	cases := []struct {
+		name, model  string
+		headers      map[string][]string
+		want         int
+		wantRecorded string
+	}{
+		{"no headers", own, nil, http.StatusOK, ""},
+		{"the body's model", own, map[string][]string{modelHdr: {own}}, http.StatusOK, ""},
+		{"empty", own, map[string][]string{baseHdr: {""}}, http.StatusOK, ""},
+		{"another own external model", own,
+			map[string][]string{modelHdr: {"publishers/team-a/models/qwen"}}, http.StatusOK, ""},
+		{"own ModelDeployment, body names an external model", own,
+			map[string][]string{baseHdr: {modelName}}, http.StatusOK, ""},
+		// Fails closed.
+		{"another tenant's KServe model", modelName,
+			map[string][]string{modelHdr: {theirs}}, http.StatusForbidden,
+			reasonOtherHeader},
+		{"another tenant's, as the second value", own,
+			map[string][]string{modelHdr: {own, theirs}}, http.StatusForbidden,
+			reasonOtherHeader},
+		{"another tenant's, in the base model header", own,
+			map[string][]string{baseHdr: {theirs}}, http.StatusForbidden,
+			reasonOtherHeader},
+		{"own pool that may not be approved", own,
+			map[string][]string{modelHdr: {"old"}}, http.StatusForbidden, reasonOtherHeader},
+		{"unknown", modelName, map[string][]string{modelHdr: {"mistral"}}, http.StatusForbidden,
+			reasonOtherHeader},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec, h := newExtAuthzWithExternal(t, decls)
+			req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(`{"model":"`+c.model+`"}`))
+			verifiedAs(req, gatewayCN)
+			req.Header.Set(XFCCHeader, xfccA)
+			for k, vs := range c.headers {
+				for _, v := range vs {
+					req.Header.Add(k, v)
+				}
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != c.want {
+				t.Fatalf("status %d, want %d", w.Code, c.want)
+			}
+			if c.wantRecorded != "" {
+				if ev := rec.last(t); ev.Reason != c.wantRecorded {
+					t.Fatalf("recorded %q, want %q", ev.Reason, c.wantRecorded)
+				}
+			}
+		})
+	}
+}
+
 func TestExtAuthzStillApprovesModelDeploymentsWithExternalModels(t *testing.T) {
 	_, h := newExtAuthzWithExternal(t, "")
 	req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(bodyLlama))

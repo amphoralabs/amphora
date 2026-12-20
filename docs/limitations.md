@@ -82,9 +82,12 @@ What Amphora does not do, or does only partly, today.
   manager looks for pools only when the `InferencePool` CRD (`inference.networking.k8s.io/v1`) exists as it
   starts, so restart it after installing that CRD. The check refuses a path that names another tenant (it lets
   through only `/`, `/v1/...`, `/<tenant>/...` and `/publishers/<tenant>/...`, so a gateway whose routes
-  use any other path prefix gets `403`), but it approves a request by its body's `model` and its path,
-  not by the route the gateway then picks: where a route picks its backend by a header the client can
-  set, one tenant's approved request can reach another tenant's server. A request on the tenant's own
+  use any other path prefix gets `403`) and a request whose `X-Gateway-Model-Name` or
+  `X-Gateway-Base-Model-Name` names a model the tenant may not use, but it approves a request by its
+  body's `model`, its path and those two headers, not by the route the gateway then picks: where a route
+  picks its backend by any other header the client can set, one tenant's approved request can reach
+  another tenant's server. A gateway that does not pass those two headers to the check (the shipped
+  configurations pass both) leaves routes on them open in the same way. A request on the tenant's own
   KServe path reaches that server when the body names any serving model of the tenant, and the audit
   record names that model, not the server. Pool pods created before `--pod-tls-gateway-clients` was set
   keep their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it
