@@ -29,10 +29,11 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # Manager image keeps the bare repository name; the others get a suffix.
+          # Each image is the repository name plus a suffix (releases up to v0.1.0-alpha.14
+          # published the manager without one, as ghcr.io/amphoralabs/amphora).
           - component: manager
             dockerfile: Dockerfile
-            image_suffix: ""
+            image_suffix: "-manager"
           - component: proxy
             dockerfile: Dockerfile.proxy
             image_suffix: "-proxy"

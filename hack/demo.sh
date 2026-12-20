@@ -54,7 +54,7 @@ up() {
 resources:
 - https://github.com/amphoralabs/amphora//config/samples/podtls?ref=$TAG
 images:
-- {name: controller, newName: $REGISTRY/amphora, newTag: $TAG}
+- {name: controller, newName: $REGISTRY/amphora-manager, newTag: $TAG}
 - {name: proxy, newName: $REGISTRY/amphora-proxy, newTag: $TAG}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}

@@ -54,7 +54,7 @@ same chart.
 
 | Value | Default | What it sets |
 |---|---|---|
-| `manager.image.repository` / `.tag` | `ghcr.io/amphoralabs/amphora` / the chart's `appVersion` | manager image |
+| `manager.image.repository` / `.tag` | `ghcr.io/amphoralabs/amphora-manager` / the chart's `appVersion` | manager image |
 | `manager.replicas` | `2` | manager replicas (one leader reconciles; all serve the webhooks) |
 | `manager.resources` | as in `config/manager` | manager container resources |
 | `manager.extraArgs` | `[]` | flags appended to the manager's (for example `--image-signing-public-key=...`) |

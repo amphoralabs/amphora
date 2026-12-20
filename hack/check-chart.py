@@ -45,7 +45,7 @@ def expected_from_kustomize(docs, app_version):
         if labels.get("app.kubernetes.io/managed-by") == "kustomize":
             labels["app.kubernetes.io/managed-by"] = "Helm"
         out[key(d)] = d
-    for name, repo in (("amphora-controller-manager", "ghcr.io/amphoralabs/amphora"),
+    for name, repo in (("amphora-controller-manager", "ghcr.io/amphoralabs/amphora-manager"),
                        ("amphora-proxy", "ghcr.io/amphoralabs/amphora-proxy")):
         _, c = container(out.values(), name)
         c["image"] = f"{repo}:{app_version}"
@@ -73,7 +73,7 @@ def main():
         chart = yaml.safe_load(f)
     listed = {i["image"] for i in yaml.safe_load(chart.get("annotations", {}).get("artifacthub.io/images", "[]"))}
     installed = {f"ghcr.io/amphoralabs/{name}:{app_version}"
-                 for name in ("amphora", "amphora-proxy", "amphora-podtls")}
+                 for name in ("amphora-manager", "amphora-proxy", "amphora-podtls")}
     if listed != installed:
         problems.append(f"Chart.yaml artifacthub.io/images lists {sorted(listed)}, the chart installs {sorted(installed)}")
 

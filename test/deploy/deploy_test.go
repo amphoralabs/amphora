@@ -95,8 +95,13 @@ func helmInstall() {
 var upgradeFrom = os.Getenv("DEPLOY_UPGRADE_FROM")
 
 // publishedRefs returns the manager, proxy and sidecar images of a release.
+// Releases up to v0.1.0-alpha.14 published the manager as "amphora".
 func publishedRefs(tag string) (manager, proxy, podtls string) {
-	return publishedRegistry + "/amphora:" + tag,
+	managerRepo := "/amphora-manager:"
+	if strings.HasPrefix(tag, "v0.1.0-alpha.") {
+		managerRepo = "/amphora:"
+	}
+	return publishedRegistry + managerRepo + tag,
 		publishedRegistry + "/amphora-proxy:" + tag,
 		publishedRegistry + "/amphora-podtls:" + tag
 }
