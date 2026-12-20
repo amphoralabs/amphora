@@ -226,6 +226,33 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 		return r
 	}
 
+	// inventory returns, for each model component of one deployment's
+	// inventory (CycloneDX), its Amphora properties by name.
+	inventory := func(deployment string) []map[string]string {
+		GinkgoHelper()
+		out, errOut, code := auditCmd("inventory", "-deployment", deployment)
+		Expect(code).To(Equal(0), "amphora-audit inventory:\n%s\n%s", out, errOut)
+		var bom struct {
+			Components []struct {
+				Type       string `json:"type"`
+				Properties []struct{ Name, Value string }
+			} `json:"components"`
+		}
+		Expect(json.Unmarshal([]byte(out), &bom)).To(Succeed(), out)
+		var models []map[string]string
+		for _, c := range bom.Components {
+			if c.Type != "machine-learning-model" {
+				continue
+			}
+			p := map[string]string{}
+			for _, kv := range c.Properties {
+				p[kv.Name] = kv.Value
+			}
+			models = append(models, p)
+		}
+		return models
+	}
+
 	expectVerified := func() {
 		GinkgoHelper()
 		out, errOut, code := auditCmd("verify")
@@ -395,5 +422,11 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 			}
 			return nil
 		}, time.Minute, 3*time.Second).Should(HaveKeyWithValue("audit_unavailable", BeNumerically(">=", 1)))
+
+		By("listing the deleted deployment in the inventory, with its region, until its deletion")
+		// The deletion was queued during the outage and written once the bucket was back.
+		Eventually(func() []map[string]string { return inventory(served) }, time.Minute, 3*time.Second).
+			Should(ConsistOf(And(HaveKeyWithValue("amphora:region", regionPrimary),
+				HaveKeyWithValue("amphora:live:endedBy", "deleted"))))
 	})
 })

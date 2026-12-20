@@ -24,6 +24,12 @@ limitations under the License.
 //	amphora-audit verify -s3-endpoint <host> -s3-bucket <bucket> [-s3-prefix audit] -public-key audit.pub
 //	amphora-audit report <-dir or -s3-* as for verify> -public-key audit.pub [-namespace ns |
 //	    -deployment ns/name] [-since 2026-01-01] [-until 2026-04-01] [-format markdown|json] [-o file]
+//	amphora-audit inventory <-dir or -s3-* as for verify> -public-key audit.pub [-namespace, -deployment,
+//	    -since, -until as for report] [-o file]
+//
+// inventory writes what ran as a CycloneDX 1.6 ML-BOM: every period a version
+// of a deployment served (model, model file digest and signer, image, node,
+// region, tenants), and every model server pod the pod gate let in.
 //
 // verify exits 0 only if every chain is intact and, for a bucket, no segment
 // was overwritten, marked deleted or written without compliance retention.
@@ -34,6 +40,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -46,9 +53,10 @@ import (
 )
 
 const (
-	cmdKeygen = "keygen"
-	cmdVerify = "verify"
-	cmdReport = "report"
+	cmdKeygen    = "keygen"
+	cmdVerify    = "verify"
+	cmdReport    = "report"
+	cmdInventory = "inventory"
 
 	formatMarkdown = "markdown"
 	formatJSON     = "json"
@@ -67,7 +75,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: amphora-audit keygen|verify|report [flags]")
+		_, _ = fmt.Fprintln(stderr, "usage: amphora-audit keygen|verify|report|inventory [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -77,8 +85,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return verify(args[1:], stdout, stderr)
 	case cmdReport:
 		return report(args[1:], stdout, stderr)
+	case cmdInventory:
+		return inventory(args[1:], stdout, stderr)
 	default:
-		_, _ = fmt.Fprintf(stderr, "unknown command %q (want keygen, verify or report)\n", args[0])
+		_, _ = fmt.Fprintf(stderr, "unknown command %q (want keygen, verify, report or inventory)\n", args[0])
 		return 2
 	}
 }
@@ -205,27 +215,15 @@ func report(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var rf recordFlags
 	rf.bind(fs)
-	var scope audit.ReportScope
-	fs.StringVar(&scope.Namespace, "namespace", "", "only what concerns this namespace")
-	fs.StringVar(&scope.Deployment, "deployment", "", "only this deployment, as <namespace>/<name>")
-	since := fs.String("since", "", "only entries at or after this time (RFC 3339, or a date YYYY-MM-DD)")
-	until := fs.String("until", "", "only entries before this time (RFC 3339, or a date YYYY-MM-DD)")
+	var sf scopeFlags
+	sf.bind(fs)
 	format := fs.String("format", formatMarkdown, "markdown or json")
 	out := fs.String("o", "", "write the report to this file instead of standard output")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	var err error
-	if scope.Since, err = parseTime(*since); err != nil {
-		_, _ = fmt.Fprintf(stderr, "-since: %v\n", err)
-		return 2
-	}
-	if scope.Until, err = parseTime(*until); err != nil {
-		_, _ = fmt.Fprintf(stderr, "-until: %v\n", err)
-		return 2
-	}
-	if scope.Deployment != "" && strings.Count(scope.Deployment, "/") != 1 {
-		_, _ = fmt.Fprintln(stderr, "-deployment must be <namespace>/<name>")
+	scope, ok := sf.scope(stderr)
+	if !ok {
 		return 2
 	}
 	if *format != formatMarkdown && *format != formatJSON {
@@ -253,16 +251,11 @@ func report(args []string, stdout, stderr io.Writer) int {
 }
 
 func writeReport(r audit.ActivityReport, format, out string, stdout, stderr io.Writer) int {
-	w := stdout
-	if out != "" {
-		f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) // #nosec G304 G302 -- operator-supplied path
-		if err != nil {
-			_, _ = fmt.Fprintln(stderr, err)
-			return 1
-		}
-		defer func() { _ = f.Close() }()
-		w = f
+	w, closeOut, ok := openOut(out, stdout, stderr)
+	if !ok {
+		return 1
 	}
+	defer closeOut()
 	var err error
 	if format == formatJSON {
 		enc := json.NewEncoder(w)
@@ -276,6 +269,104 @@ func writeReport(r audit.ActivityReport, format, out string, stdout, stderr io.W
 		return 1
 	}
 	return 0
+}
+
+// openOut returns the file named out (created or truncated), or stdout when
+// out is empty, and a function that closes it.
+func openOut(out string, stdout, stderr io.Writer) (io.Writer, func(), bool) {
+	if out == "" {
+		return stdout, func() {}, true
+	}
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) // #nosec G304 G302 -- operator-supplied path
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return nil, nil, false
+	}
+	return f, func() { _ = f.Close() }, true
+}
+
+// scopeFlags are the flags that limit a report or an inventory.
+type scopeFlags struct {
+	namespace, deployment, since, until string
+}
+
+func (f *scopeFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&f.namespace, "namespace", "", "only what concerns this namespace")
+	fs.StringVar(&f.deployment, "deployment", "", "only this deployment, as <namespace>/<name>")
+	fs.StringVar(&f.since, "since", "", "only entries at or after this time (RFC 3339, or a date YYYY-MM-DD)")
+	fs.StringVar(&f.until, "until", "", "only entries before this time (RFC 3339, or a date YYYY-MM-DD)")
+}
+
+// scope returns the parsed scope, or false after saying what is wrong.
+func (f *scopeFlags) scope(stderr io.Writer) (audit.ReportScope, bool) {
+	scope := audit.ReportScope{Namespace: f.namespace, Deployment: f.deployment}
+	var err error
+	if scope.Since, err = parseTime(f.since); err != nil {
+		_, _ = fmt.Fprintf(stderr, "-since: %v\n", err)
+		return scope, false
+	}
+	if scope.Until, err = parseTime(f.until); err != nil {
+		_, _ = fmt.Fprintf(stderr, "-until: %v\n", err)
+		return scope, false
+	}
+	if scope.Deployment != "" && strings.Count(scope.Deployment, "/") != 1 {
+		_, _ = fmt.Fprintln(stderr, "-deployment must be <namespace>/<name>")
+		return scope, false
+	}
+	return scope, true
+}
+
+// inventory writes what ran as a CycloneDX ML-BOM. Like report, it exits 1
+// when the record does not verify, after writing the inventory (which says
+// so in its metadata).
+func inventory(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(cmdInventory, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var rf recordFlags
+	rf.bind(fs)
+	var sf scopeFlags
+	sf.bind(fs)
+	out := fs.String("o", "", "write the inventory to this file instead of standard output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	scope, ok := sf.scope(stderr)
+	if !ok {
+		return 2
+	}
+	ctx := context.Background()
+	store, trusted, code, ok := rf.open(ctx, cmdInventory, stderr)
+	if !ok {
+		return code
+	}
+	inv, err := audit.BuildInventory(ctx, store, trusted, scope, time.Now())
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	w, closeOut, ok := openOut(*out, stdout, stderr)
+	if !ok {
+		return 1
+	}
+	defer closeOut()
+	if err := audit.WriteCycloneDX(w, inv, serialNumber()); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if !inv.Verified {
+		_, _ = fmt.Fprintln(stderr, "the audit record does not verify: run verify to see the problems")
+		return 1
+	}
+	return 0
+}
+
+// serialNumber returns a random (version 4) UUID URN for a BOM.
+func serialNumber() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("urn:uuid:%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // parseTime accepts RFC 3339 or a plain date (midnight UTC); "" is zero.

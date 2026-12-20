@@ -23,8 +23,10 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
@@ -75,18 +77,19 @@ const (
 const (
 	auditDetailFrom         = audit.DetailFrom
 	auditDetailPod          = audit.DetailPod
-	auditDetailNode         = "node"
+	auditDetailNode         = audit.DetailNode
 	auditDetailMessage      = audit.DetailMessage
 	auditDetailEndpoint     = "endpoint"
 	auditDetailQuality      = audit.DetailQuality
-	auditDetailPackingMode  = "packingMode"
+	auditDetailPackingMode  = audit.DetailPackingMode
 	auditDetailGeneration   = audit.DetailGeneration
 	auditDetailImage        = audit.DetailImage
-	auditDetailTenancyClass = "tenancyClass"
+	auditDetailTenancyClass = audit.DetailTenancyClass
 	auditDetailEvalFailures = "evalFailures"
 	auditDetailModelDigest  = audit.DetailModelFilesDigest
 	auditDetailModelSigner  = audit.DetailModelSigner
 	auditDetailCodeFiles    = audit.DetailModelCodeFiles
+	auditDetailRegion       = audit.DetailRegion
 )
 
 var auditRecordFailures = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -161,6 +164,7 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	ev.Details[auditDetailFrom] = md.Status.Phase
 	ev.Details[auditDetailPod] = md.Status.ActivePod
 	ev.Details[auditDetailNode] = node
+	ev.Details[auditDetailRegion] = r.nodeRegion(ctx, node)
 	ev.Details[auditDetailPackingMode] = packingMode
 	ev.Details[auditDetailEndpoint] = endpoint
 	ev.Details[auditDetailQuality] = quality
@@ -190,4 +194,30 @@ func (r *ModelDeploymentReconciler) recordPromotion(ctx context.Context, md *amp
 	})
 	emitEvent(r.Events, md, ev)
 	return nil
+}
+
+// nodeRegion returns the region label of node for the record, or "" when the
+// node cannot be read or has none. It only describes where a pod ran:
+// residency itself was enforced when the pod was placed.
+func (r *ModelDeploymentReconciler) nodeRegion(ctx context.Context, node string) string {
+	if node == "" {
+		return ""
+	}
+	var n corev1.Node
+	if err := r.Get(ctx, client.ObjectKey{Name: node}, &n); err != nil {
+		log.FromContext(ctx).Error(err, "the node's region is left out of the audit record", "node", node)
+		return ""
+	}
+	return n.Labels[RegionLabel]
+}
+
+// recordDeletion records that md is being deleted: nothing of it serves
+// after this entry.
+func (r *ModelDeploymentReconciler) recordDeletion(ctx context.Context, md *amphorav1beta1.ModelDeployment) {
+	ev := auditEvent(md, auditKindPhase, audit.PhaseDeleted, "")
+	ev.Details[auditDetailFrom] = md.Status.Phase
+	if md.Status.ActivePod != "" {
+		ev.Details[auditDetailPod] = md.Status.ActivePod
+	}
+	r.recordDecision(ctx, md, ev)
 }

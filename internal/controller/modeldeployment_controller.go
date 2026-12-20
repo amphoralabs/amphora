@@ -186,6 +186,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 			if err := r.Update(ctx, &md); err != nil {
 				return ctrl.Result{}, err
 			}
+			r.recordDeletion(ctx, &md)
 		}
 		return ctrl.Result{}, nil
 	}
