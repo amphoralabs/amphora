@@ -28,7 +28,7 @@ where models ran, who used them and what was released.
 |---|---|---|
 | **Load** | A tampered or unknown model going live | Container images must carry a valid signature and are pinned to their digest; model files on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts, whether you signed them with your own key, their publisher signed them with a certificate (as NVIDIA does for NGC models), or they were signed keylessly with Sigstore. A signed folder that holds code a server would run (Python files, pickle weights beside safetensors) is refused, as are settings that turn on remote code, unless the operator allows remote code. |
 | **Connect** | A model server sending data out, or loading unverified weights at run time | Shipped network policies block all outbound traffic from model pods and allow inbound traffic only from Amphora (needs a CNI that enforces them). |
-| **Access** | One team or customer reaching another's model | Callers identify with a client certificate at the proxy and reach only their own namespace's models. Tenancy classes decide which models may share a node or a GPU, down to hardware-isolated MIG slices. |
+| **Access** | One team or customer reaching another's model | Callers identify with a client certificate or an OpenID Connect token at the proxy and reach only their own namespace's models. Tenancy classes decide which models may share a node or a GPU, down to hardware-isolated MIG slices. |
 | **Location** | A model running outside the regions it is allowed in | Models are placed only on nodes in their allowed regions; one that drifts out of region is stopped and moved. |
 | **Release** | A bad version reaching users | A new version starts beside the serving one and must pass a health probe, canary prompts with expected answers and, optionally, your own test service. It can take traffic step by step and is rolled back automatically if its requests start failing. |
 
@@ -75,7 +75,7 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
    regions are enforced, and its declared model files are verified before the server starts. The rest
    of the cluster is not affected. These servers keep their own Services; the proxy's caller checks
    cover the models Amphora runs.
-4. **Requests.** The proxy checks who each caller is, by client certificate, and lets them reach only
+4. **Requests.** The proxy checks who each caller is, by client certificate or OpenID Connect token, and lets them reach only
    their own team's models. Shipped network policies, applied per namespace, stop model pods from
    opening outbound connections, and only Amphora can reach them.
 

@@ -269,3 +269,25 @@ func TestReportShowsACompletedRelease(t *testing.T) {
 		t.Errorf("event %+v", e)
 	}
 }
+
+func TestReportCountsTokenTenantsAsVerified(t *testing.T) {
+	priv, pub := newKey(t)
+	store := DirStore{Root: t.TempDir()}
+	r, err := NewRecorder(Config{Chain: testChain, Key: priv, Store: store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range []string{TenantSourceOIDC, TenantSourceAsserted} {
+		if err := r.Record(Event{Kind: KindAccess, Subject: testSubject, Actor: teamA, Decision: decisionAllow,
+			Details: map[string]string{DetailTenantSource: src}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rep := buildReport(t, store, pub, ReportScope{})
+	if len(rep.Access) != 1 || rep.Access[0].Allowed != 2 || rep.Access[0].AssertedTenant != 1 {
+		t.Errorf("access %+v, want 2 allowed and only the header one counted as asserted", rep.Access)
+	}
+}

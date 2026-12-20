@@ -68,6 +68,7 @@ func main() {
 		auditFlags        audit.Flags
 		auditMaxUnwritten time.Duration
 		auditFailOpen     bool
+		oidcCfg           proxy.OIDCConfig
 	)
 	auditFlags.Bind(flag.CommandLine)
 	flag.DurationVar(&auditMaxUnwritten, "audit-max-unwritten", proxy.DefaultAuditMaxUnwritten,
@@ -105,6 +106,14 @@ func main() {
 			"X-Forwarded-Client-Cert. Requires -tls-client-ca and -ext-authz-gateways")
 	flag.StringVar(&extAuthzGateways, "ext-authz-gateways", "",
 		"comma-separated client-certificate common names of the gateways allowed to ask (-ext-authz)")
+	flag.StringVar(&oidcCfg.Issuer, "oidc-issuer", "",
+		"https issuer URL of an OpenID Connect provider whose bearer tokens identify callers, besides client "+
+			"certificates. Requires -tls-cert, -oidc-audience and -oidc-tenant-claim")
+	flag.StringVar(&oidcCfg.Audience, "oidc-audience", "", "audience a caller's token must have (-oidc-issuer)")
+	flag.StringVar(&oidcCfg.TenantClaim, "oidc-tenant-claim", "",
+		"token claim (a string) holding the caller's tenant, which must equal the model's namespace (-oidc-issuer)")
+	flag.StringVar(&oidcCfg.CAFile, "oidc-ca", "",
+		"CA bundle the issuer's certificate must chain to, for a private identity provider (-oidc-issuer)")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -123,6 +132,11 @@ func main() {
 	}
 
 	gateways, err := gatewayNames(extAuthz, extAuthzGateways, tlsClientCA)
+	if err != nil {
+		logger.Error(err.Error())
+		os.Exit(1)
+	}
+	tokenCheck, err := startTokenVerifier(oidcCfg, tlsCert != "", extAuthz, logger)
 	if err != nil {
 		logger.Error(err.Error())
 		os.Exit(1)
@@ -170,6 +184,7 @@ func main() {
 		AuditMaxUnwritten:     auditMaxUnwritten,
 		AuditFailOpen:         auditFailOpen,
 		ExtAuthzGateways:      gateways,
+		Tokens:                tokenCheck,
 	}, registerer, logger)
 
 	mux := http.NewServeMux()
@@ -196,15 +211,9 @@ func main() {
 	tlsCtx, cancelTLS := context.WithCancel(context.Background())
 	defer cancelTLS()
 	if tlsCert != "" {
-		tlsCfg, err := proxy.ServerTLSConfig(tlsCtx, tlsCert, tlsKey, tlsClientCA)
-		if err != nil {
+		if err := serveTLS(tlsCtx, srv, tlsCert, tlsKey, tlsClientCA, tokenCheck != nil, logger); err != nil {
 			logger.Error("configuring TLS", "error", err)
 			os.Exit(1)
-		}
-		srv.TLSConfig = tlsCfg
-		if tlsClientCA == "" {
-			logger.Warn("TLS without -tls-client-ca: callers are not authenticated and the " +
-				"X-Amphora-Tenant header is client-asserted")
 		}
 	} else {
 		logger.Warn("serving plaintext HTTP with no client authentication; the X-Amphora-Tenant header " +
@@ -282,6 +291,54 @@ func main() {
 
 // auditFlushInterval is how often queued audit entries are written.
 const auditFlushInterval = 2 * time.Second
+
+// serveTLS configures srv for TLS, and warns when callers are not
+// authenticated (no client CA and no bearer tokens).
+func serveTLS(ctx context.Context, srv *http.Server, cert, key, clientCA string, tokens bool,
+	logger *slog.Logger) error {
+	tlsCfg, err := proxy.ServerTLSConfig(ctx, cert, key, clientCA)
+	if err != nil {
+		return err
+	}
+	srv.TLSConfig = tlsCfg
+	if clientCA == "" && !tokens {
+		logger.Warn("TLS without -tls-client-ca: callers are not authenticated and the " +
+			"X-Amphora-Tenant header is client-asserted")
+	}
+	return nil
+}
+
+// startTokenVerifier returns the bearer-token verifier, already fetching
+// the issuer's configuration, or nil when -oidc-issuer is not set.
+func startTokenVerifier(cfg proxy.OIDCConfig, tls, extAuthz bool, logger *slog.Logger) (proxy.TokenVerifier, error) {
+	v, err := tokenVerifier(cfg, tls, extAuthz)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	v.Start(context.Background())
+	logger.Info("callers may identify with OpenID Connect bearer tokens", "issuer", cfg.Issuer,
+		"tenantClaim", cfg.TenantClaim)
+	return v, nil
+}
+
+// tokenVerifier checks the bearer-token flags and returns the verifier, or
+// nil when -oidc-issuer is not set.
+func tokenVerifier(cfg proxy.OIDCConfig, tls, extAuthz bool) (*proxy.OIDCVerifier, error) {
+	if cfg.Issuer == "" {
+		if cfg.Audience != "" || cfg.TenantClaim != "" || cfg.CAFile != "" {
+			return nil, errors.New("-oidc-audience, -oidc-tenant-claim and -oidc-ca are only used with -oidc-issuer")
+		}
+		return nil, nil
+	}
+	if !tls {
+		return nil, errors.New("-oidc-issuer requires -tls-cert and -tls-key: a bearer token must not cross plain http")
+	}
+	if extAuthz {
+		return nil, errors.New("-oidc-issuer is not supported with -ext-authz: in gateway mode the tenant comes " +
+			"only from the gateway's forwarded client certificate")
+	}
+	return proxy.NewOIDCVerifier(cfg)
+}
 
 // gatewayNames checks the gateway-mode flags and returns the gateway names.
 func gatewayNames(extAuthz bool, csv, tlsClientCA string) ([]string, error) {

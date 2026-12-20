@@ -64,6 +64,8 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 	case len(h.cfg.ExtAuthzGateways) > 0:
 		tenantSource = audit.TenantSourceGatewayCertificate
 		gateway, _ = clientIdentity(r)
+	case r.Context().Value(tenantSourceKey{}) != nil:
+		tenantSource, _ = r.Context().Value(tenantSourceKey{}).(string)
 	case h.cfg.RequireClientIdentity:
 		tenantSource = audit.TenantSourceCertificate
 	}
@@ -77,8 +79,8 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 			"method": clip(r.Method),
 			"path":   clip(r.URL.Path),
 			"client": clientIP(r),
-			// Whether Actor is a verified certificate identity or only the
-			// client's X-Amphora-Tenant header.
+			// Whether Actor is a verified certificate or token identity,
+			// or only the client's X-Amphora-Tenant header.
 			audit.DetailTenantSource: tenantSource,
 		},
 	}

@@ -44,6 +44,26 @@ certificate gets `401`. The serving certificate is re-read on change, so cert-ma
 needs no restart. `/healthz` and `/metrics` stay reachable without a client certificate.
 Without `-tls-client-ca` the proxy logs that the tenant header is client-asserted.
 
+### OpenID Connect tokens (opt-in)
+
+With `-oidc-issuer`, `-oidc-audience` and `-oidc-tenant-claim` (and `-tls-cert`/`-tls-key`: a token is
+never accepted over plain http), callers may instead send `Authorization: Bearer <token>`, a JWT from
+that OpenID Connect provider (an ID token or a JWT access token, for example from a client-credentials
+grant). The proxy checks its signature against the keys the issuer publishes (only the algorithms the
+issuer's discovery document lists; an unsigned token never passes), its issuer, that the audience
+includes `-oidc-audience`, and that it has not expired. The tenant is the token's `-oidc-tenant-claim`
+claim, which must be a string, and the same rules as for a certificate apply: own namespace only, the
+same `403` for another tenant's model, a spoofed tenant header or a nonexistent model. A token that
+does not verify gets `401`. A verified client certificate is used first when a caller presents both.
+The proxy removes the `Authorization` header before forwarding, so model servers never see the token.
+
+The issuer's discovery document and keys are fetched over https (with `-oidc-ca` as the only trusted
+CA for a private provider), first in the background at startup. While they cannot be fetched, a request
+with a token gets `503` (reason `identity_provider_unavailable`) and the fetch is retried at most every
+10 seconds; callers with certificates are not affected. Keys are fetched again when a token names one
+the proxy does not have. Access entries record the tenant source `oidc`. Gateway mode (`-ext-authz`)
+does not accept tokens: the proxy refuses to start with both.
+
 ## Behind an inference gateway (opt-in)
 
 With `-ext-authz`, the proxy forwards nothing: it answers an inference gateway's external
