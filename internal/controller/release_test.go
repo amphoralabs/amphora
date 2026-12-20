@@ -389,13 +389,23 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		for _, e := range d.Events {
 			whats = append(whats, e.What)
 		}
-		Expect(whats).To(ContainElements(audit.WhatRolledBack, audit.WhatPromoted))
+		Expect(whats).To(ContainElements(audit.WhatRolledBack, audit.WhatPromoted, audit.WhatReleased))
 		for _, e := range d.Events {
 			if e.What == audit.WhatPromoted {
 				Expect(e.Summary).To(ContainSubstring(candidate + " took traffic, replacing " + mdKey.Name + "-serve"))
 				Expect(e.Image).To(Equal(newImage))
 			}
 		}
+
+		By("the inventory shows the new version serving")
+		inv, err := audit.BuildInventory(ctx, store, []ed25519.PublicKey{pub},
+			audit.ReportScope{Deployment: testNamespace + "/" + mdKey.Name}, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(inv.Verified).To(BeTrue())
+		Expect(inv.Models).To(HaveLen(1), "the failed attempt never served; the first version was not on record")
+		Expect(inv.Models[0].Pod).To(Equal(candidate))
+		Expect(inv.Models[0].Image).To(Equal(newImage))
+		Expect(inv.Models[0].Until).To(BeEmpty())
 	})
 
 	Context("with spec.rollout", func() {

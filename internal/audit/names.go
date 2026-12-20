@@ -38,6 +38,14 @@ const (
 
 	// ReasonEvalGatePassed marks a promotion to Serving.
 	ReasonEvalGatePassed = "EvalGatePassed"
+
+	// DecisionReleaseComplete, on a KindDeploymentRelease entry, marks the
+	// moment a new version took all requests and the one it replaces
+	// (DetailReplaces) stopped serving.
+	DecisionReleaseComplete = "complete"
+	// PhaseDeleted, as the Decision of a KindDeploymentPhase entry, marks the
+	// deletion of a ModelDeployment: nothing of it serves after this entry.
+	PhaseDeleted = "Deleted"
 )
 
 // Details of entries that reports read.
@@ -63,6 +71,13 @@ const (
 	// DetailGateway is the certificate name of the gateway that passed on
 	// the tenant's certificate (tenant source TenantSourceGatewayCertificate).
 	DetailGateway = "gateway"
+	DetailNode    = "node"
+	// DetailRegion is the topology.kubernetes.io/region label of the node a
+	// promoted pod runs on ("" when the node has none).
+	DetailRegion = "region"
+	// DetailPackingMode is how a promoted pod shares its GPU.
+	DetailPackingMode  = "packingMode"
+	DetailTenancyClass = "tenancyClass"
 )
 
 // Values of DetailTenantSource on access entries.

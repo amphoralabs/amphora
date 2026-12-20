@@ -132,6 +132,12 @@ What Amphora does not do, or does only partly, today.
   `--audit-max-pending` for your request rate (the default, 100,000 entries, covers 5 minutes at about
   330 requests per second). `--audit-dir` writes to a local directory with no protection against
   deletion; use it for testing only.
+- **Inventory limits.** `amphora-audit inventory` shows only what the record holds. A record written by
+  v0.1.0-alpha.13 or earlier has no region, no deletions and no completed releases: there, a version
+  counts as replaced when its successor is promoted, and a deleted deployment as still serving. The record
+  has no entry when a pod the pod gate let in stops, so such pods have no end time. During a gradual
+  rollout the proxy does not record which version served a request, so both versions list the tenants
+  of that time.
 - **Client authentication is certificate-only** (no OIDC or API keys), and the tenant must equal
   the model's namespace. A single client certificate cannot span several tenants.
 - cert-manager issuance of the webhook, PKI and per-tenant serving certificates is exercised

@@ -33,8 +33,8 @@ where models ran, who used them and what was released.
 | **Release** | A bad version reaching users | A new version starts beside the serving one and must pass a health probe, canary prompts with expected answers and, optionally, your own test service. It can take traffic step by step and is rolled back automatically if its requests start failing. |
 
 **Proof:** every request allowed or refused and every decision above is written to a signed,
-hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report,
-independently of the components that wrote it.
+hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report and a
+CycloneDX inventory of what ran (models, model file signers, images, regions, tenants), independently of the components that wrote it.
 
 Some checks are switched on by configuration: signatures need the signers you trust (public keys, a
 CA such as NVIDIA's, or a Sigstore identity), caller certificates
@@ -134,7 +134,8 @@ release in progress.
   gradual rollout.
 - [Security controls](docs/security-controls.md): caller identity, tenant isolation, network policies,
   encrypted transport, data residency, signatures, the pod gate.
-- [Audit record](docs/audit.md): what is recorded, setting it up, verifying it and reporting on it.
+- [Audit record](docs/audit.md): what is recorded, setting it up, verifying it, reporting on it and
+  exporting an inventory of what ran.
 - [Known limitations](docs/limitations.md): what Amphora does not do, or does only partly.
 - [Validation on a real GPU](docs/gpu-validation.md): what has run on GPU hardware, the results and
   the versions used.

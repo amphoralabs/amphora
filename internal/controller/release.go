@@ -446,6 +446,10 @@ func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *a
 	if res, err := r.recordOutcome(ctx, md, PhaseServing, mode, nil); err != nil {
 		return res, err
 	}
+	ev := auditEvent(md, auditKindRelease, audit.DecisionReleaseComplete, reasonReleased)
+	ev.Details[auditDetailPod] = pod.Name
+	ev.Details[auditDetailReplaces] = serving.Name
+	r.recordDecision(ctx, md, ev)
 	log.FromContext(ctx).Info("released", "model", model, "pod", pod.Name, "replaced", serving.Name,
 		"generation", md.Generation)
 

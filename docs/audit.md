@@ -1,6 +1,6 @@
 # Audit record
 
-Every request the proxy allows or refuses, every decision the controller makes and every pod gate decision can go into a tamper-evident record, which anyone with the public key can verify and report on.
+Every request the proxy allows or refuses, every decision the controller makes and every pod gate decision can go into a tamper-evident record, which anyone with the public key can verify, report on and export as an inventory of what ran.
 
 ## What is recorded
 
@@ -23,9 +23,10 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
 - **Controller:** every phase change of a deployment with its reason, image signature passes, model
   file verification passes (with the files' digest, who signed them and, when the operator allows
   remote code, how many Python files the folder held) and refusals (a promotion also
-  names the verified model files' digest),
-  release decisions (a new version that failed, each change of its share of traffic during a rollout)
-  and promotion approvals. A **promotion to `Serving` is written and confirmed before traffic may reach
+  names the verified model files' digest, the node and the node's region),
+  release decisions (a new version that failed, each change of its share of traffic during a rollout,
+  and the moment a new version takes all requests and the old one stops serving), promotion approvals
+  and the deletion of a deployment. A **promotion to `Serving` is written and confirmed before traffic may reach
   the pod**: while the store cannot be written, a pod that passed the eval gate stays `Warming`
   (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. A store
   that stops answering counts as unavailable: confirming a promotion gives up after 10s, even while a
@@ -40,7 +41,7 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
 The controller's decisions about a `ModelDeployment` also appear as Kubernetes Events on it, whether
 or not the audit record is on: `kubectl describe modeldeployment <name>` or `kubectl get events`
 shows reasons such as `Promoted`, `PromotionWithheld`, `RolledBack`, `PromotionPaused`, `Rejected`,
-`ModelFilesRefused`, `ReleaseFailed` and `RolloutStep` (refusals and failures as `Warning`). Events are
+`ModelFilesRefused`, `ReleaseFailed`, `RolloutStep`, `Released` and `Deleted` (refusals and failures as `Warning`). Events are
 for following what happens, not evidence: Kubernetes keeps them for about an hour by default and may
 drop them, and anyone who can edit Events in the namespace can change them. With the record on, a
 `Promoted` Event is emitted only once the promotion is on record. Pod gate decisions are in the audit
@@ -62,6 +63,28 @@ callers' tenant came from the header rather than a certificate) and the pod gate
 (counts, and every refusal in full). `-format markdown` (default) is for people, `-format json` for
 tools; `-o` writes to a file. A record that does not verify still gets a report, which says so on
 top and marks every decision read from a damaged chain *unverified*, and the command exits 1.
+
+## Inventory of what ran
+
+`amphora-audit inventory` (same flags as `report`, without `-format`) verifies the record and then
+lists what actually ran as a [CycloneDX](https://cyclonedx.org) 1.6 ML-BOM (JSON):
+
+- one `machine-learning-model` component for each period a version of a `ModelDeployment` served,
+  from its promotion until a newer version took all requests, its release failed, it stopped serving
+  (rolled back, evicted, out of region) or the deployment was deleted. It names the deployment and
+  generation, and has the pod, node, region, packing mode, tenancy class, the verified model files'
+  digest and signer, when it served (`amphora:live:from`, `amphora:live:until`, `amphora:live:endedBy`)
+  and every tenant allowed to call the deployment in that time, as `amphora:*` properties;
+- one `machine-learning-model` component for each model server pod the pod gate let in, with its
+  owner, node, verified model files' digest and signer and when it was admitted;
+- one `container` component for each image they ran (a digest-pinned image carries its SHA-256
+  digest), and a dependency from each model on its images.
+
+With `-since`/`-until`, a version is listed when it served at any time in the period, and its tenants
+are those allowed in the period. Each model names the record entry it came from
+(`amphora:record:entry`, `<chain>/<seq>`). An inventory from a record that does not verify says so in
+its metadata (`amphora:record:verified` is `false`), marks what came from a damaged chain
+(`amphora:record:unverified`), and the command exits 1.
 
 ## Setting it up
 
@@ -124,4 +147,7 @@ amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-k
 # what the record shows for one namespace over a quarter, after verifying it
 amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
   -namespace team-a -since 2026-01-01 -until 2026-04-01 -o team-a-q1.md
+# what ran in that quarter, as a CycloneDX ML-BOM
+amphora-audit inventory -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
+  -since 2026-01-01 -until 2026-04-01 -o q1-inventory.cdx.json
 ```
