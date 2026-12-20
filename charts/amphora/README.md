@@ -11,7 +11,7 @@ Each release publishes the chart to ghcr.io (listed on
 ([verifying a release](../../docs/install.md#verifying-a-release)):
 
 ```bash
-helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.13 \
+helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.14 \
   -n amphora-system --create-namespace
 ```
 
