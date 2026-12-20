@@ -34,9 +34,10 @@ import (
 )
 
 const (
-	gatewayCN = "amphora-gateway"
-	xfccA     = `By=spiffe://cluster.local/ns/istio-ingress/sa/gateway;Hash=ab;Subject="CN=team-a,O=test";URI=`
-	bodyLlama = `{"model":"llama","prompt":"x"}`
+	gatewayCN       = "amphora-gateway"
+	xfccA           = `By=spiffe://cluster.local/ns/istio-ingress/sa/gateway;Hash=ab;Subject="CN=team-a,O=test";URI=`
+	bodyLlama       = `{"model":"llama","prompt":"x"}`
+	pathCompletions = "/v1/completions"
 )
 
 // verifiedAs makes r look as if it arrived over mutual TLS with a verified
@@ -266,5 +267,71 @@ func TestExtAuthzOffersNoVersionOnARefusal(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || rec.Header().Get(VersionHeader) != "" {
 		t.Fatalf("status %d version %q, want 403 and none", rec.Code, rec.Header().Get(VersionHeader))
+	}
+}
+
+func TestTenantPath(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"/", true},
+		{"/v1/completions", true},
+		{"/v1/chat/completions/", true},
+		{"/v1", true},
+		// KServe's routes name the namespace in the path.
+		{"/team-a/llm/v1/completions", true},
+		{"/team-a", true},
+		{"/publishers/team-a/models/facebook/opt-125m/v1/completions", true},
+		{"/team-b/llm/v1/completions", false},
+		{"/team-b", false},
+		{"/publishers/team-b/models/llm/v1/completions", false},
+		{"/publishers", false},
+		{"/publishers/", false},
+		{"/openai/v1/completions", false},
+		{"/health", false},
+		// Paths the gateway and this check could read differently.
+		{"", false},
+		{"v1/completions", false},
+		{"//team-b/llm", false},
+		{"/v1//completions", false},
+		{"/team-a/../team-b/llm", false},
+		{"/v1/./completions", false},
+		{"/team-a%2F..%2Fteam-b/llm", false},
+		{"/team%2Da/llm", false},
+		{`/team-a\..\team-b`, false},
+	}
+	for _, c := range cases {
+		if got := tenantPath(c.path, tenantA); got != c.want {
+			t.Errorf("tenantPath(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
+func TestExtAuthzRefusesAPathThatNamesAnotherTenant(t *testing.T) {
+	_, h := newExtAuthz()
+	for path, want := range map[string]int{
+		pathCompletions:                              http.StatusOK,
+		"/team-a/llama/v1/completions":               http.StatusOK,
+		"/team-b/other/v1/completions":               http.StatusForbidden,
+		"/publishers/team-b/models/x/v1/completions": http.StatusForbidden,
+		"/team-a/%2e%2e/team-b/other":                http.StatusForbidden,
+	} {
+		t.Run(path, func(t *testing.T) {
+			// The body names the caller's own serving model, which alone would
+			// be let through.
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(bodyLlama))
+			verifiedAs(req, gatewayCN)
+			req.Header.Set(XFCCHeader, xfccA)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Fatalf("status %d, want %d", rec.Code, want)
+			}
+			if want != http.StatusOK && (rec.Header().Get(TenantHeader) != "" || rec.Header().Get(ModelHeader) != "") {
+				t.Fatalf("a refusal offered tenant=%q model=%q", rec.Header().Get(TenantHeader),
+					rec.Header().Get(ModelHeader))
+			}
+		})
 	}
 }
