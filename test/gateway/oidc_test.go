@@ -101,8 +101,11 @@ func (u dexUsers) token(tenant string) string {
 	GinkgoHelper()
 	forms := []string{"grant_type=password", "scope=openid profile",
 		"username=" + tenant + "@example.com", "password=" + u.passwords[tenant]}
-	args := make([]string, 0, 8+2*len(forms))
-	args = append(args, "-s", "-m", "10", "--cacert", "/c/ca.crt", "-u", dexClient+":"+u.clientSecret)
+	args := make([]string, 0, 13+2*len(forms))
+	// Dex's Service may not route to it yet just after its rollout: retry, and
+	// print why a request failed.
+	args = append(args, "-sS", "-m", "10", "--retry", "10", "--retry-all-errors", "--retry-delay", "2",
+		"--cacert", "/c/ca.crt", "-u", dexClient+":"+u.clientSecret)
 	for _, form := range forms {
 		args = append(args, "--data-urlencode", form)
 	}
