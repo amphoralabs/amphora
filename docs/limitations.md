@@ -150,10 +150,11 @@ What Amphora does not do, or does only partly, today.
   deletion; use it for testing only.
 - **Client authentication is a client certificate or an OpenID Connect token** (no API keys), and the
   tenant must equal the model's namespace. A single certificate or token cannot span several tenants:
-  the tenant claim must be one string (a list of groups or roles is not read). Tokens are checked at
-  the proxy only, not in gateway mode. Tokens from one issuer are accepted; a revoked token stays
-  valid until it expires (no introspection). Tested against an in-process OpenID Connect provider,
-  not against a specific identity product.
+  the tenant claim must be one string (a list of groups or roles is not read). In gateway mode the
+  model server receives the token unless the tenant's route removes the `Authorization` header. Tokens
+  from one issuer are accepted; a revoked token stays valid until it expires (no introspection). Tested
+  against an in-process OpenID Connect provider and, in gateway mode (`make test-gateway`), against Dex
+  v2.46.1 with ID tokens from its password grant; other identity products are untested.
 - **Inventory limits.** `amphora-audit inventory` shows only what the record holds. A record written by
   v0.1.0-alpha.13 or earlier has no region, no deletions and no completed releases: there, a version
   counts as replaced when its successor is promoted, and a deleted deployment as still serving. The record

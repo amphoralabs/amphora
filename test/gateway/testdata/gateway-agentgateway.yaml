@@ -1,6 +1,7 @@
 # agentgateway: verifies callers' client certificates against their CA bundle
 # (callers-ca-bundle, made by the test from the callers' CA) and runs with the
-# shipped parameters (the gateway's certificate as files).
+# shipped parameters (the gateway's certificate as files). Port 8443 asks for
+# no client certificate: callers there identify with a bearer token.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: {name: gateway, namespace: ingress}
@@ -16,9 +17,18 @@ spec:
     tls:
       mode: Terminate
       certificateRefs: [{name: gateway-tls}]
+  - name: https-token
+    port: 8443
+    protocol: HTTPS
+    allowedRoutes: {namespaces: {from: All}}
+    tls:
+      mode: Terminate
+      certificateRefs: [{name: gateway-tls}]
   tls:
     frontend:
       default:
         validation:
           mode: AllowValidOnly
           caCertificateRefs: [{group: "", kind: ConfigMap, name: callers-ca-bundle}]
+      perPort:
+      - {port: 8443, tls: {}}

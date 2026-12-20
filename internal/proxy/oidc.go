@@ -190,24 +190,35 @@ func (h *Handler) callerIdentity(r *http.Request) (string, string, *refusal) {
 	if h.cfg.Tokens == nil {
 		return "", audit.TenantSourceCertificate, missing
 	}
-	missing.msg = "a verified client certificate or bearer token is required"
-	token, ok := bearerToken(r)
-	if !ok {
-		return "", audit.TenantSourceOIDC, missing
-	}
-	tenant, err := h.cfg.Tokens.Verify(r.Context(), token)
-	if errors.Is(err, ErrIdentityProviderUnavailable) {
-		h.logger.Warn("bearer token not checked", "error", err)
-		return "", audit.TenantSourceOIDC, &refusal{reasonIdentityProviderDown, http.StatusServiceUnavailable,
-			"the identity provider cannot be reached"}
-	}
-	if err != nil {
-		h.logger.Info("bearer token refused", "error", err)
-		return "", audit.TenantSourceOIDC, missing
+	tenant, refused := h.tokenIdentity(r)
+	if refused != nil {
+		return "", audit.TenantSourceOIDC, refused
 	}
 	// The model server must never see the caller's credential.
 	r.Header.Del("Authorization")
 	return tenant, audit.TenantSourceOIDC, nil
+}
+
+// tokenIdentity returns the tenant of the request's verified bearer token,
+// or why it is refused. h.cfg.Tokens must be set.
+func (h *Handler) tokenIdentity(r *http.Request) (string, *refusal) {
+	missing := &refusal{reasonUnauthenticated, http.StatusUnauthorized,
+		"a verified client certificate or bearer token is required"}
+	token, ok := bearerToken(r)
+	if !ok {
+		return "", missing
+	}
+	tenant, err := h.cfg.Tokens.Verify(r.Context(), token)
+	if errors.Is(err, ErrIdentityProviderUnavailable) {
+		h.logger.Warn("bearer token not checked", "error", err)
+		return "", &refusal{reasonIdentityProviderDown, http.StatusServiceUnavailable,
+			"the identity provider cannot be reached"}
+	}
+	if err != nil {
+		h.logger.Info("bearer token refused", "error", err)
+		return "", missing
+	}
+	return tenant, nil
 }
 
 // tenantSourceKey carries a request's audit tenant source in its context.

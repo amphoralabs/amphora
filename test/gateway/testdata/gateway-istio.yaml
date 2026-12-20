@@ -1,5 +1,6 @@
 # Istio: verifies callers' client certificates and passes on only the one it
-# verified (SANITIZE_SET).
+# verified (SANITIZE_SET). Port 8443 asks for no client certificate: callers
+# there identify with a bearer token.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -18,3 +19,10 @@ spec:
       mode: Terminate
       certificateRefs: [{name: gateway-tls}]
       options: {gateway.istio.io/tls-terminate-mode: MUTUAL}
+  - name: https-token
+    port: 8443
+    protocol: HTTPS
+    allowedRoutes: {namespaces: {from: All}}
+    tls:
+      mode: Terminate
+      certificateRefs: [{name: gateway-tls}]

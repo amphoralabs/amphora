@@ -21,6 +21,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -485,5 +486,89 @@ func TestExtAuthzRefusesUntilExternalModelsAreRead(t *testing.T) {
 	h.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", w.Code)
+	}
+}
+
+// stubTokens accepts the tokens it maps to a tenant; "down" means the
+// identity provider cannot be reached.
+type stubTokens map[string]string
+
+func (s stubTokens) Verify(_ context.Context, raw string) (string, error) {
+	if raw == "down" {
+		return "", ErrIdentityProviderUnavailable
+	}
+	if tenant, ok := s[raw]; ok {
+		return tenant, nil
+	}
+	return "", errors.New("invalid token")
+}
+
+// In gateway mode a caller the gateway verified no certificate of may
+// identify with a bearer token; a verified certificate always wins.
+func TestExtAuthzTakesTheTenantFromABearerTokenWithoutACertificate(t *testing.T) {
+	const bodyA, tokenA = `{"model":"` + modelName + `"}`, "Bearer good-a"
+	cases := []struct {
+		name, auth string
+		xfcc       []string
+		want       int
+		source     string
+	}{
+		{"token, no XFCC", tokenA, nil, http.StatusOK, audit.TenantSourceOIDC},
+		{"token, agentgateway's none", tokenA, []string{"none"}, http.StatusOK, audit.TenantSourceOIDC},
+		{"certificate wins over a token", "Bearer good-b", []string{xfccA}, http.StatusOK,
+			audit.TenantSourceGatewayCertificate},
+		// Fails closed.
+		{"another tenant's token", "Bearer good-b", nil, http.StatusForbidden, audit.TenantSourceOIDC},
+		{"invalid token", "Bearer forged", nil, http.StatusUnauthorized, audit.TenantSourceOIDC},
+		{"not a bearer token", "Basic Z29vZC1h", nil, http.StatusUnauthorized, audit.TenantSourceOIDC},
+		{"no token", "", nil, http.StatusUnauthorized, audit.TenantSourceOIDC},
+		{"token naming no namespace", "Bearer bad-name", nil, http.StatusUnauthorized, audit.TenantSourceOIDC},
+		{"identity provider down", "Bearer down", nil, http.StatusServiceUnavailable, audit.TenantSourceOIDC},
+		{"malformed XFCC is not a missing certificate", tokenA, []string{"garbage"},
+			http.StatusUnauthorized, audit.TenantSourceGatewayCertificate},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			reg := NewRegistry()
+			reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: splitCurrent})
+			rec := &recordingAudit{entries: make(chan audit.Event, 8)}
+			cfg := Config{ExtAuthzGateways: []string{gatewayCN}, Audit: rec,
+				Tokens: stubTokens{"good-a": tenantA, "good-b": tenantB, "bad-name": "Team A"}}
+			h := NewHandler(reg, nil, cfg, prometheus.NewRegistry(), nil).ExtAuthz()
+			req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(bodyA))
+			verifiedAs(req, gatewayCN)
+			for _, v := range c.xfcc {
+				req.Header.Add(XFCCHeader, v)
+			}
+			if c.auth != "" {
+				req.Header.Set("Authorization", c.auth)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != c.want {
+				t.Fatalf("status %d, want %d", w.Code, c.want)
+			}
+			ev := rec.last(t)
+			if ev.Details[audit.DetailTenantSource] != c.source || ev.Details[audit.DetailGateway] != gatewayCN {
+				t.Fatalf("tenant source %q gateway %q, want %q %q", ev.Details[audit.DetailTenantSource],
+					ev.Details[audit.DetailGateway], c.source, gatewayCN)
+			}
+			if c.want == http.StatusOK && w.Header().Get(TenantHeader) != tenantA {
+				t.Fatalf("tenant %q", w.Header().Get(TenantHeader))
+			}
+		})
+	}
+}
+
+// Without -oidc-issuer a bearer token changes nothing: no certificate is 401.
+func TestExtAuthzIgnoresTokensWithoutAnIssuer(t *testing.T) {
+	_, h := newExtAuthz()
+	req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(`{"model":"`+modelName+`"}`))
+	verifiedAs(req, gatewayCN)
+	req.Header.Set("Authorization", "Bearer good-a")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("status %d, want 401", w.Code)
 	}
 }

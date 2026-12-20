@@ -61,8 +61,16 @@ The issuer's discovery document and keys are fetched over https (with `-oidc-ca`
 CA for a private provider), first in the background at startup. While they cannot be fetched, a request
 with a token gets `503` (reason `identity_provider_unavailable`) and the fetch is retried at most every
 10 seconds; callers with certificates are not affected. Keys are fetched again when a token names one
-the proxy does not have. Access entries record the tenant source `oidc`. Gateway mode (`-ext-authz`)
-does not accept tokens: the proxy refuses to start with both.
+the proxy does not have. Access entries record the tenant source `oidc`.
+
+In gateway mode (`-ext-authz`), `amphora-gatekeeper` with the same flags accepts a token only from a caller
+the gateway verified no client certificate of: no `X-Forwarded-Client-Cert`, or the `none` the shipped
+agentgateway policy sends. A malformed `X-Forwarded-Client-Cert` is still `401`, and a verified
+certificate still wins over a token. The gateway must pass `Authorization` to the check (the shipped
+configurations do) and needs a listener that does not ask for a client certificate for such callers.
+The gateway, not Amphora, forwards the request, so the tenant's route must remove the `Authorization`
+header (a `RequestHeaderModifier` filter) or the model server receives the token. Access entries record
+the tenant source `oidc` and the gateway's certificate name.
 
 ## Behind an inference gateway (opt-in)
 

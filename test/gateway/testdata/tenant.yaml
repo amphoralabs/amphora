@@ -32,9 +32,13 @@ metadata: {name: llm, namespace: team-a}
 spec:
   parentRefs: [{name: gateway, namespace: ingress}]
   rules:
+  # The gateway forwards the original request: a caller's bearer token must
+  # not reach the model server.
   - matches: [{path: {type: PathPrefix, value: /}, headers: [{name: X-Amphora-Version, value: next}]}]
+    filters: [{type: RequestHeaderModifier, requestHeaderModifier: {remove: [Authorization]}}]
     backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: llm-next}]
   - matches: [{path: {type: PathPrefix, value: /}}]
+    filters: [{type: RequestHeaderModifier, requestHeaderModifier: {remove: [Authorization]}}]
     backendRefs: [{group: inference.networking.k8s.io, kind: InferencePool, name: llm}]
 ---
 apiVersion: inference.networking.k8s.io/v1

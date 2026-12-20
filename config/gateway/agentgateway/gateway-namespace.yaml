@@ -75,8 +75,9 @@ spec:
       forwardBody: {maxSize: 1048576}
       http:
         # Routes may pick a model server by the two x-gateway-* headers: the
-        # check refuses values the tenant may not use.
-        allowedRequestHeaders: [content-type, x-gateway-model-name, x-gateway-base-model-name]
+        # check refuses values the tenant may not use. authorization: a caller
+        # without a client certificate may send a bearer token (-oidc-issuer).
+        allowedRequestHeaders: [content-type, x-gateway-model-name, x-gateway-base-model-name, authorization]
         # agentgateway passes on no X-Forwarded-Client-Cert: build one from the
         # common name of the client certificate the listener verified, only
         # for a name that can be a namespace (so no quote or comma in it).

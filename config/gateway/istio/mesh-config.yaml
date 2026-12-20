@@ -14,8 +14,9 @@ spec:
         timeout: 2s
         failOpen: false
         # Routes may pick a model server by the two x-gateway-* headers: the
-        # check refuses values the tenant may not use.
+        # check refuses values the tenant may not use. authorization: a caller
+        # without a client certificate may send a bearer token (-oidc-issuer).
         includeRequestHeadersInCheck: [x-forwarded-client-cert, content-type, x-gateway-model-name,
-          x-gateway-base-model-name]
+          x-gateway-base-model-name, authorization]
         includeRequestBodyInCheck: {maxRequestBytes: 1048576, allowPartialMessage: false}
         headersToUpstreamOnAllow: [x-amphora-tenant, x-amphora-model, x-amphora-version]
