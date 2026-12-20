@@ -143,9 +143,6 @@ c02_cold_create() {
 
 c03_hijack() {
   undeploy llm hijack
-  # With two nodes the model could be placed on the other, free GPU (and be
-  # cold-created there): keep that node out of the model's region meanwhile.
-  if multinode; then kubectl label node "$(second_node)" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null; fi
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
@@ -177,7 +174,6 @@ EOF
   fi
   undeploy hijack
   kubectl delete pausepool gpu-pool -n "$NS" --ignore-not-found >/dev/null
-  if multinode; then kubectl label node "$(second_node)" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null; fi
 }
 
 c04_release() {
