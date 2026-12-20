@@ -17,7 +17,7 @@ Every decision and every request allowed or refused goes into a signed, hash-cha
 Lock storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check fails
 closed.
 
-> **Early development, not production-ready.** See the
+> **Beta:** not yet independently security-reviewed; try it on a non-critical cluster first. See the
 > [known limitations](https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md) and
 > [what has been validated on GPUs](https://github.com/amphoralabs/amphora/blob/main/docs/gpu-validation.md).
 
@@ -43,7 +43,7 @@ Each release publishes the chart to ghcr.io, signed like the images
 ([verifying a release](https://github.com/amphoralabs/amphora/blob/main/docs/install.md#verifying-a-release)):
 
 ```bash
-helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-alpha.14 \
+helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.1 \
   -n amphora-system --create-namespace
 ```
 
