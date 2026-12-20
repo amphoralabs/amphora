@@ -5,8 +5,8 @@ GPU packing, and compliance-audit responsibilities. Security reports are treated
 
 ## Supported Versions
 
-Until the first `v1beta1` release, only the latest `main` / most recent tagged `v0.x` release
-receives security fixes. Once `v1beta1` ships, the last two minor versions (n-2) will be supported.
+Only the latest release is supported. Security fixes ship in a new release, so upgrade to it to get
+them.
 
 ## Reporting a Vulnerability
 
