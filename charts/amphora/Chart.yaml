@@ -7,8 +7,8 @@ icon: https://raw.githubusercontent.com/amphoralabs/amphora/main/docs/images/log
 sources:
   - https://github.com/amphoralabs/amphora
 # appVersion is the release whose images the chart installs unless a value names others.
-version: 0.1.0-alpha.13
-appVersion: v0.1.0-alpha.13
+version: 0.1.0-alpha.14
+appVersion: v0.1.0-alpha.14
 annotations:
   artifacthub.io/category: security
   artifacthub.io/license: Apache-2.0
@@ -17,11 +17,11 @@ annotations:
   # The images the chart installs by default; make chart-check fails unless they carry appVersion.
   artifacthub.io/images: |
     - name: manager
-      image: ghcr.io/amphoralabs/amphora:v0.1.0-alpha.13
+      image: ghcr.io/amphoralabs/amphora:v0.1.0-alpha.14
     - name: proxy
-      image: ghcr.io/amphoralabs/amphora-proxy:v0.1.0-alpha.13
+      image: ghcr.io/amphoralabs/amphora-proxy:v0.1.0-alpha.14
     - name: podtls
-      image: ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.13
+      image: ghcr.io/amphoralabs/amphora-podtls:v0.1.0-alpha.14
   artifacthub.io/links: |
     - name: Install guide
       url: https://github.com/amphoralabs/amphora/blob/main/docs/install.md
