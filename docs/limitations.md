@@ -100,7 +100,10 @@ What Amphora does not do, or does only partly, today.
   that already passed until its spec changes. Registry credentials come from the manager's Docker config
   (`DOCKER_CONFIG`), not from tenant `imagePullSecrets`.
 - **Pod gate limits.** Whoever can change a namespace's labels and annotations can turn the gate off or
-  widen its regions for that namespace: keep that to cluster administrators. Regions are checked when a
+  widen its regions for that namespace: keep that to cluster administrators. Pods running when the
+  namespace was labelled were not checked: only pods created at or after its `gated-since` stamp were
+  (re-create the others), and a label removed and added again before the manager notices keeps the old
+  stamp. Regions are checked when a
   pod is admitted; a node whose region label changes later does not evict pods already running on it
   (deployments Amphora runs are evicted and re-placed). The gate does not route their traffic through
   the proxy. For model files it checks what a pod declares and that nothing in the pod can change those

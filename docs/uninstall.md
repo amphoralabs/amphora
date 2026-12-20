@@ -23,6 +23,9 @@ this first: if the controller is gone, the deletion waits forever.
 kubectl label namespace -l amphora.amphora.sh/gate amphora.amphora.sh/gate-
 ```
 
+The running manager then removes the namespace's `amphora.amphora.sh/gated-since` annotation. If it is
+already gone, remove it by hand: `kubectl annotate namespace <name> amphora.amphora.sh/gated-since-`.
+
 Pods that are already running are not changed. Pods the gate let in keep the model-file check it
 added, which still works without Amphora (the verifier image is public and the key is inside the pod).
 To drop that check as well, restart them (for example `kubectl rollout restart deployment/<name>`).
