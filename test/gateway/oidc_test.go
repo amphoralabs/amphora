@@ -113,7 +113,9 @@ func (u dexUsers) token(tenant string) string {
 	var resp struct {
 		IDToken string `json:"id_token"`
 	}
-	Expect(json.Unmarshal([]byte(out), &resp)).To(Succeed(), "Dex's answer: %s", out)
+	// Errors of attempts that were retried come first: the answer is the last line.
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	Expect(json.Unmarshal([]byte(lines[len(lines)-1]), &resp)).To(Succeed(), "Dex's answer: %s", out)
 	Expect(resp.IDToken).NotTo(BeEmpty(), "Dex's answer: %s", out)
 	return resp.IDToken
 }
