@@ -28,6 +28,9 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -619,5 +622,40 @@ func setupPodGate(mgr ctrl.Manager, imageVerifier controller.ImageVerifier,
 	if err := (&controller.GatedNamespaceReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("the gated namespace controller: %w", err)
 	}
+	return setupExternalModels(mgr)
+}
+
+// setupExternalModels publishes the models of servers Amphora does not run
+// (InferencePools in gated namespaces) for the gateway's access check, when
+// the InferencePool API is installed. KServe's LLMInferenceService is read
+// too when installed. Restart the manager after installing either.
+func setupExternalModels(mgr ctrl.Manager) error {
+	mapper := mgr.GetRESTMapper()
+	pool := controller.InferencePoolGVK
+	if _, err := mapper.RESTMapping(pool.GroupKind(), pool.Version); err != nil {
+		if meta.IsNoMatchError(err) {
+			setupLog.Info("InferencePool API not installed: no models of servers Amphora does not run are published")
+			return nil
+		}
+		return fmt.Errorf("looking up the InferencePool API: %w", err)
+	}
+	ns, err := controller.OwnNamespace()
+	if err != nil {
+		setupLog.Info("not running in a pod: no models of servers Amphora does not run are published",
+			"reason", err.Error())
+		return nil
+	}
+	r := &controller.ExternalModelsReconciler{Client: mgr.GetClient(), APIReader: mgr.GetAPIReader(), Namespace: ns}
+	kserve := schema.GroupKind{Group: controller.LLMInferenceServiceGroup, Kind: "LLMInferenceService"}
+	if m, err := mapper.RESTMapping(kserve); err == nil {
+		r.KServe = m.GroupVersionKind
+	} else if !meta.IsNoMatchError(err) {
+		return fmt.Errorf("looking up KServe's LLMInferenceService API: %w", err)
+	}
+	if err := r.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("the external models controller: %w", err)
+	}
+	setupLog.Info("publishing models of servers Amphora does not run", "configMap",
+		ns+"/"+controller.ExternalModelsConfigMap, "kserve", r.KServe.Version)
 	return nil
 }

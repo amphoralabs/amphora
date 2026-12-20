@@ -40,10 +40,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 
 	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/audit"
+	"github.com/amphoralabs/amphora/internal/controller"
 	"github.com/amphoralabs/amphora/internal/proxy"
 )
 
@@ -176,6 +178,12 @@ func main() {
 		logger.Info("audit record disabled (set -audit-signing-key to enable)")
 	}
 
+	// Gateway mode reading the cluster also approves models of servers
+	// Amphora does not run, as the manager publishes them.
+	var external *proxy.ExternalModels
+	if extAuthz && syncFromCluster {
+		external = &proxy.ExternalModels{}
+	}
 	handler := proxy.NewHandler(registry, notifier, proxy.Config{
 		DeferralTimeout:       deferralTimeout,
 		RequireClientIdentity: tlsClientCA != "",
@@ -185,6 +193,7 @@ func main() {
 		AuditFailOpen:         auditFailOpen,
 		ExtAuthzGateways:      gateways,
 		Tokens:                tokenCheck,
+		External:              external,
 	}, registerer, logger)
 
 	mux := http.NewServeMux()
@@ -192,7 +201,7 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 	var draining atomic.Bool
-	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry, &draining))
+	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry, external, &draining))
 	mux.Handle("/metrics", promhttp.HandlerFor(registerer, promhttp.HandlerOpts{}))
 	if enableAdmin {
 		// Unauthenticated and on the public listener: anyone reaching it can
@@ -223,22 +232,7 @@ func main() {
 	syncCtx, cancelSync := context.WithCancel(context.Background())
 	defer cancelSync()
 	if syncFromCluster {
-		scheme := runtime.NewScheme()
-		if err := amphorav1beta1.AddToScheme(scheme); err != nil {
-			logger.Error("registering scheme", "error", err)
-			os.Exit(1)
-		}
-		cfg, err := ctrl.GetConfig()
-		if err != nil {
-			logger.Error("loading kubeconfig", "error", err)
-			os.Exit(1)
-		}
-		go func() {
-			if err := proxy.SyncFromCluster(syncCtx, cfg, scheme, registry, logger); err != nil {
-				logger.Error("cluster sync failed", "error", err)
-				os.Exit(1)
-			}
-		}()
+		startClusterSync(syncCtx, registry, external, logger)
 	}
 
 	serveErr := make(chan error, 1)
@@ -368,13 +362,14 @@ func requestHandler(handler *proxy.Handler, gateways []string, logger *slog.Logg
 
 // readyHandler reports ready once the model list is loaded (before that every
 // request would be refused as "starting") and until the proxy starts stopping.
-func readyHandler(syncFromCluster bool, registry *proxy.Registry, draining *atomic.Bool) http.HandlerFunc {
+func readyHandler(syncFromCluster bool, registry *proxy.Registry, external *proxy.ExternalModels,
+	draining *atomic.Bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		if draining.Load() {
 			http.Error(w, "stopping", http.StatusServiceUnavailable)
 			return
 		}
-		if syncFromCluster && !registry.Synced() {
+		if syncFromCluster && (!registry.Synced() || (external != nil && !external.Ready())) {
 			http.Error(w, "loading the model list", http.StatusServiceUnavailable)
 			return
 		}
@@ -456,4 +451,47 @@ func serveMetrics(addr string, gatherer prometheus.Gatherer, readHeaderTimeout t
 		}
 	}()
 	return func() { _ = srv.Close() }
+}
+
+// startClusterSync follows ModelDeployment status and, in gateway mode, the
+// manager's list of models of servers Amphora does not run.
+func startClusterSync(ctx context.Context, registry *proxy.Registry, external *proxy.ExternalModels,
+	logger *slog.Logger) {
+	scheme := runtime.NewScheme()
+	if err := amphorav1beta1.AddToScheme(scheme); err != nil {
+		logger.Error("registering scheme", "error", err)
+		os.Exit(1)
+	}
+	cfg, err := ctrl.GetConfig()
+	if err != nil {
+		logger.Error("loading kubeconfig", "error", err)
+		os.Exit(1)
+	}
+	go func() {
+		if err := proxy.SyncFromCluster(ctx, cfg, scheme, registry, logger); err != nil {
+			logger.Error("cluster sync failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+	if external != nil {
+		startExternalModels(ctx, cfg, external, logger)
+	}
+}
+
+// startExternalModels follows the ConfigMap the manager writes in this pod's
+// own namespace. Until it has been read, /readyz reports not ready and every
+// check is refused.
+func startExternalModels(ctx context.Context, cfg *rest.Config, external *proxy.ExternalModels,
+	logger *slog.Logger) {
+	ns, err := controller.OwnNamespace()
+	if err != nil {
+		logger.Error("finding the namespace of the manager's model list", "error", err)
+		os.Exit(1)
+	}
+	go func() {
+		if err := proxy.WatchExternalModels(ctx, cfg, ns, external, logger); err != nil {
+			logger.Error("following the models of servers Amphora does not run", "error", err)
+			os.Exit(1)
+		}
+	}()
 }

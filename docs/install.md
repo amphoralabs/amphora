@@ -282,6 +282,16 @@ until kubectl get namespace "$NS" -o jsonpath='{.metadata.annotations.amphora\.a
 Pods created before that stamp (`amphora.amphora.sh/gated-since`), including ones running when the
 namespace was labelled, may not have been checked: re-create them.
 
+In gateway mode, declare the model names an llm-d `InferencePool` serves so that the check can approve
+them (a KServe `LLMInferenceService` pool declares its own):
+
+```bash
+kubectl annotate inferencepool -n "$NS" qwen amphora.amphora.sh/models=Qwen/Qwen2.5-0.5B-Instruct
+kubectl get configmap -n amphora-system amphora-external-models -o jsonpath='{.data.models\.json}'
+```
+
+The ConfigMap shows, for each declared name, whether it can be served and why not.
+
 Pin and sign every image of the server, and declare its model files with annotations on the pod
 template (not on the Deployment itself); paths are relative to the volume's root:
 

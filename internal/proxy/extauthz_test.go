@@ -335,3 +335,92 @@ func TestExtAuthzRefusesAPathThatNamesAnotherTenant(t *testing.T) {
 		})
 	}
 }
+
+// newExtAuthzWithExternal is newExtAuthz with published declarations of
+// models Amphora does not run (team-a is tenantA).
+func newExtAuthzWithExternal(t *testing.T, declarations string) (*recordingAudit, http.Handler) {
+	t.Helper()
+	reg := NewRegistry()
+	reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: splitCurrent})
+	ext := &ExternalModels{}
+	if declarations != "-" {
+		if err := ext.Set(declarations); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := &recordingAudit{entries: make(chan audit.Event, 8)}
+	cfg := Config{ExtAuthzGateways: []string{gatewayCN}, External: ext, Audit: rec}
+	return rec, NewHandler(reg, nil, cfg, prometheus.NewRegistry(), nil).ExtAuthz()
+}
+
+func TestExtAuthzApprovesModelsOfServersAmphoraDoesNotRun(t *testing.T) {
+	const decls = `{"declarations":[
+		{"name":"Qwen/Qwen2.5-0.5B-Instruct","namespace":"team-a","pool":"qwen","servable":true},
+		{"name":"Qwen/Qwen2.5-0.5B-Instruct","namespace":"team-a","pool":"qwen-next","servable":true},
+		{"name":"opt","namespace":"team-b","pool":"opt","servable":true},
+		{"name":"llama","namespace":"team-b","pool":"theirs","servable":true},
+		{"name":"shared","namespace":"team-a","pool":"a","servable":true},
+		{"name":"shared","namespace":"team-c","pool":"c","servable":true},
+		{"name":"old","namespace":"team-a","pool":"old","servable":false,"reason":"PodsNotThroughGate"}]}`
+	cases := []struct {
+		name, model string
+		want        int
+		wantModel   string
+	}{
+		{"own external model, two pools", "Qwen/Qwen2.5-0.5B-Instruct", http.StatusOK,
+			"team-a/Qwen/Qwen2.5-0.5B-Instruct"},
+		// Fails closed.
+		{"another tenant's external model", "opt", http.StatusForbidden, ""},
+		{"own ModelDeployment's name, declared by another tenant's pool", "llama", http.StatusForbidden, ""},
+		{"declared in two namespaces", "shared", http.StatusForbidden, ""},
+		{"own pool that may not be approved", "old", http.StatusForbidden, ""},
+		{"undeclared name with a slash", "team-b/opt", http.StatusForbidden, ""},
+		{"invalid name", "a/../b", http.StatusBadRequest, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			rec, h := newExtAuthzWithExternal(t, decls)
+			body := `{"model":"` + c.model + `"}`
+			req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(body))
+			verifiedAs(req, gatewayCN)
+			req.Header.Set(XFCCHeader, xfccA)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			if w.Code != c.want || w.Header().Get(ModelHeader) != c.wantModel {
+				t.Fatalf("status %d model %q, want %d %q", w.Code, w.Header().Get(ModelHeader), c.want, c.wantModel)
+			}
+			if c.want == http.StatusOK {
+				if w.Header().Get(TenantHeader) != tenantA || w.Header().Get(VersionHeader) != "current" {
+					t.Fatalf("tenant %q version %q", w.Header().Get(TenantHeader), w.Header().Get(VersionHeader))
+				}
+				if ev := rec.last(t); ev.Details[audit.DetailPools] != "qwen,qwen-next" || ev.Subject != c.wantModel {
+					t.Fatalf("audit %+v", ev)
+				}
+			}
+		})
+	}
+}
+
+func TestExtAuthzStillApprovesModelDeploymentsWithExternalModels(t *testing.T) {
+	_, h := newExtAuthzWithExternal(t, "")
+	req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(bodyLlama))
+	verifiedAs(req, gatewayCN)
+	req.Header.Set(XFCCHeader, xfccA)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get(ModelHeader) != modelA {
+		t.Fatalf("status %d model %q", w.Code, w.Header().Get(ModelHeader))
+	}
+}
+
+func TestExtAuthzRefusesUntilExternalModelsAreRead(t *testing.T) {
+	_, h := newExtAuthzWithExternal(t, "-")
+	req := httptest.NewRequest(http.MethodPost, pathCompletions, strings.NewReader(bodyLlama))
+	verifiedAs(req, gatewayCN)
+	req.Header.Set(XFCCHeader, xfccA)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", w.Code)
+	}
+}

@@ -71,7 +71,10 @@ const (
 	// DetailGateway is the certificate name of the gateway that passed on
 	// the tenant's certificate (tenant source TenantSourceGatewayCertificate).
 	DetailGateway = "gateway"
-	DetailNode    = "node"
+	// DetailPools names the InferencePools of a model Amphora does not run
+	// that an approved gateway request may reach.
+	DetailPools = "pools"
+	DetailNode  = "node"
 	// DetailRegion is the topology.kubernetes.io/region label of the node a
 	// promoted pod runs on ("" when the node has none).
 	DetailRegion = "region"

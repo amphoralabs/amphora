@@ -17,6 +17,7 @@ limitations under the License.
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -24,6 +25,8 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/amphoralabs/amphora/internal/controller"
 )
 
 // The access check as an inference gateway's external authorization service
@@ -93,7 +96,12 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		h.deny(w, r, "", tenant, reasonOtherPath, http.StatusForbidden, "forbidden")
 		return
 	}
-	name, ok := bodyModel(r.Body)
+	name, ok := modelField(r.Body)
+	if ok && h.cfg.External == nil {
+		ok = isDNS1123Subdomain(name)
+	} else if ok {
+		ok = controller.ValidExternalModelName(name)
+	}
 	if !ok {
 		h.requestsTotal.WithLabelValues(deniedModelLabel, reasonMissingModel).Inc()
 		h.deny(w, r, "", tenant, reasonMissingModel, http.StatusBadRequest, "missing or invalid model")
@@ -102,14 +110,34 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 	// A caller names only its own models: the key is always in its namespace,
 	// so another tenant's model gets the same answer as one that does not exist.
 	model := tenant + "/" + name
-	if h.registry.KnownTracking() && !h.registry.Synced() {
+	if (h.registry.KnownTracking() && !h.registry.Synced()) || (h.cfg.External != nil && !h.cfg.External.Ready()) {
 		w.Header().Set("Retry-After", "1")
 		h.requestsTotal.WithLabelValues(deniedModelLabel, "starting").Inc()
 		h.deny(w, r, model, tenant, "starting", http.StatusServiceUnavailable, "still loading the model list")
 		return
 	}
+	if h.cfg.External != nil {
+		switch verdict, pools := h.cfg.External.verdict(tenant, name); verdict {
+		case externalRefused:
+			h.requestsTotal.WithLabelValues(deniedModelLabel, pathForbidden).Inc()
+			h.deny(w, r, model, tenant, pathForbidden, http.StatusForbidden, "forbidden")
+			return
+		case externalServable:
+			r = r.WithContext(context.WithValue(r.Context(), poolsKey{}, strings.Join(pools, ",")))
+			if !h.admit(w, r, model, tenant, "gateway") {
+				return
+			}
+			h.requestsTotal.WithLabelValues(model, "gateway").Inc()
+			w.Header().Set(TenantHeader, tenant)
+			w.Header().Set(ModelHeader, model)
+			w.Header().Set(VersionHeader, controller.ProxyVersionCurrent)
+			w.WriteHeader(http.StatusOK)
+			return
+		case externalNone:
+		}
+	}
 	target, warm := h.registry.Warm(model)
-	if !warm {
+	if !warm || !isDNS1123Subdomain(name) {
 		// Cold and unknown look alike: the gateway cannot wait for a model
 		// that is not serving, and telling them apart would reveal names.
 		h.requestsTotal.WithLabelValues(deniedModelLabel, pathForbidden).Inc()
@@ -161,17 +189,30 @@ func tenantPath(path, tenant string) bool {
 	}
 }
 
-// bodyModel reads the OpenAI-style "model" field of a request body. A name
-// with a slash is refused: the namespace always comes from the certificate.
+// poolsKey carries, in an approved request's context, the InferencePools of
+// a model Amphora does not run, for its audit entry.
+type poolsKey struct{}
+
+// bodyModel reads the OpenAI-style "model" field of a request body as the
+// name of a ModelDeployment. A name with a slash is refused: the namespace
+// always comes from the certificate.
 func bodyModel(body io.Reader) (string, bool) {
+	name, ok := modelField(body)
+	return name, ok && isDNS1123Subdomain(name)
+}
+
+// modelField reads the OpenAI-style "model" field of a request body.
+func modelField(body io.Reader) (string, bool) {
 	var req struct {
 		Model string `json:"model"`
 	}
 	if err := json.NewDecoder(io.LimitReader(body, extAuthzMaxBody)).Decode(&req); err != nil {
 		return "", false
 	}
-	return req.Model, len(validation.IsDNS1123Subdomain(req.Model)) == 0
+	return req.Model, req.Model != ""
 }
+
+func isDNS1123Subdomain(s string) bool { return len(validation.IsDNS1123Subdomain(s)) == 0 }
 
 // xfccTenant returns the tenant named by the X-Forwarded-Client-Cert value
 // the gateway set: the common name of the one certificate it holds (Envoy
