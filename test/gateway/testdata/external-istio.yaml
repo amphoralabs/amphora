@@ -1,0 +1,8 @@
+# Istio only: team-b's endpoint picker serves TLS with a self-signed certificate.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: {name: qwen-epp, namespace: team-b}
+spec:
+  host: qwen-epp.team-b.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: SIMPLE, insecureSkipVerify: true}

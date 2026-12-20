@@ -87,6 +87,19 @@ Every decision goes to the audit record with tenant source `gateway-certificate`
 certificate name. The gateway must fail closed when the check cannot be reached, replace any
 `X-Forwarded-Client-Cert` the client sent (Envoy `SANITIZE_SET`) and overwrite the two headers.
 
+Models of servers Amphora does not run are approved from Gateway API `InferencePool`s, which the
+manager reads and publishes to the proxy in the `amphora-external-models` ConfigMap in its own namespace
+(the proxy can read only that ConfigMap, not pods or pools). A pool declares the model names it serves in
+the `amphora.amphora.sh/models` annotation (comma-separated); a pool KServe creates for an
+`LLMInferenceService` also declares that service's model name and `publishers/<namespace>/models/<name>`.
+A declared name is approved for a tenant only when every declaration of it is in the tenant's own
+namespace, that namespace is labelled for the [pod gate](#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
+and stamped, the pool selects pods by labels only, every pod it selects was created at or after the stamp,
+and at least one of them is ready; otherwise the request gets the same `403`. A name declared in two
+namespaces is refused for every tenant, and so is a `ModelDeployment` name that another tenant's pool
+declares. The audit record names the approved pools. The manager checks the pools again when pools, pods
+or namespaces change and at least every ten minutes.
+
 The gateway, not the proxy, picks the pod a request goes to. With the TLS sidecar,
 `--pod-tls-gateway-clients` on the manager lets the listed gateway certificates (signed by each
 tenant's `amphora-model-tls` CA) call serving pods directly, under the same check as the proxy: a

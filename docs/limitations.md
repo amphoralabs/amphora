@@ -77,7 +77,10 @@ What Amphora does not do, or does only partly, today.
   unchecked pods: anyone allowed to edit pods in the tenant's namespace can set it too. Without
   the TLS sidecar and `--pod-tls-gateway-clients`, nothing stops the gateway from sending an approved
   request to another tenant's pod. Model servers Amphora does not run behind the same gateway (such as
-  KServe or llm-d) have no sidecar either. The check refuses a path that names another tenant (it lets
+  KServe or llm-d) have no sidecar either. Their models are approved only from an `InferencePool` in the
+  tenant's own gated namespace whose pods all went through the pod gate (see `security-controls.md`); the
+  manager looks for pools only when the `InferencePool` CRD (`inference.networking.k8s.io/v1`) exists as it
+  starts, so restart it after installing that CRD. The check refuses a path that names another tenant (it lets
   through only `/`, `/v1/...`, `/<tenant>/...` and `/publishers/<tenant>/...`, so a gateway whose routes
   use any other path prefix gets `403`), but it approves a request by its body's `model` and its path,
   not by the route the gateway then picks: where a route picks its backend by a header the client can

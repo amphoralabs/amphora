@@ -431,4 +431,51 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 		Expect(field(kindPod, next, tenantNS, servingLabel)).To(Equal("true"))
 		Expect(request("after", "caller-team-a", model, 5)).To(Equal(map[string]int{code200: 5}))
 	})
+
+	It("approves a model of a server Amphora does not run once all its pods went through the pod gate", func() {
+		const (
+			externalNS = "team-b"
+			qwen       = "Qwen/Qwen2.5-0.5B-Instruct"
+			qwenPath   = "/team-b/qwen/v1/completions"
+		)
+		By("a server started before its namespace is gated")
+		kubectl("create", "namespace", externalNS)
+		Expect(apply("", testdata("external-server.yaml"))).To(Succeed())
+		kubectl("rollout", "status", "deployment/qwen", "-n", externalNS, "--timeout=300s")
+		kubectl("label", "namespace", externalNS, "amphora.amphora.sh/gate=enforce")
+		Eventually(func() string {
+			out, err := kubectlTry("get", "namespace", externalNS, "-o",
+				`jsonpath={.metadata.annotations.amphora\.amphora\.sh/gated-since}`)
+			if err != nil {
+				return ""
+			}
+			return out
+		}, time.Minute, time.Second).ShouldNot(BeEmpty())
+
+		By("its InferencePool, declaring the model name, and a route that picks it by path")
+		Expect(apply("", testdata("external-pool.yaml"))).To(Succeed())
+		if gatewayKind() == istio {
+			Expect(apply("", testdata("external-istio.yaml"))).To(Succeed())
+		}
+		kubectl("rollout", "status", "deployment/qwen-epp", "-n", externalNS, "--timeout=300s")
+		published := func() string {
+			return field("configmap", "amphora-external-models", systemNS, `{.data.models\.json}`)
+		}
+		Eventually(published, time.Minute, 2*time.Second).Should(ContainSubstring("PodsNotThroughGate"))
+		Expect(requestPath("external-unchecked", "caller-team-b", qwen, qwenPath, 2)).
+			To(Equal(map[string]int{"403": 2}), "a pod that predates the gate")
+
+		By("once its pods are re-created through the gate")
+		kubectl("rollout", "restart", "deployment/qwen", "-n", externalNS)
+		kubectl("rollout", "status", "deployment/qwen", "-n", externalNS, "--timeout=300s")
+		Eventually(published, 2*time.Minute, 2*time.Second).Should(ContainSubstring(`"servable":true`))
+		Eventually(func() map[string]int { return requestPath("external-own", "caller-team-b", qwen, qwenPath, 3) },
+			2*time.Minute, 5*time.Second).Should(Equal(map[string]int{code200: 3}))
+
+		By("and to no one else")
+		Expect(requestPath("external-other-path", "caller-team-a", qwen, qwenPath, 2)).
+			To(Equal(map[string]int{"403": 2}), "team-a on team-b's path")
+		Expect(requestPath("external-other", "caller-team-a", qwen, "/v1/completions", 2)).
+			To(Equal(map[string]int{"403": 2}), "team-a naming team-b's model")
+	})
 })

@@ -28,7 +28,7 @@ import (
 func TestReadyHandler(t *testing.T) {
 	registry := proxy.NewRegistry()
 	var draining atomic.Bool
-	ready := readyHandler(true, registry, &draining)
+	ready := readyHandler(true, registry, nil, &draining)
 	code := func() int {
 		rec := httptest.NewRecorder()
 		ready(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))

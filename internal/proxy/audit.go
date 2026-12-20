@@ -87,6 +87,9 @@ func (h *Handler) accessEvent(r *http.Request, model, tenant, decision, reason s
 	if gateway != "" {
 		ev.Details[audit.DetailGateway] = clip(gateway)
 	}
+	if pools, ok := r.Context().Value(poolsKey{}).(string); ok {
+		ev.Details[audit.DetailPools] = clip(pools)
+	}
 	if status != 0 {
 		ev.Details[audit.DetailStatus] = strconv.Itoa(status)
 	}

@@ -201,7 +201,16 @@ var _ = BeforeSuite(func() {
 	}
 
 	kubectl(verbApply, "-f", "../../config/crd/bases")
-	kubectl(verbApply, "-f", "../../config/rbac/role.yaml")
+	// role.yaml also holds the manager's Role for its own namespace (the
+	// external models ConfigMap), under kustomize's placeholder namespace;
+	// without the InferencePool API the manager does not use it.
+	roles, err := os.ReadFile("../../config/rbac/role.yaml")
+	Expect(err).NotTo(HaveOccurred())
+	for _, doc := range strings.Split(string(roles), "\n---\n") {
+		if strings.Contains(doc, "\nkind: ClusterRole\n") {
+			apply(doc)
+		}
+	}
 	kubectl(verbApply, "-f", "../../config/rbac/proxy_role.yaml")
 	// Metrics auth: TokenReview/SubjectAccessReview for the manager, and the
 	// metrics-reader role that authorized scrapers bind to.

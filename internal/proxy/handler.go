@@ -111,6 +111,10 @@ type Config struct {
 	// presenting one of them may name the tenant in X-Forwarded-Client-Cert;
 	// audit entries then record the tenant source as "gateway-certificate".
 	ExtAuthzGateways []string
+	// External, with ExtAuthz, holds the models of servers Amphora does not
+	// run (InferencePools in gated namespaces), as the manager publishes
+	// them. Nil: only ModelDeployments are approved.
+	External *ExternalModels
 }
 
 const (
