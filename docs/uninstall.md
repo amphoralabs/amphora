@@ -42,7 +42,7 @@ If you no longer have that folder, delete what the release installs, using the v
 (`config/default` instead of `config/samples/podtls` if you installed without TLS):
 
 ```bash
-kubectl delete -k "https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-alpha.14" \
+kubectl delete -k "https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-beta.1" \
   --ignore-not-found --timeout=5m
 ```
 

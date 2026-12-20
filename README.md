@@ -15,12 +15,13 @@ verify and show to an auditor. When Amphora cannot decide, it says no: every che
 when several teams or customers share the GPUs, or when a regulator, customer or internal policy asks
 where models ran, who used them and what was released.
 
-> **Status: early development, not production-ready** (latest pre-release
-> [`v0.1.0-alpha.14`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.14)).
-> Everything below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
+> **Status: beta** (latest pre-release
+> [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1)).
+> Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
 > passed the [GPU validation suite](docs/gpu-validation.md) with vLLM: on one NVIDIA L4 (time-sliced), on
-> one NVIDIA RTX PRO 6000 split into MIG slices, and on a two-node cluster with one L4 per node. Larger
-> clusters, A100/H100 MIG and other GPUs are not validated yet. See [known limitations](docs/limitations.md).
+> one NVIDIA RTX PRO 6000 split into MIG slices, and on a two-node cluster with one L4 per node. It has
+> not had an independent security review, and larger clusters, A100/H100 MIG and other GPUs are not
+> validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
 
 ## The five checks
 
@@ -93,7 +94,7 @@ To see it work first, on a laptop with no GPU: `make demo`, then follow
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
 RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md) (the
-newest pre-release is [`v0.1.0-alpha.14`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-alpha.14);
+newest pre-release is [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1);
 its images and `amphora-audit` binaries are signed and come with SBOMs and build provenance), then deploy a model:
 
 ```yaml
