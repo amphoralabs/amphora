@@ -67,11 +67,23 @@ func podOf(app string) string {
 	return out
 }
 
+// gatedSince returns the namespace's gated-since stamp, or "".
+func gatedSince() string {
+	out, err := kubectlTry(verbGet, "namespace", gatedNS, "-o",
+		`jsonpath={.metadata.annotations.amphora\.amphora\.sh/gated-since}`)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
 var _ = Describe("pod gate for model servers Amphora does not run", Ordered, func() {
 	BeforeAll(func() {
 		kubectl("create", "namespace", gatedNS)
 		kubectl("annotate", "namespace", gatedNS, regionAnnot+"=eu-west-1")
 		kubectl("label", "namespace", gatedNS, "amphora.amphora.sh/gate=enforce")
+		// As the install guide says: servers go in once the namespace is stamped.
+		Eventually(func() string { return gatedSince() }, time.Minute, time.Second).ShouldNot(BeEmpty())
 	})
 
 	AfterAll(func() {
@@ -94,6 +106,14 @@ var _ = Describe("pod gate for model servers Amphora does not run", Ordered, fun
 			".nodeSelectorTerms[0].matchExpressions[0].values[0]}")).To(Equal("eu-west-1"))
 		Eventually(func() string { return gatedPodField(pod, "{.status.phase}") }, 2*time.Minute, 2*time.Second).
 			Should(Equal("Running"))
+	})
+
+	It("stamps the namespace with the time from which its pods went through the gate", func() {
+		since, err := time.Parse(time.RFC3339, gatedSince())
+		Expect(err).NotTo(HaveOccurred())
+		created, err := time.Parse(time.RFC3339, gatedPodField(podOf("in-region"), "{.metadata.creationTimestamp}"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.Before(since)).To(BeFalse(), "the admitted pod (%s) predates the stamp (%s)", created, since)
 	})
 
 	It("blocks outbound connections of every pod in the namespace with the shipped policy", func() {

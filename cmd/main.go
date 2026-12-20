@@ -275,28 +275,10 @@ func main() {
 			setupLog.Error(err, "unable to create webhooks")
 			os.Exit(1)
 		}
-		// Pods the manager creates are checked by the controller; the pod
-		// gate exempts exactly the manager's own identity.
-		self, err := selfUsername(context.Background(), mgr.GetConfig())
-		if err != nil {
-			setupLog.Error(err, "looking up the manager's own identity for the pod gate")
+		if err = setupPodGate(mgr, imageVerifier, modelVerify, rec); err != nil {
+			setupLog.Error(err, "unable to set up the pod gate")
 			os.Exit(1)
 		}
-		gate := &amphorawebhook.PodGate{
-			Reader:        mgr.GetClient(),
-			ImageVerifier: imageVerifier,
-			ExemptUser:    self,
-			ModelVerify:   modelVerify,
-		}
-		if rec != nil {
-			gate.Audit = rec
-		}
-		if err = amphorawebhook.SetupPodGateWithManager(mgr, gate); err != nil {
-			setupLog.Error(err, "unable to create the pod gate webhooks")
-			os.Exit(1)
-		}
-		setupLog.Info("pod gate ready for namespaces labelled "+amphorawebhook.GateLabel+"="+
-			amphorawebhook.GateEnforce, "exempt", self)
 		// Not Ready until the webhook server is actually listening. With
 		// failurePolicy Fail, a pod that is Ready but not yet serving the
 		// webhook makes every create/update fail for the duration of a rollout.
@@ -607,4 +589,35 @@ func (l *checkerList) open(caFile string) (map[string]controller.Checker, error)
 		setupLog.Info("eval-gate checker registered", "name", name, "url", (*l)[name])
 	}
 	return out, nil
+}
+
+// setupPodGate registers the pod gate's webhooks and, with them, the
+// controller that stamps enforced namespaces. Pods the manager creates are
+// checked by the controller; the gate exempts exactly the manager's own
+// identity.
+func setupPodGate(mgr ctrl.Manager, imageVerifier controller.ImageVerifier,
+	modelVerify *controller.ModelVerifyConfig, rec *audit.Recorder) error {
+	self, err := selfUsername(context.Background(), mgr.GetConfig())
+	if err != nil {
+		return fmt.Errorf("looking up the manager's own identity: %w", err)
+	}
+	gate := &amphorawebhook.PodGate{
+		Reader:        mgr.GetClient(),
+		ImageVerifier: imageVerifier,
+		ExemptUser:    self,
+		ModelVerify:   modelVerify,
+	}
+	if rec != nil {
+		gate.Audit = rec
+	}
+	if err := amphorawebhook.SetupPodGateWithManager(mgr, gate); err != nil {
+		return fmt.Errorf("the pod gate webhooks: %w", err)
+	}
+	setupLog.Info("pod gate ready for namespaces labelled "+amphorawebhook.GateLabel+"="+
+		amphorawebhook.GateEnforce, "exempt", self)
+	// Only where the gate runs: the stamp says every later pod went through it.
+	if err := (&controller.GatedNamespaceReconciler{Client: mgr.GetClient()}).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("the gated namespace controller: %w", err)
+	}
+	return nil
 }
