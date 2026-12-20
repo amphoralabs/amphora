@@ -275,7 +275,12 @@ kubectl label namespace "$NS" amphora.amphora.sh/gate=enforce
 kubectl annotate namespace "$NS" amphora.amphora.sh/allowed-regions=eu-west-1       # optional
 kubectl annotate namespace "$NS" amphora.amphora.sh/require-model-files=true        # optional
 kubectl apply -n "$NS" -f config/networkpolicy/gated-namespace-egress.yaml
+# Wait until the manager has stamped the namespace before creating servers in it.
+until kubectl get namespace "$NS" -o jsonpath='{.metadata.annotations.amphora\.amphora\.sh/gated-since}' | grep -q .; do sleep 1; done
 ```
+
+Pods created before that stamp (`amphora.amphora.sh/gated-since`), including ones running when the
+namespace was labelled, may not have been checked: re-create them.
 
 Pin and sign every image of the server, and declare its model files with annotations on the pod
 template (not on the Deployment itself); paths are relative to the volume's root:

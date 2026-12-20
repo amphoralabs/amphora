@@ -275,6 +275,12 @@ to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Ampho
 (a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks. Pods are checked when
 they are created (and images again when they change), so pods already running when a namespace is
 labelled are not checked until they are re-created. Setting it up: [install](install.md).
+- **Since when:** the manager stamps each labelled namespace with the annotation
+  `amphora.amphora.sh/gated-since` (the time it first saw the label, rounded up to the next second) and
+  removes it when the label goes. The webhooks fail closed, so every pod created at or after that time
+  went through the gate (or was created by the manager); a pod's creation time is set by the API
+  server. Do not edit the annotation: only cluster administrators can, as with the label. A namespace
+  whose label is removed and added again between two of the manager's reads keeps its old stamp.
 - **Images:** with `--image-signing-public-key`, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
   by the key. A passing image is not re-checked for 10 minutes.
