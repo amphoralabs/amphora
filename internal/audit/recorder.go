@@ -43,9 +43,10 @@ const DefaultFlushTimeout = 30 * time.Second
 
 // How often the manager and the proxy write their queued entries (the
 // interval each passes to Run). Promotions do not wait for it: the controller
-// writes them at once (Flush).
+// writes them at once (Flush). Both leave about 3s of a 5s budget for the write
+// itself (make bench-audit measures it); an empty flush writes nothing.
 const (
-	ManagerFlushInterval = 5 * time.Second
+	ManagerFlushInterval = 2 * time.Second
 	ProxyFlushInterval   = 2 * time.Second
 )
 
