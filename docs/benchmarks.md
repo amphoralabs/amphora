@@ -68,8 +68,8 @@ One 10-minute run (`make bench-audit AUDIT_BENCH_DURATION=10m`), both components
 | Controller decisions | 2999 | 100% | 0.81s | 1.81s | 1.82s |
 | Proxy access entries | 119998 | 100% | 0.97s | 1.96s | 2.01s |
 
-⚠️ This is a local MinIO on a shared development machine, where a write takes about 15ms; a bucket on a
-real S3 service takes longer, and its slowest writes much longer. Waiting for the next write takes up to 2s,
+⚠️ This is a local MinIO on a shared development machine, where a write took at most 16ms (the promotions,
+which are written at once); a bucket on a real S3 service takes longer, and its slowest writes much longer. Waiting for the next write takes up to 2s,
 which leaves about 3s of the 5s for the write itself. It measures the time to the store in normal
 operation: while the store cannot be written, entries wait (see [audit](audit.md) for what is refused
 meanwhile), and entries not yet written when a process stops abruptly are lost; the record shows such a

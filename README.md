@@ -144,7 +144,7 @@ release in progress.
   the versions used.
 - [Benchmarks](docs/benchmarks.md): the latency the proxy adds (well under a millisecond at p99 in
   local measurements), the controller's reconcile time (p99 at most 150ms in a soak on kind) and how long
-  audit entries take to reach the bucket (all within 2.1s against a local MinIO).
+  audit entries take to reach the bucket (at most 2.01s against a local MinIO).
 
 ## Development
 
