@@ -24,9 +24,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const (
@@ -277,6 +279,50 @@ func TestFailedWriteIsRetriedByteForByte(t *testing.T) {
 	cr := verifyOne(t, store.inner, pub)
 	if len(cr.Problems) > 0 || cr.Entries != 4 || !cr.Stopped {
 		t.Fatalf("report = %+v, want 4 intact entries, stopped", cr)
+	}
+}
+
+// OnWritten reports exactly the entries a stored segment holds, once, and
+// nothing for a write that failed.
+func TestOnWrittenReportsStoredEntries(t *testing.T) {
+	priv, _ := newKey(t)
+	store := &flakyStore{inner: DirStore{Root: t.TempDir()}, failing: true}
+	var mu sync.Mutex
+	var seqs []uint64
+	r, err := NewRecorder(Config{Chain: testChain, Key: priv, Store: store, MaxSegmentEntries: 2,
+		OnWritten: func(entries []Entry, _ time.Time) {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, e := range entries {
+				seqs = append(seqs, e.Seq)
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := r.Record(Event{Kind: kindAccess, Decision: decAllow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Flush(context.Background()); err == nil {
+		t.Fatal("Flush succeeded against a failing store")
+	}
+	mu.Lock()
+	if len(seqs) != 0 {
+		t.Fatalf("entries %v reported for a failed write", seqs)
+	}
+	mu.Unlock()
+	store.mu.Lock()
+	store.failing = false
+	store.mu.Unlock()
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []uint64{0, 1, 2, 3}; !slices.Equal(seqs, want) {
+		t.Fatalf("reported entries %v, want %v (chain start, two entries, chain stop)", seqs, want)
 	}
 }
 

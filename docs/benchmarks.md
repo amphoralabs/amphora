@@ -50,3 +50,27 @@ signature checks, canary prompts or external checker: those run inside a reconci
 registry, the model server and the checker (up to their own timeouts), so with them on a reconcile takes
 as long as they do. The number measures the controller's own work: placement, creating pods, the health
 probe, releases and status updates.
+
+## Audit write delay
+
+Entries in the audit record should be stored within **5s, for 99.99% of them**. `make bench-audit` measures
+how long entries take to reach an Object Lock bucket: the real recorder writes to a throwaway MinIO server
+(Object Lock, compliance mode) in Docker, with the manager's and the proxy's write intervals. A manager
+records a decision every 200ms and writes a promotion at once every 5s, as the controller does; a proxy
+records an access entry every 5ms. It writes, per kind of entry, the share stored within 5s and the delay
+percentiles to `bin/audit-write-report.tsv`.
+
+One 10-minute run (`make bench-audit AUDIT_BENCH_DURATION=10m`), both components writing every 2s:
+
+| Entries | Count | Within 5s | p50 | p99 | Slowest |
+|---|---|---|---|---|---|
+| Promotions (written at once) | 120 | 100% | 10ms | 16ms | 16ms |
+| Controller decisions | 2999 | 100% | 0.81s | 1.81s | 1.82s |
+| Proxy access entries | 119998 | 100% | 0.97s | 1.96s | 2.01s |
+
+⚠️ This is a local MinIO on a shared development machine, where a write took at most 16ms (the promotions,
+which are written at once); a bucket on a real S3 service takes longer, and its slowest writes much longer. Waiting for the next write takes up to 2s,
+which leaves about 3s of the 5s for the write itself. It measures the time to the store in normal
+operation: while the store cannot be written, entries wait (see [audit](audit.md) for what is refused
+meanwhile), and entries not yet written when a process stops abruptly are lost; the record shows such a
+chain as ended without its final entry.

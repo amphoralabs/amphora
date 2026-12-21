@@ -512,9 +512,6 @@ func selfUsername(ctx context.Context, cfg *rest.Config) (string, error) {
 	return review.Status.UserInfo.Username, nil
 }
 
-// auditFlushInterval is how often queued audit entries are written.
-const auditFlushInterval = 5 * time.Second
-
 // auditRunnable writes the audit record in the background for as long as the
 // manager runs, then ends the chain cleanly. It runs on every replica, not
 // only the leader, so each process's chain is complete.
@@ -522,7 +519,7 @@ type auditRunnable struct{ rec *audit.Recorder }
 
 func (a auditRunnable) Start(ctx context.Context) error {
 	log := ctrl.Log.WithName("audit")
-	a.rec.Run(ctx, auditFlushInterval, func(err error) { log.Error(err, "writing the audit record") })
+	a.rec.Run(ctx, audit.ManagerFlushInterval, func(err error) { log.Error(err, "writing the audit record") })
 	closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := a.rec.Close(closeCtx); err != nil {

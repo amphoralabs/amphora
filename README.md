@@ -143,7 +143,8 @@ release in progress.
 - [Validation on a real GPU](docs/gpu-validation.md): what has run on GPU hardware, the results and
   the versions used.
 - [Benchmarks](docs/benchmarks.md): the latency the proxy adds (well under a millisecond at p99 in
-  local measurements) and the controller's reconcile time (p99 at most 150ms in a soak on kind).
+  local measurements), the controller's reconcile time (p99 at most 150ms in a soak on kind) and how long
+  audit entries take to reach the bucket (at most 2.01s against a local MinIO).
 
 ## Development
 

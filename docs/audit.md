@@ -32,7 +32,7 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
   that stops answering counts as unavailable: confirming a promotion gives up after 10s, even while a
   background write is still waiting, and background writes give up after 30s. Models
   already serving keep serving, and decisions that stop traffic (rollback, eviction, rejection)
-  never wait for the store.
+  never wait for the store. The controller's other entries, and the pod gate's below, are written every 2s.
 - **Pod gate:** every pod admission decision in an enforced namespace, and each run of a gated pod's
   model file check. Kubernetes retries what was refused (a ReplicaSet creates the pod again with a
   back-off, the kubelet re-runs a failed check), and every attempt is an entry, so one refused change

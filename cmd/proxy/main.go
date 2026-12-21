@@ -168,7 +168,7 @@ func main() {
 		accessRecorder = auditRec
 		go func() {
 			defer close(auditDone)
-			auditRec.Run(auditCtx, auditFlushInterval, func(err error) {
+			auditRec.Run(auditCtx, audit.ProxyFlushInterval, func(err error) {
 				logger.Error("writing the audit record", "error", err)
 			})
 		}()
@@ -283,9 +283,6 @@ func main() {
 		}
 	}
 }
-
-// auditFlushInterval is how often queued audit entries are written.
-const auditFlushInterval = 2 * time.Second
 
 // serveTLS configures srv for TLS, and warns when callers are not
 // authenticated (no client CA and no bearer tokens).
