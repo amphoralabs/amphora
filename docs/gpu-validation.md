@@ -64,7 +64,7 @@ Single runs on the machine above, in seconds. They describe this setup, not a be
 | Release: new version created, checked and switched to | 51 s |
 | Node back in its allowed region to `Serving` | 50 s |
 
-The latency the proxy adds is measured separately: see [proxy overhead](benchmarks.md).
+The latency the proxy adds is measured separately: see [proxy overhead](benchmarks.md#proxy-overhead).
 
 ## Sample audit report
 
