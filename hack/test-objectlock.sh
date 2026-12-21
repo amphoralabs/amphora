@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the audit record's Object Lock tests against a real, throwaway MinIO
 # server in Docker. The container is removed afterwards, whatever the result.
+# Arguments, when given, replace the default `go test` arguments.
 set -euo pipefail
 
 image="${MINIO_IMAGE:?MINIO_IMAGE must name the MinIO server image}"
@@ -29,8 +30,12 @@ curl -fsS "http://${endpoint}/minio/health/ready" >/dev/null || {
   exit 1
 }
 
+args=("$@")
+if [ ${#args[@]} -eq 0 ]; then
+  args=(./internal/audit/ ./cmd/amphora-audit/ -run ObjectLock -count=1 -v)
+fi
 AMPHORA_TEST_S3_ENDPOINT="$endpoint" \
 AMPHORA_TEST_S3_ACCESS_KEY="$user" \
 AMPHORA_TEST_S3_SECRET_KEY="$pass" \
 AMPHORA_TEST_S3_REQUIRED=1 \
-  go test ./internal/audit/ ./cmd/amphora-audit/ -run 'ObjectLock' -count=1 -v
+  go test "${args[@]}"

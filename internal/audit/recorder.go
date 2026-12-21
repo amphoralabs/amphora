@@ -41,6 +41,14 @@ const defaultMaxPending = 100000
 // DefaultFlushTimeout is Config.FlushTimeout when unset.
 const DefaultFlushTimeout = 30 * time.Second
 
+// How often the manager and the proxy write their queued entries (the
+// interval each passes to Run). Promotions do not wait for it: the controller
+// writes them at once (Flush).
+const (
+	ManagerFlushInterval = 5 * time.Second
+	ProxyFlushInterval   = 2 * time.Second
+)
+
 var chainIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$`)
 
 // Config configures a Recorder.
@@ -63,6 +71,9 @@ type Config struct {
 	FlushTimeout time.Duration
 	// Now returns the current time (default time.Now).
 	Now func() time.Time
+	// OnWritten, when set, is called after each segment is stored, with its
+	// entries and the time the store accepted it. It must return quickly.
+	OnWritten func(entries []Entry, at time.Time)
 }
 
 // Recorder appends entries to one chain and seals them into signed segments.
@@ -91,7 +102,7 @@ type Recorder struct {
 type sealed struct {
 	name    string
 	data    []byte
-	entries int
+	entries []Entry
 }
 
 // NewRecorder starts a chain and records its KindChainStart entry.
@@ -211,9 +222,12 @@ func (r *Recorder) Flush(ctx context.Context) error {
 			return fmt.Errorf("writing audit segment %s: %w", r.retry.name, err)
 		}
 		r.mu.Lock()
-		r.pending = r.pending[r.retry.entries:]
+		r.pending = r.pending[len(r.retry.entries):]
 		r.segIndex++
 		r.mu.Unlock()
+		if r.cfg.OnWritten != nil {
+			r.cfg.OnWritten(r.retry.entries, r.cfg.Now())
+		}
 		r.retry = nil
 	}
 }
@@ -243,7 +257,7 @@ func (r *Recorder) seal() (*sealed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encoding audit segment: %w", err)
 	}
-	return &sealed{name: SegmentName(r.cfg.Chain, index), data: data, entries: n}, nil
+	return &sealed{name: SegmentName(r.cfg.Chain, index), data: data, entries: entries}, nil
 }
 
 // Run flushes every interval until ctx is done, each flush bounded by

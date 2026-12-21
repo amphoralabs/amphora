@@ -253,6 +253,15 @@ run: manifests generate fmt vet ## Run a controller from your host (webhooks off
 run-proxy: fmt vet ## Run the proxy from your host.
 	go run ./cmd/proxy
 
+# How long audit entries take to reach an Object Lock bucket (a throwaway MinIO in Docker) with the
+# manager's and the proxy's write intervals, against the 99.99% within 5s target; report in
+# bin/audit-write-report.tsv. AUDIT_BENCH_DURATION sets the length (default 2m).
+AUDIT_BENCH_DURATION ?= 2m
+.PHONY: bench-audit
+bench-audit: ## Measure audit write delay to an Object Lock bucket (needs Docker).
+	AMPHORA_AUDIT_BENCH=1 AMPHORA_AUDIT_BENCH_DURATION=$(AUDIT_BENCH_DURATION) MINIO_IMAGE=$(MINIO_IMAGE) \
+		hack/test-objectlock.sh ./internal/audit/ -run '^TestObjectLockWriteDelay$$' -count=1 -v -timeout 2h
+
 .PHONY: bench-proxy
 bench-proxy: ## Measure warm-path proxy overhead against the p99 < 15ms target (real TCP + TLS on loopback).
 	go test ./internal/proxy/ -run '^$$' -bench WarmPath -benchtime 20000x -cpu 4,16
