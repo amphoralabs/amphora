@@ -10,12 +10,12 @@
     "manager": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The manager (controller, scheduler and admission webhooks).",
+      "description": "The manager: controller, scheduler and admission webhooks.",
       "properties": {
         "image": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Image of the manager (controller, scheduler and admission webhooks).",
+          "description": "Image of the manager.",
           "properties": {
             "repository": {
               "type": "string",
@@ -31,12 +31,12 @@
         "replicas": {
           "type": "integer",
           "minimum": 1,
-          "description": "Replicas of the manager (controller, scheduler and admission webhooks)."
+          "description": "Replicas of the manager."
         },
         "resources": {
           "type": "object",
           "additionalProperties": false,
-          "description": "CPU and memory of the manager (controller, scheduler and admission webhooks) container (Kubernetes resource requirements).",
+          "description": "CPU and memory of the manager container (Kubernetes resource requirements).",
           "properties": {
             "limits": {
               "type": "object",
@@ -63,14 +63,14 @@
           "items": {
             "type": "string"
           },
-          "description": "Arguments added after the manager (controller, scheduler and admission webhooks)'s own."
+          "description": "Arguments added after the manager's own."
         }
       }
     },
     "proxy": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The proxy.",
+      "description": "The proxy: routes and checks every request to the models.",
       "properties": {
         "image": {
           "type": "object",

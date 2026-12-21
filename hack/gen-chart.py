@@ -90,20 +90,20 @@ def image_schema(what):
     }
 
 
-def workload_schema(what):
+def workload_schema(name, what):
     quantities = {"type": "object", "additionalProperties": {"type": ["string", "number"]}}
     return {
-        "type": "object", "additionalProperties": False, "description": f"The {what}.",
+        "type": "object", "additionalProperties": False, "description": f"The {name}: {what}.",
         "properties": {
-            "image": image_schema(what),
-            "replicas": {"type": "integer", "minimum": 1, "description": f"Replicas of the {what}."},
+            "image": image_schema(name),
+            "replicas": {"type": "integer", "minimum": 1, "description": f"Replicas of the {name}."},
             "resources": {
                 "type": "object", "additionalProperties": False,
-                "description": f"CPU and memory of the {what} container (Kubernetes resource requirements).",
+                "description": f"CPU and memory of the {name} container (Kubernetes resource requirements).",
                 "properties": {"limits": quantities, "requests": quantities},
             },
             "extraArgs": {"type": "array", "items": {"type": "string"},
-                          "description": f"Arguments added after the {what}'s own."},
+                          "description": f"Arguments added after the {name}'s own."},
         },
     }
 
@@ -116,8 +116,8 @@ def schema():
         "properties": {
             # Helm passes global values to every chart, including this one when it is a subchart.
             "global": {"type": "object"},
-            "manager": workload_schema("manager (controller, scheduler and admission webhooks)"),
-            "proxy": workload_schema("proxy"),
+            "manager": workload_schema("manager", "controller, scheduler and admission webhooks"),
+            "proxy": workload_schema("proxy", "routes and checks every request to the models"),
             "podTLS": {
                 "type": "object", "additionalProperties": False,
                 "description": "The TLS sidecar the manager adds to model pods.",
