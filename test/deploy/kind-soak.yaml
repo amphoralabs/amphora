@@ -1,0 +1,10 @@
+# The soak's cluster (make test-soak): two nodes. The test model is SingleTenant
+# and takes a whole node, so the second node holds the soak's extra deployments
+# and pause pool. kind taints the control-plane node when there are workers, so
+# ordinary pods run on the worker; model and pool pods are bound to a node by
+# the controller (nodeName) and ignore the taint.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker

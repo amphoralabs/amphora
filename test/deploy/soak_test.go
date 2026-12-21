@@ -33,7 +33,8 @@ import (
 // the suite: requests through the proxy every 200ms for that long, with a
 // release of the model every DEPLOY_SOAK_RELEASE_EVERY (default 15m). It
 // checks that no request failed, that the manager and proxy pods were not
-// restarted, and that their memory did not keep growing.
+// restarted, and that their memory did not keep growing. The load (soakload_test.go)
+// is released with the model, and the leader's reconcile times are reported.
 var soakFor = os.Getenv("DEPLOY_SOAK")
 
 const (
@@ -147,6 +148,10 @@ func soak() {
 
 	restartsBefore := systemRestarts()
 	Expect(restartsBefore).NotTo(BeEmpty())
+	leader := leaderPod()
+	reconcilesBefore := readReconcileTimes(leader)
+	startLoad()
+	DeferCleanup(stopLoad)
 
 	By(fmt.Sprintf("requests through the proxy every 200ms for %s, a release every %s", total, releaseEvery))
 	stopTraffic := startTraffic("soak-traffic")
@@ -164,6 +169,10 @@ func soak() {
 			took := releaseModel(len(releases) + 1)
 			releases = append(releases, took)
 			_, _ = fmt.Fprintf(GinkgoWriter, "release %d served after %s\n", len(releases), took.Round(time.Second))
+			loadStart := time.Now()
+			releaseLoad(len(releases))
+			_, _ = fmt.Fprintf(GinkgoWriter, "release %d of the %d load models served after %s\n",
+				len(releases), loadModels, time.Since(loadStart).Round(time.Second))
 			nextRelease = time.Now().Add(releaseEvery)
 		}
 		time.Sleep(soakSampleEvery)
@@ -172,6 +181,13 @@ func soak() {
 	By("every request succeeded")
 	codes, failed := stopTraffic()
 	writeSoakReport(samples, releases, len(codes), failed)
+	if now := leaderPod(); now == leader {
+		writeReconcileReport(reconcilesBefore, readReconcileTimes(leader), fmt.Sprintf(
+			"reconcile time of the leader %s during a %s soak with %d releases of %d models and a pause pool of %d",
+			leader, total, len(releases), loadModels+1, loadPoolOf))
+	} else {
+		_, _ = fmt.Fprintf(GinkgoWriter, "reconcile time not reported: the leader changed from %s to %s\n", leader, now)
+	}
 	Expect(failed).To(BeEmpty(), "of %d requests during the soak, these status codes failed", len(codes))
 
 	By("the manager and proxy pods were not restarted or replaced")

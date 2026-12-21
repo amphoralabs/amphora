@@ -142,8 +142,8 @@ release in progress.
 - [Known limitations](docs/limitations.md): what Amphora does not do, or does only partly.
 - [Validation on a real GPU](docs/gpu-validation.md): what has run on GPU hardware, the results and
   the versions used.
-- [Proxy overhead](docs/benchmarks.md): the latency the proxy adds (well under a millisecond at p99 in
-  local measurements).
+- [Benchmarks](docs/benchmarks.md): the latency the proxy adds (well under a millisecond at p99 in
+  local measurements) and the controller's reconcile time (p99 at most 150ms in a soak on kind).
 
 ## Development
 
@@ -156,7 +156,7 @@ make lint             # golangci-lint (the version CI uses)
 make shellcheck       # every shell script
 make test-deploy      # installs the shipped manifests with a real cert-manager
 make test-upgrade     # installs the latest release, then upgrades it to this checkout while requests flow
-make test-soak        # the install test plus SOAK_DURATION (default 1h) of steady traffic and repeated releases; CI runs it weekly
+make test-soak        # the install test plus SOAK_DURATION (default 1h) of steady traffic and repeated releases of 21 models; reports reconcile times; CI runs it weekly
 make test-gateway     # installs gateway mode with a real cert-manager and Istio, or agentgateway with GATEWAY=agentgateway, and sends requests through it
 make test-objectlock  # audit store tests against a throwaway MinIO server
 make chart-check      # the Helm chart (charts/amphora) is current and installs what config/samples/podtls does

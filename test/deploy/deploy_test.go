@@ -321,6 +321,22 @@ func modelEventReasons() string {
 	return out
 }
 
+// prepareTenant creates namespace ns with the serving certificate and ingress
+// policy that config/podtls/tenant gives every tenant namespace.
+func prepareTenant(ns string) {
+	GinkgoHelper()
+	kubectl("create", "namespace", ns)
+	for _, f := range []string{"serving-certificate.yaml", "model-pod-ingress-tls.yaml"} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot, "config", "podtls", "tenant", f)) // #nosec G304 -- in-repo path
+		Expect(err).NotTo(HaveOccurred())
+		cmd := exec.Command("kubectl", "apply", "-n", ns, "-f", "-")
+		cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(raw), "NAMESPACE", ns))
+		out, err := cmd.CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(out))
+	}
+	kubectl("wait", "--for=condition=Ready", "certificate/amphora-model-tls", "-n", ns, "--timeout=120s")
+}
+
 // bash runs script with errexit and pipefail, failing the spec on error.
 func bash(script string) string {
 	GinkgoHelper()
@@ -459,16 +475,7 @@ spec: {image: x, tenancyClass: SingleTenant}
 		Expect(applyStdin(runtimeClass)).To(Succeed())
 
 		By("preparing a tenant namespace exactly as the shipped manifests describe")
-		kubectl("create", "namespace", tenantNS)
-		for _, f := range []string{"serving-certificate.yaml", "model-pod-ingress-tls.yaml"} {
-			raw, err := os.ReadFile(filepath.Join(repoRoot, "config", "podtls", "tenant", f)) // #nosec G304 -- in-repo path
-			Expect(err).NotTo(HaveOccurred())
-			cmd := exec.Command("kubectl", "apply", "-n", tenantNS, "-f", "-")
-			cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(raw), "NAMESPACE", tenantNS))
-			out, err := cmd.CombinedOutput()
-			Expect(err).NotTo(HaveOccurred(), string(out))
-		}
-		kubectl("wait", "--for=condition=Ready", "certificate/amphora-model-tls", "-n", tenantNS, "--timeout=120s")
+		prepareTenant(tenantNS)
 
 		By("a ModelDeployment becomes Serving over https")
 		apiVersion := "v1beta1"

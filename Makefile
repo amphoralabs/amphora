@@ -149,11 +149,14 @@ test-e2e: kind kustomize
 DEPLOY_CLUSTER ?= amphora-deploy
 DEPLOY_KUBECONFIG ?= $(LOCALBIN)/deploy-kubeconfig
 DEPLOY_TIMEOUT ?= 30m
+# DEPLOY_KIND_CONFIG, when set, is the kind cluster config (default: one node).
+DEPLOY_KIND_CONFIG ?=
 
 .PHONY: test-deploy
 test-deploy: kind kustomize $(if $(filter helm,$(INSTALL)),helm)
 	$(KIND) delete cluster --name $(DEPLOY_CLUSTER) || true
-	$(KIND) create cluster --name $(DEPLOY_CLUSTER) --kubeconfig $(DEPLOY_KUBECONFIG) --wait 120s
+	$(KIND) create cluster --name $(DEPLOY_CLUSTER) --kubeconfig $(DEPLOY_KUBECONFIG) --wait 120s \
+		$(if $(DEPLOY_KIND_CONFIG),--config $(DEPLOY_KIND_CONFIG))
 	rc=0; \
 	KUBECONFIG=$(DEPLOY_KUBECONFIG) DEPLOY_KIND_CLUSTER=$(DEPLOY_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
 		DEPLOY_INSTALL=$(INSTALL) HELM=$(HELM) DEPLOY_UPGRADE_FROM=$(DEPLOY_UPGRADE_FROM) DEPLOY_SOAK=$(DEPLOY_SOAK) \
@@ -174,13 +177,15 @@ test-upgrade:
 # The install test with a soak added before the uninstall: requests through the proxy every 200ms for
 # SOAK_DURATION, with a release of the model every 15m. Fails on any failed request, a restarted
 # manager or proxy pod, or a manager or proxy container whose memory keeps growing (soaks of 30m
-# or more). Memory samples go to bin/soak-report.tsv.
+# or more). Memory samples go to bin/soak-report.tsv. Its cluster has a second node, which holds
+# 20 more deployments and a pause pool released with the model; the leader's reconcile times
+# during the soak go to bin/reconcile-report.tsv.
 SOAK_DURATION ?= 1h
 SOAK_TIMEOUT ?= 6h
 .PHONY: test-soak
 test-soak:
 	$(MAKE) test-deploy DEPLOY_CLUSTER=amphora-soak DEPLOY_KUBECONFIG=$(LOCALBIN)/soak-kubeconfig \
-		DEPLOY_SOAK=$(SOAK_DURATION) DEPLOY_TIMEOUT=$(SOAK_TIMEOUT)
+		DEPLOY_SOAK=$(SOAK_DURATION) DEPLOY_TIMEOUT=$(SOAK_TIMEOUT) DEPLOY_KIND_CONFIG=test/deploy/kind-soak.yaml
 
 # Installs gateway mode from the manifests that ship in config/ (config/samples/gateway and
 # config/gateway/$(GATEWAY)) onto a throwaway kind cluster with a real cert-manager and an inference
