@@ -282,7 +282,7 @@ kustomize-check: kustomize ## Fail if the deployable config (config/default) doe
 
 CHART_APP_VERSION = $(shell sed -n 's/^appVersion: *//p' charts/amphora/Chart.yaml)
 .PHONY: chart
-chart: kustomize ## Regenerate the Helm chart (charts/amphora) from config/samples/podtls.
+chart: kustomize ## Regenerate the Helm chart (charts/amphora, values schema included) from config/samples/podtls.
 	$(KUSTOMIZE) build config/samples/podtls | python3 hack/gen-chart.py
 
 .PHONY: chart-check
@@ -290,9 +290,14 @@ chart-check: kustomize helm ## Fail if the Helm chart is out of date, does not l
 	@set -e; d=$(LOCALBIN)/chart-check; mkdir -p "$$d"; \
 	$(KUSTOMIZE) build config/samples/podtls > "$$d/kustomize.yaml"; \
 	python3 hack/gen-chart.py "$$d" < "$$d/kustomize.yaml"; \
-	diff -r charts/amphora/templates "$$d/templates" && diff charts/amphora/values.yaml "$$d/values.yaml" || \
+	diff -r charts/amphora/templates "$$d/templates" && diff charts/amphora/values.yaml "$$d/values.yaml" && \
+		diff charts/amphora/values.schema.json "$$d/values.schema.json" || \
 		{ echo "charts/amphora is out of date: run make chart"; exit 1; }; \
 	$(HELM) lint --strict charts/amphora; \
+	for bad in manager.replica=3 manager.replicas=two proxy.image.repository=; do \
+		if $(HELM) template amphora charts/amphora --set "$$bad" >/dev/null 2>&1; then \
+			echo "the values schema accepts --set $$bad"; exit 1; fi; \
+	done; \
 	$(HELM) template amphora charts/amphora -n amphora-system > "$$d/default.yaml"; \
 	$(HELM) template amphora charts/amphora -n other-ns \
 		--set manager.image.repository=registry.example/manager,manager.image.tag=t1,manager.replicas=3 \

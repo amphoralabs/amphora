@@ -2,13 +2,15 @@
 """Generate the Helm chart's templates and default values from config/samples/podtls.
 
 Reads the rendered overlay (`kustomize build config/samples/podtls`) on stdin and writes
-charts/amphora/templates/*.yaml and charts/amphora/values.yaml, so the chart installs exactly
+charts/amphora/templates/*.yaml, charts/amphora/values.yaml and the JSON Schema Helm checks the
+values against (charts/amphora/values.schema.json), so the chart installs exactly
 what the kustomize install does. Only these are made configurable: the release namespace
 (instead of amphora-system), the three images, the replicas, resources and extra arguments of
 the manager and the proxy. CRDs carry helm.sh/resource-policy: keep, so `helm uninstall`
 never deletes the custom resources of every tenant. Run with `make chart`; `make chart-check`
 fails when the committed chart is out of date.
 """
+import json
 import os
 import re
 import sys
@@ -77,6 +79,54 @@ def render(doc):
     return text
 
 
+def image_schema(what):
+    return {
+        "type": "object", "additionalProperties": False, "description": f"Image of the {what}.",
+        "properties": {
+            "repository": {"type": "string", "minLength": 1, "description": "Image repository."},
+            "tag": {"type": "string",
+                    "description": "Image tag; empty means the chart's appVersion (the release it was published with)."},
+        },
+    }
+
+
+def workload_schema(what):
+    quantities = {"type": "object", "additionalProperties": {"type": ["string", "number"]}}
+    return {
+        "type": "object", "additionalProperties": False, "description": f"The {what}.",
+        "properties": {
+            "image": image_schema(what),
+            "replicas": {"type": "integer", "minimum": 1, "description": f"Replicas of the {what}."},
+            "resources": {
+                "type": "object", "additionalProperties": False,
+                "description": f"CPU and memory of the {what} container (Kubernetes resource requirements).",
+                "properties": {"limits": quantities, "requests": quantities},
+            },
+            "extraArgs": {"type": "array", "items": {"type": "string"},
+                          "description": f"Arguments added after the {what}'s own."},
+        },
+    }
+
+
+def schema():
+    return {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$comment": HEADER.strip("# \n"),
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            # Helm passes global values to every chart, including this one when it is a subchart.
+            "global": {"type": "object"},
+            "manager": workload_schema("manager (controller, scheduler and admission webhooks)"),
+            "proxy": workload_schema("proxy"),
+            "podTLS": {
+                "type": "object", "additionalProperties": False,
+                "description": "The TLS sidecar the manager adds to model pods.",
+                "properties": {"sidecarImage": image_schema("TLS sidecar")},
+            },
+        },
+    }
+
+
 def main():
     docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
     values = {}
@@ -110,6 +160,8 @@ def main():
         f.write(HEADER)
         f.write("# An empty image tag means the chart's appVersion (the release it was published with).\n")
         f.write(yaml.safe_dump(values, sort_keys=False, default_flow_style=False))
+    with open(os.path.join(OUT, "values.schema.json"), "w") as f:
+        f.write(json.dumps(schema(), indent=2) + "\n")
 
 
 if __name__ == "__main__":

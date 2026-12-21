@@ -64,6 +64,10 @@ same chart.
 | `proxy.extraArgs` | `[]` | flags appended to the proxy's |
 | `podTLS.sidecarImage.repository` / `.tag` | `ghcr.io/amphoralabs/amphora-podtls` / `appVersion` | TLS sidecar image the manager adds to model pods |
 
+The chart carries a values schema (`values.schema.json`): `helm install`, `upgrade` and `template` refuse a
+value it does not have (a misspelled key, for example), a non-integer replica count and an empty image
+repository, before anything is applied.
+
 Everything else is fixed, as in the kustomize install: cluster-wide objects (resource definitions,
 cluster roles, webhooks, cert-manager issuers) have fixed names, so install the chart once per cluster.
 
