@@ -17,6 +17,10 @@
 source "$(dirname "$0")/lib.sh"
 
 K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
+# The k3s installer, from the commit of the v1.34.13+k3s1 tag, checked against this
+# hash before it runs. It installs whichever K3S_VERSION it is given.
+K3S_INSTALLER_COMMIT=b3bd2818fe9d5bee0f257143af6cf41337f21b7b
+K3S_INSTALLER_SHA256=40b487f0d8ef4f5d1bf422e7bb6228cc7789c40ecc66c5ab067d396bbee9816e
 GPU_OPERATOR_VERSION="${AMPHORA_GPU_OPERATOR_VERSION:-v26.7.3}"
 GPU_SHARES="${AMPHORA_GPU_SHARES:-4}"
 # Set to true when the image already has the NVIDIA driver (most GPU cloud images).
@@ -30,6 +34,26 @@ SYSTEM_NS=amphora-system
 
 # --- cluster ---------------------------------------------------------------
 
+# k3s_installer <file>: downloads the pinned k3s installer and checks its hash.
+k3s_installer() {
+  curl -fsSL -o "$1" "https://raw.githubusercontent.com/k3s-io/k3s/$K3S_INSTALLER_COMMIT/install.sh"
+  echo "$K3S_INSTALLER_SHA256  $1" | sha256sum -c - >/dev/null || die "the k3s installer does not match its pinned hash"
+}
+
+# install_helm: the helm release the Makefile pins, checked against its published checksum.
+install_helm() {
+  local v f d
+  v="$(sed -n 's/^HELM_VERSION ?= //p' "$REPO_ROOT/Makefile")"
+  f="helm-$v-linux-amd64.tar.gz"
+  d="$(mktemp -d)"
+  curl -fsSL -o "$d/$f" "https://get.helm.sh/$f"
+  curl -fsSL -o "$d/$f.sha256sum" "https://get.helm.sh/$f.sha256sum"
+  (cd "$d" && sha256sum -c "$f.sha256sum" >/dev/null) || die "helm $v does not match its published checksum"
+  tar -xzf "$d/$f" -C "$d"
+  sudo install -m 0755 "$d/linux-amd64/helm" /usr/local/bin/helm
+  rm -rf "$d"
+}
+
 mig_slices_ready() { local n; n="$(gpu_allocatable)"; [ "${n:-0}" -ge 2 ]; }
 
 cluster_gpu() {
@@ -37,7 +61,8 @@ cluster_gpu() {
     log "installing k3s $K3S_VERSION"
     # Embedded etcd: under the suite's write load the default SQLite datastore
     # failed a commit and stopped the k3s server in two of three L4 runs.
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="$K3S_VERSION" sh -s - --write-kubeconfig-mode 600 --cluster-init
+    k3s_installer "$STATE/k3s-install.sh"
+    INSTALL_K3S_VERSION="$K3S_VERSION" sh "$STATE/k3s-install.sh" --write-kubeconfig-mode 600 --cluster-init
   fi
   # shellcheck disable=SC2024 # root reads k3s's file; the user writes its own copy
   sudo cat /etc/rancher/k3s/k3s.yaml >"$KUBECONFIG"
@@ -49,7 +74,7 @@ cluster_gpu() {
   kubectl label node "$host" --overwrite "$ROLE_LABEL=first" >/dev/null
   if multinode; then join_agent; fi
 
-  command -v helm >/dev/null || curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  command -v helm >/dev/null || install_helm
   kubectl create namespace gpu-operator --dry-run=client -o yaml | kubectl apply -f -
   kubectl apply -n gpu-operator -f - <<EOF
 apiVersion: v1
@@ -121,8 +146,10 @@ join_agent() {
     log "joining $AGENT as a k3s agent"
     token="$(sudo cat /var/lib/rancher/k3s/server/node-token)"
     ip="$(hostname -I | awk '{print $1}')"
-    agent_ssh "curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION='$K3S_VERSION' K3S_URL='https://$ip:6443' \
-      K3S_TOKEN='$token' sh -s - agent" >/dev/null
+    k3s_installer "$STATE/k3s-install.sh"
+    agent_ssh "cat >/tmp/k3s-install.sh" <"$STATE/k3s-install.sh"
+    agent_ssh "INSTALL_K3S_VERSION='$K3S_VERSION' K3S_URL='https://$ip:6443' \
+      K3S_TOKEN='$token' sh /tmp/k3s-install.sh agent" >/dev/null
   fi
   node="$(agent_ssh hostname | tr '[:upper:]' '[:lower:]')"
   wait_for 300 kubectl get node "$node" || die "$AGENT did not join the cluster"

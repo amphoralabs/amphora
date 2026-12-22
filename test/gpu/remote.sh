@@ -9,11 +9,13 @@ rm -f suite.done
 
 if [ ! -x "$HOME/sdk/go/bin/go" ]; then
   v="$(sed -n 's/^go //p' go.mod)"
-  sum="$(curl -fsS 'https://go.dev/dl/?mode=json&include=all' | python3 -c "
-import json, sys
-for r in json.load(sys.stdin):
+  curl -fsS -o go-releases.json 'https://go.dev/dl/?mode=json&include=all'
+  sum="$(python3 -c "
+import json
+for r in json.load(open('go-releases.json')):
     for f in r['files']:
         if f['filename'] == 'go$v.linux-amd64.tar.gz': print(f['sha256'])")"
+  rm -f go-releases.json
   [ -n "$sum" ] || { echo "no checksum published for go$v"; exit 1; }
   curl -fsSLo go.tgz "https://go.dev/dl/go$v.linux-amd64.tar.gz"
   echo "$sum  go.tgz" | sha256sum -c -
