@@ -8,9 +8,11 @@ published Amphora release exactly as [the install guide](install.md) describes (
 pods), and builds a small stand-in model server that answers `2+2=` with `4`. The cluster pretends to
 have one 80 GB GPU in region `eu-west-1`; Kubernetes' `nvidia` runtime is mapped to the normal one.
 
-**You need:** Docker with about 4 GB of memory free, `kubectl`, `git`, `curl`, and Go (the version in
-`go.mod`, to fetch `kind` and `kustomize` into `bin/`; or set `KIND=` and `KUSTOMIZE=` to your own
-and run `hack/demo.sh up`). Network access, to pull images.
+**You need:** Docker with about 4 GB of memory free, `kubectl`, `git`, `curl` and `make`, and network
+access to pull images. No Go: `make demo` (or `hack/demo.sh up` without make) downloads `kind` into `bin/`
+and checks it against its published checksum; set `KIND=` to use your own.
+
+![The demo below, shortened](images/demo.gif)
 
 ```bash
 git clone https://github.com/amphoralabs/amphora && cd amphora
