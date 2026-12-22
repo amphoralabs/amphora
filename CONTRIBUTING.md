@@ -1,16 +1,19 @@
 # Contributing to Amphora
 
-Thanks for your interest in contributing. Amphora is early-stage; expect rapid
-iteration and breaking changes.
+Thanks for your interest in contributing. Amphora is in beta: expect changes between releases, with
+upgrade notes in each release's notes.
 
 ## Getting Started
 
-1. Fork and clone the repo.
-2. Toolchain requirements (once the operator scaffold lands): Go (matching `go.mod`), `operator-sdk`
-   or `kubebuilder`, Docker, and access to a Kubernetes cluster with an NVIDIA GPU node for
-   integration testing (a kind/minikube cluster is sufficient for non-GPU-path unit tests).
-3. Run `make test` and `make lint` before opening a PR (targets land with the initial operator
-   scaffold — see the project board for status).
+1. Fork and clone the repo. Issues labelled
+   [good first issue](https://github.com/amphoralabs/amphora/labels/good%20first%20issue) are small and
+   self-contained; questions go to [Discussions](https://github.com/amphoralabs/amphora/discussions).
+2. You need Go (the version in `go.mod`), Docker, `kubectl` and `make`. No GPU: the tests and the kind clusters
+   below use a stand-in model server. `make` downloads the other tools (kind, kustomize, golangci-lint,
+   envtest) into `bin/`.
+3. Run `make lint` and `make test` before opening a PR. For changes to the install path, webhooks,
+   manifests or pod behaviour, also run `make test-e2e` or `make test-deploy` (each creates its own kind
+   cluster). `make help` lists every target.
 
 ## Pull Requests
 
