@@ -94,8 +94,7 @@ record, which `amphora-audit` verifies and reports on independently of the compo
 
 ## Quick start
 
-To see it work first, on a laptop with no GPU: `make demo`, then follow
-[try it locally](docs/try-it-locally.md) (about 20 minutes).
+To see it work first, run the laptop demo shown at the top (about 20 minutes).
 
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
