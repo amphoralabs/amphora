@@ -208,12 +208,12 @@ test-gateway: kind kustomize $(if $(filter agentgateway,$(GATEWAY)),helm,istioct
 # A local Amphora to try out, no GPU needed: its own kind cluster, a published release, a
 # stand-in model server. Walk-through: docs/try-it-locally.md. DEMO_TAG picks the release.
 .PHONY: demo
-demo: kind kustomize ## Create a local demo cluster with Amphora installed (see docs/try-it-locally.md).
-	KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) hack/demo.sh up
+demo: ## Create a local demo cluster with Amphora installed (see docs/try-it-locally.md). No Go needed.
+	hack/demo.sh up
 
 .PHONY: demo-down
-demo-down: kind ## Delete the local demo cluster.
-	KIND=$(KIND) hack/demo.sh down
+demo-down: ## Delete the local demo cluster.
+	hack/demo.sh down
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter & yamllint

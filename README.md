@@ -15,6 +15,12 @@ verify and show to an auditor. When Amphora cannot decide, it says no: every che
 when several teams or customers share the GPUs, or when a regulator, customer or internal policy asks
 where models ran, who used them and what was released.
 
+![Amphora on a laptop: an unsafe spec refused, a model promoted only after passing its test, a bad release held back, and a model kept in its region](docs/images/demo.gif)
+
+See it yourself on a laptop with no GPU (Docker, `kubectl`, `git` and `curl`):
+`git clone https://github.com/amphoralabs/amphora && cd amphora && make demo`, then follow
+[try it locally](docs/try-it-locally.md).
+
 > **Status: beta** (latest pre-release
 > [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1)).
 > Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
