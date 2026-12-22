@@ -95,6 +95,8 @@ record, which `amphora-audit` verifies and reports on independently of the compo
 ## Quick start
 
 To see it work first, run the laptop demo shown at the top (about 20 minutes).
+On a test cluster with one NVIDIA GPU, the [quick start](docs/quickstart.md) installs it with Helm and serves
+a small vLLM model behind it.
 
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
@@ -136,6 +138,7 @@ release in progress.
 
 - [Try it locally](docs/try-it-locally.md): a local cluster with no GPU, a bad release held back,
   models kept in their region.
+- [Quick start](docs/quickstart.md): a test cluster with one GPU, a vLLM model behind the release gate.
 - [Install](docs/install.md): prerequisites, installing, signing images and model files.
 - [Uninstall](docs/uninstall.md): removing Amphora in the right order, leaving nothing behind.
 - [Release gate](docs/release-gate.md): the eval gate, canaries, checkers, replacing a serving model,
