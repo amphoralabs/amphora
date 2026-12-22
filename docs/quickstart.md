@@ -15,7 +15,7 @@ Hugging Face, so model pods need outbound access to it.
 ## 1. Install cert-manager and Amphora
 
 ```bash
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.2/cert-manager.yaml
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
 kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=300s
 
 helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.1 \
@@ -28,10 +28,10 @@ Amphora places models by GPU memory, read from a node label in MiB:
 
 ```bash
 NODE=<your GPU node>
-kubectl label node "$NODE" amphora.amphora.sh/gpu-vram-mb=<MiB>   # for example 23034 for an L4
+kubectl label node "$NODE" amphora.amphora.sh/gpu-vram-mb=<MiB>
 ```
 
-`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints the number.
+`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints that number.
 
 ## 3. Prepare a tenant namespace
 
@@ -77,7 +77,8 @@ kubectl wait --for=jsonpath='{.status.phase}'=Serving modeldeployment/llm -n "$N
 ```
 
 This server, model and test prompts are the ones the [GPU validation](gpu-validation.md) runs, which loads
-the weights from a signed volume instead of downloading them. The first start pulls the vLLM image and the
+the weights from a signed volume instead of downloading them: downloading the weights at start-up, as here, has not been run on
+a GPU. The other steps were checked on a kind cluster with a stand-in model. The first start pulls the vLLM image and the
 weights, which takes a while. `kubectl get modeldeployment -n
 "$NS"` shows the phase and, if it stops, the reason. A model that gives a wrong answer is deleted and
 never serves.
