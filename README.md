@@ -17,7 +17,7 @@ where models ran, who used them and what was released.
 
 ![Amphora on a laptop: an unsafe spec refused, a model promoted only after passing its test, a bad release held back, and a model kept in its region](docs/images/demo.gif)
 
-See it yourself on a laptop with no GPU (Docker, `kubectl`, `git` and `curl`):
+See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `make`):
 `git clone https://github.com/amphoralabs/amphora && cd amphora && make demo`, then follow
 [try it locally](docs/try-it-locally.md).
 
