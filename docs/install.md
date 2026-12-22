@@ -5,7 +5,8 @@
 > one node with one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG), or two nodes with one L4
 > each. It has not been run on larger clusters.
 
-To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). To remove it again:
+To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). For the shortest install on a
+test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 [uninstall](uninstall.md).
 
 **Prerequisites**
