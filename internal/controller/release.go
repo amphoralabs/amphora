@@ -45,7 +45,7 @@ import (
 // takes over status.endpoint; the old pod is then removed. A candidate that
 // fails is removed and the old pod keeps serving, so a bad release never
 // takes traffic. Three failures in a row pause the release until an
-// operator sets approvePromotionAnnotation, as for a first promotion.
+// operator sets ApprovePromotionAnnotation, as for a first promotion.
 const (
 	// generationAnnotation records the ModelDeployment generation a pod was
 	// built for.
@@ -253,10 +253,10 @@ func (r *ModelDeploymentReconciler) reconcileRelease(ctx context.Context, md *am
 		md.Status.EvalFailures = 0
 	}
 	if md.Status.EvalFailures >= evalFailureThreshold {
-		if md.Annotations[approvePromotionAnnotation] != labelValueTrue {
+		if md.Annotations[ApprovePromotionAnnotation] != labelValueTrue {
 			return r.holdRelease(ctx, md, model, reasonReleasePaused, fmt.Sprintf(
 				"the new version failed %d times in a row; set %s=true to retry", md.Status.EvalFailures,
-				approvePromotionAnnotation), 0)
+				ApprovePromotionAnnotation), 0)
 		}
 		if err := r.consumeApproval(ctx, md); err != nil {
 			return ctrl.Result{}, err

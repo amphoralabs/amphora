@@ -230,7 +230,7 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 
 		By("an operator's approval retries it")
 		md := get()
-		md.Annotations = map[string]string{approvePromotionAnnotation: labelValueTrue}
+		md.Annotations = map[string]string{ApprovePromotionAnnotation: labelValueTrue}
 		Expect(k8sClient.Update(ctx, &md)).To(Succeed())
 		prober.err = nil
 		reconcileOnce()

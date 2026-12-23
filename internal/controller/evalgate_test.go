@@ -448,14 +448,14 @@ var _ = Describe("ModelDeployment eval gate", func() {
 
 		By("approval resets the breaker and lets the gate run")
 		md = get()
-		md.Annotations = map[string]string{approvePromotionAnnotation: labelValueTrue}
+		md.Annotations = map[string]string{ApprovePromotionAnnotation: labelValueTrue, ApprovedByAnnotation: "alice"}
 		Expect(k8sClient.Update(ctx, &md)).To(Succeed())
 		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
 		Expect(err).NotTo(HaveOccurred())
 		md = get()
 		Expect(md.Status.Phase).To(Equal(PhaseServing))
 		Expect(md.Status.EvalFailures).To(BeZero())
-		Expect(md.Annotations).NotTo(HaveKey(approvePromotionAnnotation))
+		Expect(md.Annotations).NotTo(Or(HaveKey(ApprovePromotionAnnotation), HaveKey(ApprovedByAnnotation)))
 	})
 })
 

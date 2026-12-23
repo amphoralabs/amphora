@@ -10,6 +10,26 @@ webhooks:
     service:
       name: webhook-service
       namespace: system
+      path: /mutate-amphora-amphora-sh-v1beta1-modeldeployment
+  failurePolicy: Fail
+  name: mmodeldeployment.amphora.sh
+  rules:
+  - apiGroups:
+    - amphora.amphora.sh
+    apiVersions:
+    - v1beta1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - modeldeployments
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: webhook-service
+      namespace: system
       path: /mutate--v1-pod
   failurePolicy: Fail
   name: mpod.amphora.sh

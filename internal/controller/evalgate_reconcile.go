@@ -44,7 +44,7 @@ func (r *ModelDeploymentReconciler) runEvalGate(ctx context.Context, md *amphora
 	class := string(md.Spec.TenancyClass)
 
 	if md.Status.EvalFailures >= evalFailureThreshold {
-		if md.Annotations[approvePromotionAnnotation] != labelValueTrue {
+		if md.Annotations[ApprovePromotionAnnotation] != labelValueTrue {
 			evalGateResults.WithLabelValues("paused", class).Inc()
 			return r.recordOutcome(ctx, md, PhasePromotionPaused, string(placement.Mode), errors.New("eval gate failure threshold reached; awaiting approval"))
 		}
@@ -151,16 +151,21 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 }
 
 // consumeApproval removes an operator's approve-promotion annotation,
-// records it and resets the failure count.
+// records it with the account that set it, and resets the failure count.
 func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	status := md.Status.DeepCopy()
-	delete(md.Annotations, approvePromotionAnnotation)
+	approvedBy := md.Annotations[ApprovedByAnnotation]
+	delete(md.Annotations, ApprovePromotionAnnotation)
+	delete(md.Annotations, ApprovedByAnnotation)
 	if err := r.Update(ctx, md); err != nil {
 		return err
 	}
 	md.Status = *status // Update returns the stored status, not the one being built
-	approval := auditEvent(md, auditKindApproval, "allow", approvePromotionAnnotation)
+	approval := auditEvent(md, auditKindApproval, "allow", ApprovePromotionAnnotation)
 	approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
+	if approvedBy != "" {
+		approval.Details[auditDetailApprovedBy] = truncate(approvedBy, auditMessageMax)
+	}
 	r.recordDecision(ctx, md, approval)
 	md.Status.EvalFailures = 0
 	return nil

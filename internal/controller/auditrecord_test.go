@@ -196,6 +196,29 @@ var _ = Describe("Audit record of controller decisions", func() {
 		}
 	})
 
+	It("records which account approved a paused promotion, before the approved version takes traffic", func() {
+		readyToPromote("audit-approver")
+		md := get()
+		md.Status.EvalFailures = evalFailureThreshold
+		Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
+		reconcileOnce()
+		Expect(get().Status.Phase).To(Equal(PhasePromotionPaused))
+
+		md = get()
+		md.Annotations = map[string]string{ApprovePromotionAnnotation: labelValueTrue, ApprovedByAnnotation: "alice"}
+		Expect(k8sClient.Update(ctx, &md)).To(Succeed())
+		reconcileOnce()
+		Expect(get().Status.Phase).To(Equal(PhaseServing))
+
+		entries := written()
+		Expect(decisions(entries)).To(ContainElement(promoted))
+		Expect(entries).To(ContainElement(And(
+			HaveField("Event.Kind", auditKindApproval),
+			HaveField("Event.Details", HaveKeyWithValue(audit.DetailApprovedBy, "alice")))))
+		Expect(emitted()).To(ContainElement(And(ContainSubstring(eventReasonPromotionApproved),
+			ContainSubstring("approvedBy=alice"))))
+	})
+
 	It("withholds a promotion it cannot record, keeps the pod, and promotes once the store is back", func() {
 		readyToPromote("audit-withhold")
 		store.down.Store(true)

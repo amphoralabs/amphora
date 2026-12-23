@@ -107,6 +107,8 @@ type ReportEvent struct {
 	Generation string `json:"generation,omitempty"`
 	Image      string `json:"image,omitempty"`
 	Summary    string `json:"summary,omitempty"`
+	// ApprovedBy is the account that approved a paused promotion.
+	ApprovedBy string `json:"approvedBy,omitempty"`
 	// Chain and Seq locate the entry in the record.
 	Chain string `json:"chain"`
 	Seq   uint64 `json:"seq"`
@@ -340,7 +342,11 @@ func summaryFor(e Entry, what string) string {
 	case what == WhatReleased:
 		return fmt.Sprintf("pod %s serves all requests; %s stopped serving", d[DetailPod], d[DetailReplaces])
 	case what == WhatApproved:
-		return "an operator approved a retry after " + d["evalFailures"] + " failed attempts"
+		who := d[DetailApprovedBy]
+		if who == "" {
+			who = "an operator (account not recorded)"
+		}
+		return who + " approved a retry after " + d["evalFailures"] + " failed attempts"
 	case e.Kind == KindImageVerification:
 		return "image signature: " + e.Reason
 	case e.Kind == KindModelFilesVerification:
@@ -375,7 +381,7 @@ func modelFilesSummary(e Entry) string {
 func event(e Entry, what, summary string) ReportEvent {
 	return ReportEvent{Time: e.Time, Subject: e.Subject, What: what, Kind: e.Kind, Decision: e.Decision,
 		Reason: e.Reason, Generation: e.Details[DetailGeneration], Image: e.Details[DetailImage], Summary: summary,
-		Chain: e.Chain, Seq: e.Seq}
+		ApprovedBy: e.Details[DetailApprovedBy], Chain: e.Chain, Seq: e.Seq}
 }
 
 func (b *reportBuilder) finish(v Report, now time.Time) ActivityReport {

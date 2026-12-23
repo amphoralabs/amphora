@@ -29,3 +29,23 @@ webhooks:
     resources:
     - pods
   sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: amphora-webhook-service
+      namespace: {{ .Release.Namespace }}
+      path: /mutate-amphora-amphora-sh-v1beta1-modeldeployment
+  failurePolicy: Fail
+  name: mmodeldeployment.amphora.sh
+  rules:
+  - apiGroups:
+    - amphora.amphora.sh
+    apiVersions:
+    - v1beta1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - modeldeployments
+  sideEffects: None

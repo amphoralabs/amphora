@@ -60,6 +60,11 @@ What Amphora does not do, or does only partly, today.
   attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause
   the deployment; a longer one makes three failures in a row and pauses its promotion until it is approved
   (`amphora.amphora.sh/approve-promotion`).
+- **An approval names an account, but needs no second person.** Approving a paused promotion takes the same
+  Kubernetes permission as changing the deployment (`update` or `patch` on `modeldeployments`), so the account
+  that made a change can also approve it. The record names who approved, not who changed the spec: the
+  Kubernetes API server's audit log, if you turn it on, shows that. Only a paused promotion asks for an
+  approval; a version that passes its checks goes live without one.
 - **Transport to model pods is plaintext unless the TLS sidecar is enabled** (it is opt-in and
   needs cert-manager and a per-namespace serving certificate). With it, identity is **per tenant
   namespace, not per pod**: a compromised pod holds its namespace's serving key and can impersonate

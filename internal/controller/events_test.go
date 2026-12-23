@@ -46,7 +46,7 @@ func TestEventFor(t *testing.T) {
 		{"paused", ev(auditKindPhase, PhasePromotionPaused, "", nil),
 			corev1.EventTypeWarning, PhasePromotionPaused},
 		{"rejected", ev(auditKindPhase, PhaseRejected, "", nil), corev1.EventTypeWarning, PhaseRejected},
-		{"approval", ev(auditKindApproval, "allow", approvePromotionAnnotation, nil),
+		{"approval", ev(auditKindApproval, "allow", ApprovePromotionAnnotation, nil),
 			corev1.EventTypeNormal, eventReasonPromotionApproved},
 		{"image verified", ev(auditKindImage, auditDecisionPass, reasonSignatureVerified, nil),
 			corev1.EventTypeNormal, eventReasonImageVerified},
