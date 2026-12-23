@@ -81,6 +81,10 @@ while the manager pods are replaced during an upgrade from v0.1.0-alpha.12 or ea
 changing a `ModelDeployment` or `PausePool` can be refused (the webhooks fail closed); running models
 are not affected.
 
+The webhook that records who approved a paused promotion is newer than v0.1.0-beta.1. While the manager
+pods are replaced during an upgrade from that release or an earlier one, creating or changing a
+`ModelDeployment` can be refused in the same way; running models are not affected.
+
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
 in `ContainerCreating` until it exists (first command). The network policies apply either way:
 

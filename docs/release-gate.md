@@ -62,6 +62,8 @@ audit record and its report name that account. Nobody can write another name the
 a request that still carries a different one is refused. If the spec changes while an approval waits, the
 account that changed it becomes the approver. The account is the one the Kubernetes API server
 authenticated: with a GitOps tool that is the tool's service account, and the person is in its Git history.
+An approval already waiting when you upgrade from v0.1.0-beta.1 or earlier was not checked this way: remove it
+and approve again.
 
 ## Replacing a serving model
 
