@@ -18,6 +18,7 @@ package imageverify
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -39,10 +42,11 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/sigstore/sigstore-go/pkg/sign"
 	"google.golang.org/protobuf/encoding/protojson"
+
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
-// cosignSignPredicate is the predicate type cosign v3 uses for image signatures.
-const cosignSignPredicate = "https://sigstore.dev/cosign/sign/v1"
+const sha256Name = "sha256"
 
 type fixture struct {
 	t       *testing.T
@@ -63,13 +67,18 @@ func newFixture(t *testing.T) *fixture {
 
 func quietRegistry() http.Handler { return registry.New(registry.Logger(log.New(io.Discard, "", 0))) }
 
-func (f *fixture) verifier() *Verifier {
+func (f *fixture) publicKey() []byte {
 	f.t.Helper()
 	pem, err := f.trusted.GetPublicKeyPem()
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	v, err := NewFromPEM([]byte(pem))
+	return []byte(pem)
+}
+
+func (f *fixture) verifier() *Verifier {
+	f.t.Helper()
+	v, err := New(Policy{PublicKey: f.publicKey()})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -100,11 +109,15 @@ func (f *fixture) pushImage(repo string) name.Digest {
 // bundleFor returns a Sigstore bundle, signed by kp, over an in-toto
 // statement whose subject is subjectHex: what cosign v3 attaches to an image.
 func (f *fixture) bundleFor(kp *sign.EphemeralKeypair, subjectHex string) []byte {
+	return f.statementFor(kp, subjectHex, signPredicateType)
+}
+
+func (f *fixture) statementFor(kp *sign.EphemeralKeypair, subjectHex, predicateType string) []byte {
 	f.t.Helper()
 	stmt, err := json.Marshal(map[string]any{
 		"_type":         "https://in-toto.io/Statement/v1",
-		"subject":       []map[string]any{{"name": "image", "digest": map[string]string{"sha256": subjectHex}}},
-		"predicateType": cosignSignPredicate,
+		"subject":       []map[string]any{{"name": "image", "digest": map[string]string{sha256Name: subjectHex}}},
+		"predicateType": predicateType,
 		"predicate":     map[string]any{},
 	})
 	if err != nil {
@@ -132,13 +145,20 @@ func (f *fixture) attach(subject name.Digest, content []byte) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.attachTo(subject, *subjectDesc, content)
+}
+
+// attachTo stores content as a referrer of the manifest desc describes, which
+// need not exist in the registry.
+func (f *fixture) attachTo(subject name.Digest, desc v1.Descriptor, content []byte) {
+	f.t.Helper()
 	img, err := mutate.AppendLayers(empty.Image, static.NewLayer(content, BundleArtifactType))
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	img = mutate.ConfigMediaType(img, BundleArtifactType)
 	img = mutate.MediaType(img, types.OCIManifestSchema1)
-	referrer, ok := mutate.Subject(img, *subjectDesc).(v1.Image)
+	referrer, ok := mutate.Subject(img, desc).(v1.Image)
 	if !ok {
 		f.t.Fatal("subject did not return an image")
 	}
@@ -277,8 +297,161 @@ func TestParseDigest(t *testing.T) {
 	}
 }
 
-func TestNewFromPEMRejectsGarbage(t *testing.T) {
-	if _, err := NewFromPEM([]byte("not a key")); err == nil {
-		t.Fatal("NewFromPEM accepted a non-PEM key")
+const (
+	// chartDigest is the digest of the chart published with v0.1.0-beta.1. The
+	// release workflow signed it keylessly with cosign v3 and also attached
+	// build provenance, signed by the same identity over the same digest.
+	chartDigest   = "2c5e69910a15ee9bba854f7240a3d5e57009af759cc709acbc532f3029862f50"
+	chartIssuer   = "https://token.actions.githubusercontent.com"
+	chartIdentity = "https://github.com/amphoralabs/amphora/.github/workflows/release.yml@refs/tags/v0.1.0-beta.1"
+	signatureFile = "chart-signature.sigstore.json"
+)
+
+func readTestdata(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func chartSigner(t *testing.T, identity, identityRegexp, issuer string) *modelverify.Keyless {
+	t.Helper()
+	return &modelverify.Keyless{Issuer: issuer, Identity: identity, IdentityRegexp: identityRegexp,
+		TrustedRoot: readTestdata(t, "trusted-root.json")}
+}
+
+func TestVerifyKeyless(t *testing.T) {
+	const signature, provenance = signatureFile, "chart-provenance.sigstore.json"
+	trusted := func(t *testing.T) *modelverify.Keyless { return chartSigner(t, chartIdentity, "", chartIssuer) }
+	cases := []struct {
+		name    string
+		keyless func(*testing.T) *modelverify.Keyless
+		withKey bool // also trust a key that signed nothing here
+		digest  string
+		bundles []string
+		want    error
+	}{
+		{name: "trusted identity", keyless: trusted, bundles: []string{signature}},
+		{name: "identity pattern", bundles: []string{signature}, keyless: func(t *testing.T) *modelverify.Keyless {
+			return chartSigner(t, "", `^https://github\.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*$`,
+				chartIssuer)
+		}},
+		{name: "beside a key", keyless: trusted, withKey: true, bundles: []string{signature}},
+		{name: "signature after an attestation", keyless: trusted, bundles: []string{provenance, signature}},
+		{name: "provenance by the trusted identity is no signature", keyless: trusted, bundles: []string{provenance},
+			want: ErrNoSignature},
+		{name: "another identity", bundles: []string{signature}, want: ErrSignatureInvalid,
+			keyless: func(t *testing.T) *modelverify.Keyless {
+				return chartSigner(t, strings.Replace(chartIdentity, "amphoralabs", "someone", 1), "", chartIssuer)
+			}},
+		{name: "another issuer", bundles: []string{signature}, want: ErrSignatureInvalid,
+			keyless: func(t *testing.T) *modelverify.Keyless {
+				return chartSigner(t, chartIdentity, "", "https://accounts.google.com")
+			}},
+		{name: "attached to another image", keyless: trusted, digest: strings.Repeat("a", 64),
+			bundles: []string{signature}, want: ErrSignatureInvalid},
+		{name: "only a key trusted", withKey: true, bundles: []string{signature}, want: ErrSignatureInvalid},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			var p Policy
+			if tc.keyless != nil {
+				p.Keyless = tc.keyless(t)
+			}
+			if tc.withKey {
+				p.PublicKey = f.publicKey()
+			}
+			v, err := New(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.digest == "" {
+				tc.digest = chartDigest
+			}
+			repo, err := name.NewRepository(f.host + "/models/keyless")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := repo.Digest("sha256:" + tc.digest)
+			for _, b := range tc.bundles {
+				f.attachTo(d, v1.Descriptor{MediaType: types.OCIManifestSchema1, Size: 1,
+					Digest: v1.Hash{Algorithm: sha256Name, Hex: tc.digest}}, readTestdata(t, b))
+			}
+			if err := v.Verify(context.Background(), d.String()); !errors.Is(err, tc.want) {
+				t.Fatalf("Verify = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestVerifyKeylessTampered: changing the signed statement, or removing the
+// transparency-log entry, breaks a keyless signature.
+func TestVerifyKeylessTampered(t *testing.T) {
+	v, err := New(Policy{Keyless: chartSigner(t, chartIdentity, "", chartIssuer)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for tcName, edit := range map[string]func(map[string]any) string{
+		"statement moved to another digest": func(b map[string]any) string {
+			env := b["dsseEnvelope"].(map[string]any)
+			body, _ := base64.StdEncoding.DecodeString(env["payload"].(string))
+			env["payload"] = base64.StdEncoding.EncodeToString([]byte(strings.Replace(string(body), chartDigest, other, 1)))
+			return other
+		},
+		"no transparency-log entry": func(b map[string]any) string {
+			delete(b["verificationMaterial"].(map[string]any), "tlogEntries")
+			return chartDigest
+		},
+	} {
+		t.Run(tcName, func(t *testing.T) {
+			var b map[string]any
+			if err := json.Unmarshal(readTestdata(t, signatureFile), &b); err != nil {
+				t.Fatal(err)
+			}
+			digest := edit(b)
+			content, _ := json.Marshal(b)
+			f := newFixture(t)
+			repo, err := name.NewRepository(f.host + "/models/tampered")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := repo.Digest("sha256:" + digest)
+			f.attachTo(d, v1.Descriptor{MediaType: types.OCIManifestSchema1, Size: 1,
+				Digest: v1.Hash{Algorithm: sha256Name, Hex: digest}}, content)
+			if err := v.Verify(context.Background(), d.String()); !errors.Is(err, ErrSignatureInvalid) {
+				t.Fatalf("Verify = %v, want %v", err, ErrSignatureInvalid)
+			}
+		})
+	}
+}
+
+// TestVerifyKeyAttestationIsNoSignature: an attestation by the trusted key is
+// not a signature either.
+func TestVerifyKeyAttestationIsNoSignature(t *testing.T) {
+	f := newFixture(t)
+	d := f.pushImage("models/attested")
+	f.attach(d, f.statementFor(f.trusted, hexOf(d), "https://slsa.dev/provenance/v1"))
+	if err := f.verifier().Verify(context.Background(), d.String()); !errors.Is(err, ErrNoSignature) {
+		t.Fatalf("Verify = %v, want %v", err, ErrNoSignature)
+	}
+}
+
+func TestNewRefusesBadPolicies(t *testing.T) {
+	noRoot := chartSigner(t, chartIdentity, "", chartIssuer)
+	noRoot.TrustedRoot = []byte("{}")
+	for tcName, p := range map[string]Policy{
+		"no signer":                {},
+		"garbage key":              {PublicKey: []byte("not a key")},
+		"keyless without identity": {Keyless: chartSigner(t, "", "", chartIssuer)},
+		"keyless without issuer":   {Keyless: chartSigner(t, chartIdentity, "", "")},
+		"keyless bad root":         {Keyless: noRoot},
+	} {
+		if _, err := New(p); err == nil {
+			t.Errorf("%s: accepted", tcName)
+		}
 	}
 }

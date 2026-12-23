@@ -97,7 +97,7 @@ type PodGateRecorder interface {
 
 // PodGate puts pods in enforced namespaces (GateLabel=GateEnforce) under the
 // same checks as Amphora's own deployments, whatever created them: every
-// image pinned by digest and signed by the trusted key (when image
+// image pinned by digest and signed by a trusted signer (when image
 // verification is on), and pods kept to the namespace's allowed regions.
 // Every decision is added to the audit record (when on). It fails closed:
 // an image that cannot be verified, a region that cannot be confirmed, or an
