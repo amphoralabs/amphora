@@ -103,7 +103,7 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:18080/v1/completions \
 
 Without client certificates, the proxy believes the namespace in the header. With
 `-tls-client-ca` (or OpenID Connect tokens) it takes the tenant from the caller's certificate or token
-and refuses other tenants' models ([install, step 3](install.md)).
+and refuses other tenants' models ([install, step 4](install.md)).
 
 ## What next
 

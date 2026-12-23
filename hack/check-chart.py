@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Fail if the Helm chart does not install exactly what config/samples/podtls does.
 
-Usage: check-chart.py KUSTOMIZE_RENDER HELM_DEFAULT_RENDER HELM_CUSTOM_RENDER APP_VERSION
+Usage: check-chart.py KUSTOMIZE_RENDER HELM_DEFAULT_RENDER CALLERS_RENDER HELM_CALLERS_RENDER \\
+           HELM_CUSTOM_RENDER APP_VERSION
 
 KUSTOMIZE_RENDER is `kustomize build config/samples/podtls`. HELM_DEFAULT_RENDER is
 `helm template` with default values in namespace amphora-system: it must equal the kustomize
 render object for object, apart from what the chart changes on purpose (no Namespace object,
-CRDs kept on uninstall, the published images, managed-by Helm). HELM_CUSTOM_RENDER is
+CRDs kept on uninstall, the published images, managed-by Helm). HELM_CALLERS_RENDER, the same with
+proxy.callerCertificates.enabled=true, must equal CALLERS_RENDER, the render of
+config/samples/podtls-callers, in the same way. HELM_CUSTOM_RENDER is
 `helm template` in namespace other-ns with every value set (see the Makefile's chart-check):
 nothing may still name amphora-system, and each value must reach its field.
 """
@@ -55,18 +58,21 @@ def expected_from_kustomize(docs, app_version):
 
 
 def main():
-    kustomize, helm_default, helm_custom, app_version = sys.argv[1:5]
+    kustomize, helm_default, callers, helm_callers, helm_custom, app_version = sys.argv[1:7]
     problems = []
 
-    want = expected_from_kustomize(load(kustomize), app_version)
-    got = {key(d): d for d in load(helm_default)}
-    for k in sorted(want.keys() - got.keys()):
-        problems.append(f"chart lacks {k}")
-    for k in sorted(got.keys() - want.keys()):
-        problems.append(f"chart adds {k}")
-    for k in sorted(want.keys() & got.keys()):
-        if want[k] != got[k]:
-            problems.append(f"chart renders {k} differently from config/samples/podtls")
+    for overlay, rendered, chart_name in (
+            ("config/samples/podtls", (kustomize, helm_default), "chart"),
+            ("config/samples/podtls-callers", (callers, helm_callers), "chart with caller certificates")):
+        want = expected_from_kustomize(load(rendered[0]), app_version)
+        got = {key(d): d for d in load(rendered[1])}
+        for k in sorted(want.keys() - got.keys()):
+            problems.append(f"{chart_name} lacks {k}")
+        for k in sorted(got.keys() - want.keys()):
+            problems.append(f"{chart_name} adds {k}")
+        for k in sorted(want.keys() & got.keys()):
+            if want[k] != got[k]:
+                problems.append(f"{chart_name} renders {k} differently from {overlay}")
 
     # Artifact Hub scans the images listed in Chart.yaml: they must be the ones the chart installs.
     with open("charts/amphora/Chart.yaml") as f:

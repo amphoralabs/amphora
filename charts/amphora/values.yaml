@@ -26,6 +26,8 @@ proxy:
       cpu: 50m
       memory: 64Mi
   extraArgs: []
+  callerCertificates:
+    enabled: false
 podTLS:
   sidecarImage:
     repository: ghcr.io/amphoralabs/amphora-podtls

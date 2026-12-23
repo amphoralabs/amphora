@@ -92,11 +92,58 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 ```
 
 **3. Deploy a model.** Create a `ModelDeployment` in the tenant namespace, then send requests to the
-`amphora-proxy` Service with `X-Amphora-Model: <namespace>/<name>`. For client authentication at the
-proxy, give it `-tls-cert`, `-tls-key` and `-tls-client-ca`; the tenant is then taken from the client
-certificate's common name. To let callers sign in with your OpenID Connect provider instead (or as
-well), add to the proxy, with one patch in the kustomization of step 1 (the tenant claim must hold the
-caller's tenant namespace; how tokens are checked is in
+`amphora-proxy` Service with `X-Amphora-Model: <namespace>/<name>`. Until you turn on caller identity
+(next step), any caller that can reach the Service can use any model.
+
+**4. Identify callers.** The proxy can require a client certificate from every caller and let it reach
+only the models in the namespace the certificate names. The settings below are newer than
+v0.1.0-beta.1 and need a checkout. With Helm, set
+`--set proxy.callerCertificates.enabled=true`. With kustomize, use `config/samples/podtls-callers`
+instead of `config/samples/podtls` in step 1. This adds a CA for callers (the `amphora-callers` issuer in
+`amphora-system`), issues the proxy a serving certificate, and switches the `amphora-proxy` Service from
+http to https on the same port, so change your clients at the same time.
+
+Then issue one certificate per tenant, as the cluster administrator. Its common name is the tenant
+namespace:
+
+```bash
+NS=team-a
+sed "s/NAMESPACE/$NS/g" config/callers/caller-certificate.yaml | kubectl apply -n amphora-system -f -
+kubectl wait --for=condition=Ready "certificate/amphora-caller-$NS" -n amphora-system --timeout=60s
+umask 077                                       # the files below are for you only
+for f in tls.crt tls.key ca.crt; do
+  kubectl get secret "amphora-caller-$NS" -n amphora-system -o "go-template={{index .data \"$f\" | base64decode}}" > "$f"
+done
+```
+
+Give the three files to that tenant only: whoever holds `tls.key` can call that tenant's models. From
+inside the cluster:
+
+```bash
+curl --cert tls.crt --key tls.key --cacert ca.crt -H 'X-Amphora-Model: team-a/llm' \
+  https://amphora-proxy.amphora-system.svc:8080/v1/models
+```
+
+Without a certificate the answer is `401`, and for another tenant's model `403`. cert-manager renews the
+certificate in the Secret (it lasts 90 days by default), but not the copies you handed out: replace them
+before they expire. There is no revocation list: to shut out a leaked key sooner, replace the CA, which
+ends every caller's certificate, and hand out new ones:
+
+```bash
+kubectl delete secret amphora-caller-ca -n amphora-system
+until kubectl get secret amphora-caller-ca -n amphora-system; do sleep 1; done
+kubectl delete secret amphora-proxy-serving amphora-caller-team-a -n amphora-system   # and every other tenant's
+until kubectl get secret amphora-proxy-serving -n amphora-system; do sleep 1; done
+kubectl rollout restart deployment/amphora-proxy -n amphora-system
+```
+
+To use certificates from your own CA instead, give the proxy `-tls-cert`, `-tls-key` and
+`-tls-client-ca`, and set `scheme: HTTPS` on its liveness and readiness probes, as
+`config/callers/proxy-patch.yaml` does.
+
+To let callers sign in with your OpenID Connect provider as well, also add to the proxy, with one patch
+in the kustomization of step 1 (tokens are only accepted over https, so keep the setting above; the
+tenant claim must hold the caller's tenant namespace; how tokens are checked is in
 [OpenID Connect tokens](security-controls.md#openid-connect-tokens-opt-in)):
 
 ```yaml
@@ -170,7 +217,7 @@ v1.7.0 and Gateway API Inference Extension v1.6.2 on a single-node kind cluster)
    ([example](security-controls.md#behind-an-inference-gateway-opt-in)). `test/gateway/testdata/`
    has a complete example.
 5. Optional: to let callers without a client certificate sign in with your OpenID Connect provider,
-   give `amphora-gatekeeper` the `--oidc-*` flags of step 3 (with the target
+   give `amphora-gatekeeper` the `--oidc-*` flags of step 4 (with the target
    `labelSelector: app.kubernetes.io/component=gatekeeper`), add to the Gateway a second HTTPS listener
    that does not ask for a client certificate (Istio: without the `MUTUAL` option; agentgateway: an entry
    for its port under `spec.tls.frontend.perPort` with no `validation`), and remove the token in each

@@ -287,35 +287,41 @@ bench-coldstart: fmt vet ## Run the concurrent cold-start benchmark (see benchma
 kustomize-check: kustomize ## Fail if the deployable config (config/default) does not build.
 	$(KUSTOMIZE) build config/default | python3 hack/check-rendered.py
 	$(KUSTOMIZE) build config/samples/podtls | python3 hack/check-rendered.py
+	$(KUSTOMIZE) build config/samples/podtls-callers | python3 hack/check-rendered.py
 	$(KUSTOMIZE) build config/samples/gateway | python3 hack/check-rendered.py
 
 CHART_APP_VERSION = $(shell sed -n 's/^appVersion: *//p' charts/amphora/Chart.yaml)
 .PHONY: chart
 chart: kustomize ## Regenerate the Helm chart (charts/amphora, values schema included) from config/samples/podtls.
-	$(KUSTOMIZE) build config/samples/podtls | python3 hack/gen-chart.py
+	$(KUSTOMIZE) build config/samples/podtls-callers > $(LOCALBIN)/callers.yaml
+	$(KUSTOMIZE) build config/samples/podtls | python3 hack/gen-chart.py $(LOCALBIN)/callers.yaml
 
 .PHONY: chart-check
 chart-check: kustomize helm ## Fail if the Helm chart is out of date, does not lint, or installs anything but config/samples/podtls.
 	@set -e; d=$(LOCALBIN)/chart-check; mkdir -p "$$d"; \
 	$(KUSTOMIZE) build config/samples/podtls > "$$d/kustomize.yaml"; \
-	python3 hack/gen-chart.py "$$d" < "$$d/kustomize.yaml"; \
+	$(KUSTOMIZE) build config/samples/podtls-callers > "$$d/callers.yaml"; \
+	python3 hack/gen-chart.py "$$d/callers.yaml" "$$d" < "$$d/kustomize.yaml"; \
 	diff -r charts/amphora/templates "$$d/templates" && diff charts/amphora/values.yaml "$$d/values.yaml" && \
 		diff charts/amphora/values.schema.json "$$d/values.schema.json" || \
 		{ echo "charts/amphora is out of date: run make chart"; exit 1; }; \
 	$(HELM) lint --strict charts/amphora; \
-	for bad in manager.replica=3 manager.replicas=two proxy.image.repository=; do \
+	for bad in manager.replica=3 manager.replicas=two proxy.image.repository= proxy.callerCertificates.enabled=yes; do \
 		if $(HELM) template amphora charts/amphora --set "$$bad" >/dev/null 2>&1; then \
 			echo "the values schema accepts --set $$bad"; exit 1; fi; \
 	done; \
 	$(HELM) template amphora charts/amphora -n amphora-system > "$$d/default.yaml"; \
-	$(HELM) template amphora charts/amphora -n other-ns \
+	$(HELM) template amphora charts/amphora -n amphora-system \
+		--set proxy.callerCertificates.enabled=true > "$$d/default-callers.yaml"; \
+	$(HELM) template amphora charts/amphora -n other-ns --set proxy.callerCertificates.enabled=true \
 		--set manager.image.repository=registry.example/manager,manager.image.tag=t1,manager.replicas=3 \
 		--set proxy.image.repository=registry.example/proxy,proxy.image.tag=t2,proxy.replicas=4 \
 		--set podTLS.sidecarImage.repository=registry.example/podtls,podTLS.sidecarImage.tag=t3 \
 		--set 'manager.extraArgs={--manager-extra=1},proxy.extraArgs={-proxy-extra=1}' \
 		--set-json 'manager.resources={"limits":{"memory":"1Gi"}}' --set-json 'proxy.resources={"limits":{"memory":"1Gi"}}' \
 		> "$$d/custom.yaml"; \
-	python3 hack/check-chart.py "$$d/kustomize.yaml" "$$d/default.yaml" "$$d/custom.yaml" $(CHART_APP_VERSION)
+	python3 hack/check-chart.py "$$d/kustomize.yaml" "$$d/default.yaml" \
+		"$$d/callers.yaml" "$$d/default-callers.yaml" "$$d/custom.yaml" $(CHART_APP_VERSION)
 
 .PHONY: docker-build
 docker-build: ## Build docker image with the manager.
