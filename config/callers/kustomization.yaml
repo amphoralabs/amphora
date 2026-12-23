@@ -1,0 +1,18 @@
+# Client certificates for the proxy's callers. A kustomize Component: include
+# it after config/podtls (see config/samples/podtls-callers). It adds a CA for
+# callers and the proxy's serving certificate, serves the proxy over https, and
+# makes it require a client certificate from that CA: the certificate's common
+# name is the caller's tenant namespace, and a caller reaches only the models
+# in it. Issue one per tenant from caller-certificate.yaml.
+#
+# Prerequisites: cert-manager. Turning this on switches the amphora-proxy
+# Service from http to https: callers without a certificate get 401.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+- pki.yaml
+patches:
+- target:
+    kind: Deployment
+    labelSelector: app.kubernetes.io/component=proxy
+  path: proxy-patch.yaml

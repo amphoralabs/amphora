@@ -124,6 +124,17 @@
             "type": "string"
           },
           "description": "Arguments added after the proxy's own."
+        },
+        "callerCertificates": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Client certificates that identify the proxy's callers.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Serve the proxy over https and refuse callers that present neither a certificate from the amphora-callers issuer nor, where configured, an OpenID Connect token."
+            }
+          }
         }
       }
     },

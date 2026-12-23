@@ -1,0 +1,6 @@
+# Example overlay: config/samples/podtls whose proxy also requires a client
+# certificate from every caller. Built in CI by `make kustomize-check`.
+resources:
+- ../podtls
+components:
+- ../../callers

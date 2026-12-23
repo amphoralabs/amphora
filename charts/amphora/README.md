@@ -29,7 +29,8 @@ proxy does not check who is calling, and any caller can reach any model.
 
 The Amphora manager (controller, packing scheduler and admission webhooks) and the proxy, with mutual TLS
 between them and the model pods: the same objects as the kustomize overlay `config/samples/podtls`. The
-templates are generated from that overlay, and CI fails if the chart installs anything else.
+templates are generated from that overlay (and `config/samples/podtls-callers` for caller certificates),
+and CI fails if the chart installs anything else.
 
 ## Prerequisites
 
@@ -54,6 +55,11 @@ helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-be
 From a checkout, `helm install amphora ./charts/amphora -n amphora-system --create-namespace` installs the
 same chart.
 
+To identify callers, add `--set proxy.callerCertificates.enabled=true` (not in chart 0.1.0-beta.1). The proxy
+then serves https and answers `401` to a caller without a client certificate, and `403` for a model outside
+the namespace its certificate names. Issuing the certificates:
+[install, step 4](https://github.com/amphoralabs/amphora/blob/main/docs/install.md).
+
 ## Values
 
 | Value | Default | What it sets |
@@ -66,6 +72,7 @@ same chart.
 | `proxy.replicas` | `2` | proxy replicas |
 | `proxy.resources` | as in `config/proxy` | proxy container resources |
 | `proxy.extraArgs` | `[]` | flags appended to the proxy's |
+| `proxy.callerCertificates.enabled` | `false` | serve the proxy over https and identify callers by client certificate, with cert-manager issuing both |
 | `podTLS.sidecarImage.repository` / `.tag` | `ghcr.io/amphoralabs/amphora-podtls` / `appVersion` | TLS sidecar image the manager adds to model pods |
 
 The chart carries a values schema (`values.schema.json`): `helm install`, `upgrade` and `template` refuse a

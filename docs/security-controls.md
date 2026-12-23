@@ -35,13 +35,21 @@ to deployments that have passed the gate.
 
 ## Caller identity
 
+Off by default. `config/samples/podtls-callers`, or `proxy.callerCertificates.enabled` in the Helm chart,
+turns it on with a CA of its own for callers ([install, step 4](install.md)). That CA's issuer is
+namespaced to `amphora-system`, because a tenant who can create `Certificate` objects could use a
+cluster-wide issuer to obtain another tenant's name. Anyone who can create `Certificate` or
+`CertificateRequest` objects, read Secrets, or create pods (which can mount those Secrets) in
+`amphora-system` can act as any tenant.
+
 With `-tls-cert`, `-tls-key` and
 `-tls-client-ca`, callers must present a certificate signed by that CA. The tenant is taken from
 the verified certificate's common name, not the `X-Amphora-Tenant` header, and a tenant may only
 reach models in its own namespace (`<tenant>/<name>`): another tenant's model, a spoofed tenant
 header, and a nonexistent model of another tenant all get the same `403`, and a caller with no
 certificate gets `401`. The serving certificate is re-read on change, so cert-manager rotation
-needs no restart. `/healthz` and `/metrics` stay reachable without a client certificate.
+needs no restart; the client CA file is read when the proxy starts. `/healthz` and `/metrics` stay
+reachable without a client certificate.
 Without `-tls-client-ca` the proxy logs that the tenant header is client-asserted.
 
 ### OpenID Connect tokens (opt-in)

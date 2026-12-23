@@ -1,0 +1,54 @@
+# The CA callers' certificates come from. It is not the CA for model pods, and
+# its issuer is an Issuer in amphora's own namespace, not a ClusterIssuer: a
+# tenant who may create Certificates in their namespace could otherwise issue
+# one with another tenant's name.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-caller-ca
+  namespace: amphora-system   # where config/default installs the manager and proxy
+spec:
+  isCA: true
+  commonName: amphora-caller-ca
+  secretName: amphora-caller-ca
+  # Long-lived with a fixed key: replacing the CA would refuse every
+  # certificate already handed to a caller.
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: amphora-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: amphora-callers
+  namespace: amphora-system
+spec:
+  ca:
+    secretName: amphora-caller-ca
+---
+# What the proxy serves inference traffic with. Its ca.crt is the caller CA.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-proxy-serving
+  namespace: amphora-system
+spec:
+  secretName: amphora-proxy-serving
+  dnsNames:
+  - amphora-proxy
+  - amphora-proxy.amphora-system
+  - amphora-proxy.amphora-system.svc
+  - amphora-proxy.amphora-system.svc.cluster.local
+  - localhost   # kubectl port-forward
+  usages: [server auth, digital signature]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: amphora-callers
+    kind: Issuer

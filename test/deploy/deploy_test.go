@@ -199,7 +199,20 @@ func curlPod(name, ns string, args ...string) (string, error) {
 func overlay() string {
 	GinkgoHelper()
 	manager, proxy, podtls := imageRefs()
-	return overlayOf("", manager, proxy, podtls)
+	return overlayOf(shippedSample("podtls"), manager, proxy, podtls)
+}
+
+// callersOverlay is overlay with config/samples/podtls-callers.
+func callersOverlay() string {
+	GinkgoHelper()
+	manager, proxy, podtls := imageRefs()
+	return overlayOf(shippedSample("podtls-callers"), manager, proxy, podtls)
+}
+
+// shippedSample is the path of this checkout's config/samples/<name>, as seen
+// from the directories overlayOf creates.
+func shippedSample(name string) string {
+	return filepath.Join("..", repoRoot, "config", "samples", name)
 }
 
 // releaseOverlay renders config/samples/podtls of a published release, as
@@ -210,8 +223,7 @@ func releaseOverlay(tag string) string {
 	return overlayOf("https://github.com/amphoralabs/amphora//config/samples/podtls?ref="+tag, manager, proxy, podtls)
 }
 
-// overlayOf renders base (this checkout's config/samples/podtls when empty)
-// with the given images.
+// overlayOf renders base with the given images.
 func overlayOf(base, managerRef, proxyRef, podtlsRef string) string {
 	GinkgoHelper()
 	// kustomize rejects absolute paths in resources, so the overlay is created
@@ -219,10 +231,6 @@ func overlayOf(base, managerRef, proxyRef, podtlsRef string) string {
 	dir, err := os.MkdirTemp(".", "overlay-")
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { _ = os.RemoveAll(dir) })
-	if base == "" {
-		base, err = filepath.Rel(dir, filepath.Join(repoRoot, "config", "samples", "podtls"))
-		Expect(err).NotTo(HaveOccurred())
-	}
 	managerName, managerTag := splitRef(managerRef)
 	proxyName, proxyTag := splitRef(proxyRef)
 	kustomization := fmt.Sprintf(`resources:
@@ -624,6 +632,104 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 
 	It("keeps serving under steady traffic and repeated releases for DEPLOY_SOAK", soak)
 
+	It("identifies callers by client certificate once caller certificates are turned on", func() {
+		if os.Getenv("DEPLOY_CHART") != "" {
+			Skip("a published chart is tested with its default values")
+		}
+		if withHelm {
+			out, err := run(os.Getenv("HELM"), "upgrade", "amphora", filepath.Join(repoRoot, "charts", "amphora"),
+				"-n", systemNS, "--reuse-values", "--set", "proxy.callerCertificates.enabled=true", "--timeout", "5m")
+			Expect(err).NotTo(HaveOccurred(), out)
+		} else {
+			Expect(applyStdin(callersOverlay())).To(Succeed())
+		}
+		// Ready only if the kubelet's probes work over https.
+		kubectl("rollout", "status", "deployment/amphora-proxy", "-n", systemNS, "--timeout=5m")
+
+		By("certificates for two tenants, issued as the template says")
+		const otherNS = "other-team"
+		template := filepath.Join(repoRoot, "config", "callers", "caller-certificate.yaml")
+		raw, err := os.ReadFile(template) // #nosec G304 -- in-repo path
+		Expect(err).NotTo(HaveOccurred())
+		for _, ns := range []string{tenantNS, otherNS} {
+			cmd := exec.Command("kubectl", "apply", "-n", systemNS, "-f", "-")
+			cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(raw), "NAMESPACE", ns))
+			out, err := cmd.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(out))
+			kubectl("wait", "--for=condition=Ready", "certificate/amphora-caller-"+ns, "-n", systemNS, "--timeout=120s")
+		}
+
+		By("one caller per tenant, one with no certificate, and one with a certificate a tenant issued itself")
+		// A tenant who may create Certificates can use the cluster-wide issuer,
+		// which must not give them an identity at the proxy.
+		Expect(applyStdin(fmt.Sprintf(`apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: forged-caller, namespace: %s}
+spec:
+  commonName: %s
+  secretName: forged-caller
+  usages: [client auth]
+  issuerRef: {name: amphora-ca, kind: ClusterIssuer}
+`, systemNS, tenantNS))).To(Succeed())
+		kubectl("wait", "--for=condition=Ready", "certificate/forged-caller", "-n", systemNS, "--timeout=120s")
+		Expect(applyStdin(fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata: {name: callers, namespace: %[1]s}
+spec:
+  containers:
+  - name: curl
+    image: curlimages/curl:8.10.1
+    command: [sleep, "600"]
+    volumeMounts:
+    - {name: own, mountPath: /own}
+    - {name: other, mountPath: /other}
+    - {name: forged, mountPath: /forged}
+  volumes:
+  - {name: own, secret: {secretName: amphora-caller-%[2]s}}
+  - {name: other, secret: {secretName: amphora-caller-%[3]s}}
+  - {name: forged, secret: {secretName: forged-caller}}
+`, systemNS, tenantNS, otherNS))).To(Succeed())
+		kubectl("wait", "--for=condition=Ready", "pod/callers", "-n", systemNS, "--timeout=120s")
+		call := func(certDir string, extra ...string) (string, error) {
+			args := []string{"exec", "callers", "-n", systemNS, "--", "curl", "-sS", "-m", "30", "--cacert", "/own/ca.crt",
+				"-w", "\nstatus=%{http_code}", "-H", fmt.Sprintf("X-Amphora-Model: %s/%s", tenantNS, modelName)}
+			if certDir != "" {
+				args = append(args, "--cert", certDir+"/tls.crt", "--key", certDir+"/tls.key")
+			}
+			args = append(append(args, extra...), "https://amphora-proxy.amphora-system.svc:8080/")
+			return kubectlTry(args...)
+		}
+		Eventually(func() string { out, _ := call("/own"); return out }, 2*time.Minute, 2*time.Second).
+			Should(And(ContainSubstring("model="+modelName), ContainSubstring("status=200")))
+		out, _ := call("")
+		Expect(out).To(ContainSubstring("status=401"), "no certificate")
+		out, _ = call("/other")
+		Expect(out).To(ContainSubstring("status=403"), "another tenant's certificate")
+		out, _ = call("/other", "-H", "X-Amphora-Tenant: "+tenantNS)
+		Expect(out).To(ContainSubstring("status=403"), "another tenant's certificate and a false tenant header")
+		out, err = call("/forged")
+		Expect(err).To(HaveOccurred(), "the proxy accepted a certificate from another CA: %s", out)
+		Expect(out).NotTo(ContainSubstring("status=200"))
+
+		By("replacing the CA as docs/install.md says shuts out the certificates handed out before")
+		kubectl("exec", "callers", "-n", systemNS, "--", "sh", "-c", "mkdir /tmp/old && cp /own/tls.* /tmp/old/")
+		waitSecret := func(name string) {
+			Eventually(func() string { return jsonpathOrEmpty("secret", name, systemNS, "{.data.tls\\.crt}") },
+				2*time.Minute, time.Second).ShouldNot(BeEmpty(), name)
+		}
+		kubectl("delete", "secret", "amphora-caller-ca", "-n", systemNS)
+		waitSecret("amphora-caller-ca")
+		kubectl("delete", "secret", "amphora-proxy-serving", "amphora-caller-"+tenantNS, "-n", systemNS)
+		waitSecret("amphora-proxy-serving")
+		kubectl("rollout", "restart", "deployment/amphora-proxy", "-n", systemNS)
+		kubectl("rollout", "status", "deployment/amphora-proxy", "-n", systemNS, "--timeout=5m")
+		Eventually(func() string { out, _ := call("/own"); return out }, 4*time.Minute, 3*time.Second).
+			Should(ContainSubstring("status=200"), "the reissued certificate")
+		out, err = call("/tmp/old")
+		Expect(err).To(HaveOccurred(), "the proxy still accepts a certificate of the replaced CA: %s", out)
+		Expect(out).NotTo(ContainSubstring("status=200"))
+	})
+
 	It("uninstalls in the order docs/uninstall.md gives and leaves nothing of amphora behind", func() {
 		By("a namespace under the pod gate, and the network policies an operator applies")
 		kubectl("create", "namespace", gatedNS)
@@ -649,7 +755,7 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 		} else {
 			By("step 3: the shipped manifests are deleted (the guide's `kubectl delete -k .`)")
 			cmd := exec.Command("kubectl", "delete", "--ignore-not-found", "--timeout=5m", "-f", "-")
-			cmd.Stdin = strings.NewReader(overlay())
+			cmd.Stdin = strings.NewReader(callersOverlay())
 			out, err := cmd.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), string(out))
 		}

@@ -1,0 +1,30 @@
+# Serve https and take the caller's tenant from its client certificate. The
+# kubelet's probes need no certificate, but must use https too.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: -tls-cert=/caller-tls/tls.crt
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: -tls-key=/caller-tls/tls.key
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: -tls-client-ca=/caller-tls/ca.crt
+- op: add
+  path: /spec/template/spec/containers/0/livenessProbe/httpGet/scheme
+  value: HTTPS
+- op: add
+  path: /spec/template/spec/containers/0/readinessProbe/httpGet/scheme
+  value: HTTPS
+# config/podtls already created both lists; an add without /- would replace them.
+- op: add
+  path: /spec/template/spec/containers/0/volumeMounts/-
+  value:
+    name: caller-tls
+    mountPath: /caller-tls
+    readOnly: true
+- op: add
+  path: /spec/template/spec/volumes/-
+  value:
+    name: caller-tls
+    secret:
+      secretName: amphora-proxy-serving

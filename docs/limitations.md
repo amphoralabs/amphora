@@ -157,6 +157,8 @@ What Amphora does not do, or does only partly, today.
   from one issuer are accepted; a revoked token stays valid until it expires (no introspection). Tested
   against an in-process OpenID Connect provider and, in gateway mode (`make test-gateway`), against Dex
   v2.46.1 with ID tokens from its password grant; other identity products are untested.
+  There is no revocation list for client certificates: shutting out a leaked key before it expires means
+  replacing the callers' CA, which ends every caller's certificate ([install, step 4](install.md)).
 - **Inventory limits.** `amphora-audit inventory` shows only what the record holds. A record written by
   v0.1.0-alpha.13 or earlier has no region, no deletions and no completed releases: there, a version
   counts as replaced when its successor is promoted, and a deleted deployment as still serving. The record

@@ -1,0 +1,26 @@
+# A client certificate for one tenant's callers, once config/callers (or the
+# chart's proxy.callerCertificates.enabled) is on. The common name is the
+# tenant namespace whose models the holder may call. Create it in amphora's
+# namespace, as the cluster administrator:
+#
+#   NS=team-a
+#   sed "s/NAMESPACE/$NS/g" config/callers/caller-certificate.yaml \
+#     | kubectl apply -n amphora-system -f -
+#
+# and hand the Secret amphora-caller-$NS (tls.crt, tls.key, ca.crt) to that
+# tenant only. cert-manager renews the certificate in that Secret; copies
+# handed out must be replaced before they expire.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: amphora-caller-NAMESPACE
+spec:
+  commonName: NAMESPACE
+  secretName: amphora-caller-NAMESPACE
+  usages: [client auth, digital signature]
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: amphora-callers
+    kind: Issuer
