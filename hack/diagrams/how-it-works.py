@@ -83,7 +83,7 @@ text(60, 147, "AMPHORA", cls="cap", size=12, weight=700)
 text(875, 147, "Refuses when unsure", cls="refuse", size=12, weight=700, anchor="end")
 card(cols[0][0], 160, cols[0][1], 150, "Admission webhooks", ["Refuse unsafe specs, and", "unsigned or unpinned images"], chips=("Load", "Location"))
 card(cols[1][0], 160, cols[1][1], 150, "Controller", ["Places in an allowed region,", "verifies, tests, rolls out"], chips=("Load", "Location", "Release"))
-card(cols[2][0], 160, cols[2][1], 150, "Proxy", ["Verifies each caller; only", "their team's models"], chips=("Access",))
+card(cols[2][0], 160, cols[2][1], 150, "Proxy", ["Can verify each caller;", "then only their team's models"], chips=("Access",))
 
 # row 3: GPU nodes
 add('<rect x="40" y="410" width="850" height="170" rx="16" class="band-g"/>')
