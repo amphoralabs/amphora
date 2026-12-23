@@ -311,6 +311,8 @@ chart-check: kustomize helm ## Fail if the Helm chart is out of date, does not l
 			echo "the values schema accepts --set $$bad"; exit 1; fi; \
 	done; \
 	$(HELM) template amphora charts/amphora -n amphora-system > "$$d/default.yaml"; \
+	$(HELM) template amphora charts/amphora -n amphora-system --set proxy.callerCertificates=null | \
+		diff "$$d/default.yaml" - || { echo "the chart needs values an older release does not have"; exit 1; }; \
 	$(HELM) template amphora charts/amphora -n amphora-system \
 		--set proxy.callerCertificates.enabled=true > "$$d/default-callers.yaml"; \
 	$(HELM) template amphora charts/amphora -n other-ns --set proxy.callerCertificates.enabled=true \

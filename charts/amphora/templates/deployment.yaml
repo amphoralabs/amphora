@@ -131,7 +131,7 @@ spec:
         - -upstream-client-cert=/upstream-tls/tls.crt
         - -upstream-client-key=/upstream-tls/tls.key
         - -upstream-ca=/upstream-tls/ca.crt
-{{- if .Values.proxy.callerCertificates.enabled }}
+{{- if (.Values.proxy.callerCertificates).enabled }}
         - -tls-cert=/caller-tls/tls.crt
         - -tls-key=/caller-tls/tls.key
         - -tls-client-ca=/caller-tls/ca.crt
@@ -144,7 +144,7 @@ spec:
           httpGet:
             path: /healthz
             port: http
-{{- if .Values.proxy.callerCertificates.enabled }}
+{{- if (.Values.proxy.callerCertificates).enabled }}
             scheme: HTTPS
 {{- end }}
           initialDelaySeconds: 5
@@ -159,7 +159,7 @@ spec:
           httpGet:
             path: /readyz
             port: http
-{{- if .Values.proxy.callerCertificates.enabled }}
+{{- if (.Values.proxy.callerCertificates).enabled }}
             scheme: HTTPS
 {{- end }}
           initialDelaySeconds: 2
@@ -176,7 +176,7 @@ spec:
         - mountPath: /upstream-tls
           name: upstream-tls
           readOnly: true
-{{- if .Values.proxy.callerCertificates.enabled }}
+{{- if (.Values.proxy.callerCertificates).enabled }}
         - mountPath: /caller-tls
           name: caller-tls
           readOnly: true
@@ -189,7 +189,7 @@ spec:
       - name: upstream-tls
         secret:
           secretName: amphora-proxy-client
-{{- if .Values.proxy.callerCertificates.enabled }}
+{{- if (.Values.proxy.callerCertificates).enabled }}
       - name: caller-tls
         secret:
           secretName: amphora-proxy-serving

@@ -39,7 +39,8 @@ Off by default. `config/samples/podtls-callers`, or `proxy.callerCertificates.en
 turns it on with a CA of its own for callers ([install, step 4](install.md)). That CA's issuer is
 namespaced to `amphora-system`, because a tenant who can create `Certificate` objects could use a
 cluster-wide issuer to obtain another tenant's name. Anyone who can create `Certificate` or
-`CertificateRequest` objects, or read Secrets, in `amphora-system` can act as any tenant.
+`CertificateRequest` objects, read Secrets, or create pods (which can mount those Secrets) in
+`amphora-system` can act as any tenant.
 
 With `-tls-cert`, `-tls-key` and
 `-tls-client-ca`, callers must present a certificate signed by that CA. The tenant is taken from

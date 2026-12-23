@@ -97,8 +97,9 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 
 **4. Identify callers.** The proxy can require a client certificate from every caller and let it reach
 only the models in the namespace the certificate names. The settings below are newer than
-v0.1.0-beta.1 and need a checkout. With Helm, set
-`--set proxy.callerCertificates.enabled=true`. With kustomize, use `config/samples/podtls-callers`
+v0.1.0-beta.1 and need a checkout. With Helm, run there
+`helm upgrade --install amphora ./charts/amphora -n amphora-system --create-namespace --reset-then-reuse-values --set proxy.callerCertificates.enabled=true`.
+With kustomize, use `config/samples/podtls-callers`
 instead of `config/samples/podtls` in step 1. This adds a CA for callers (the `amphora-callers` issuer in
 `amphora-system`), issues the proxy a serving certificate, and switches the `amphora-proxy` Service from
 http to https on the same port, so change your clients at the same time.
