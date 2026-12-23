@@ -47,7 +47,8 @@ CycloneDX inventory of what ran (models, model file signers, images, regions, te
 Some checks are switched on by configuration: signatures need the signers you trust (public keys, a
 CA such as NVIDIA's, or a Sigstore identity), caller identity
 needs a client CA or your OpenID Connect provider, the network policies are applied per tenant namespace, and the record needs a signing
-key and a bucket. Until you set one up, that check does not run: without caller identity, for example, the
+key and a bucket. Until you set one up, that check does not run (a deployment that declares model files is
+refused until you add a model signer): without caller identity, for example, the
 proxy does not check who is calling, and any caller can reach any model. Placement, tenancy and the release checks work out of the box.
 
 The load, location and connect checks can also cover model servers Amphora does not run (a vLLM
@@ -81,8 +82,9 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
    step by step, with automatic rollback if its requests start failing. A version that fails is
    removed and the current one keeps serving.
 3. **Model servers you already run.** Label a namespace `amphora.amphora.sh/gate=enforce` and every new
-   pod in it passes the same Load and Location checks: with signing set up, its image must be signed and
-   pinned, its allowed regions are enforced, and its declared model files are verified before the server starts. The rest
+   pod in it passes the same Load and Location checks: its allowed regions are
+   enforced and, with signing set up, its image must be signed and pinned and its declared model files are
+   verified before the server starts. The rest
    of the cluster is not affected. These servers keep their own Services: the proxy's caller checks
    cover only the models Amphora runs, and in gateway mode the gateway's access check also covers servers
    whose pods all went through the gate ([details](docs/security-controls.md#behind-an-inference-gateway-opt-in)).

@@ -7,15 +7,19 @@ a model may serve:
 
 | Check | What it stops |
 |---|---|
-| **Load** | A tampered or unknown model going live: images must be signed and are pinned to their digest; model files must carry an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature from a signer you trust. |
+| **Load** | A tampered or unknown model going live: once you configure the signers you trust, images must be signed and are pinned to their digest, and the model files a deployment declares must carry an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature. |
 | **Connect** | A model server sending data out: shipped network policies, applied per tenant namespace, block outbound traffic from model pods. |
-| **Access** | One team or customer reaching another's model: callers identify with a client certificate or an OpenID Connect token and reach only their own namespace's models. |
+| **Access** | One team or customer reaching another's model: once you turn on client certificates or OpenID Connect tokens, each caller is identified and reaches only its own namespace's models. |
 | **Location** | A model running outside its allowed regions: models are placed only on nodes in those regions. |
 | **Release** | A bad version reaching users: a new version must pass a health probe and, if you set them, canary prompts before it takes traffic, and is rolled back if its requests start failing. |
 
 Every decision and every request allowed or refused goes into a signed, hash-chained record in S3 Object
-Lock storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check fails
-closed.
+Lock storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check you
+turn on fails closed.
+
+Placement, tenancy and the release checks work out of the box. Signature checks, caller identity, the
+network policies and the audit record need setting up after the install. Until caller identity is on, the
+proxy does not check who is calling, and any caller can reach any model.
 
 > **Beta:** not yet independently security-reviewed; try it on a non-critical cluster first. See the
 > [known limitations](https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md) and
