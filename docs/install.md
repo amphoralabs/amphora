@@ -215,7 +215,9 @@ Images signed keylessly (`cosign sign registry.example/models/llm@sha256:<digest
 example in a CI workflow) need no key of yours: trust the signer's identity instead of, or beside, the
 key. Put the Sigstore trusted root, which `cosign initialize` writes to
 `~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json`, in the same ConfigMap
-(`--from-file=trusted_root.json`) and give the manager:
+(`--from-file=trusted_root.json`) and give the manager these arguments in the patch above,
+whose volume and volume mount stay. Without a key of your own, leave `cosign.pub` out of the ConfigMap
+and `--image-signing-public-key` out of the patch:
 
 ```yaml
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-oidc-issuer=https://token.actions.githubusercontent.com}

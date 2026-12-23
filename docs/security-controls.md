@@ -313,7 +313,7 @@ labelled are not checked until they are re-created. Setting it up: [install](ins
   whose label is removed and added again between two of the manager's reads keeps its old stamp.
 - **Images:** with a trusted image signer, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
-  by the key. A passing image is not re-checked for 10 minutes.
+  by a trusted signer. A passing image is not re-checked for 10 minutes.
 - **Location:** with the namespace annotation `amphora.amphora.sh/allowed-regions: "eu-west-1,..."`,
   every pod gets a required node affinity on `topology.kubernetes.io/region` (added to each of its
   existing required terms), and a pod that is not restricted to those regions, or is bound to a node
