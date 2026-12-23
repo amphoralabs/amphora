@@ -225,8 +225,11 @@ and `--image-signing-public-key` out of the patch:
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-trusted-root=/etc/amphora/signing/trusted_root.json}
 ```
 
-(`--image-signing-identity-regexp` matches several identities; anchor it with `^` and `$`.) Refresh the
-trusted root when Sigstore rotates its keys, or new signatures stop verifying.
+(`--image-signing-identity-regexp` matches several identities; anchor it with `^` and `$`.) The
+manager reads the trusted root when it starts: when Sigstore rotates its keys, update the file in the
+ConfigMap and restart the manager
+(`kubectl rollout restart deployment/amphora-controller-manager -n amphora-system`), or new signatures
+stop verifying.
 
 **Optional: require signed model files.** Sign the model directory with the OpenSSF tool and give the
 manager the public key and the verifier image:
