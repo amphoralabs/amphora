@@ -136,8 +136,13 @@ kubectl delete secret amphora-caller-ca -n amphora-system
 until kubectl get secret amphora-caller-ca -n amphora-system; do sleep 1; done
 kubectl delete secret amphora-proxy-serving amphora-caller-team-a -n amphora-system   # and every other tenant's
 until kubectl get secret amphora-proxy-serving -n amphora-system; do sleep 1; done
+old=$(kubectl get pods -n amphora-system -l app.kubernetes.io/component=proxy -o name)
 kubectl rollout restart deployment/amphora-proxy -n amphora-system
+echo "$old" | xargs kubectl wait --for=delete -n amphora-system --timeout=5m
 ```
+
+The old certificates work until the last command returns: a proxy that is told to stop keeps serving for a
+few seconds.
 
 To use certificates from your own CA instead, give the proxy `-tls-cert`, `-tls-key` and
 `-tls-client-ca`, and set `scheme: HTTPS` on its liveness and readiness probes, as
