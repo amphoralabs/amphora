@@ -744,8 +744,11 @@ spec:
 		waitSecret("amphora-caller-ca")
 		kubectl("delete", "secret", "amphora-proxy-serving", "amphora-caller-"+tenantNS, "-n", systemNS)
 		waitSecret("amphora-proxy-serving")
+		oldProxies := strings.Fields(kubectl("get", "pods", "-n", systemNS, "-l", "app.kubernetes.io/component=proxy",
+			"-o", "name"))
 		kubectl("rollout", "restart", "deployment/amphora-proxy", "-n", systemNS)
-		kubectl("rollout", "status", "deployment/amphora-proxy", "-n", systemNS, "--timeout=5m")
+		// A proxy that is stopping still serves, and still trusts the old CA.
+		kubectl(append([]string{"wait", "--for=delete", "-n", systemNS, "--timeout=5m"}, oldProxies...)...)
 		Eventually(func() string { out, _ := call("/own"); return out }, 4*time.Minute, 3*time.Second).
 			Should(ContainSubstring("status=200"), "the reissued certificate")
 		out, err = call("/tmp/old")
