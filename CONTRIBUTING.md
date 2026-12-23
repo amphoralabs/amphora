@@ -11,7 +11,8 @@ upgrade notes in each release's notes.
 2. You need Go (the version in `go.mod`), Docker, `kubectl` and `make`. No GPU: the tests and the kind clusters
    below use a stand-in model server. `make` downloads the other tools (kind, kustomize, golangci-lint,
    envtest) into `bin/`.
-3. Run `make lint` and `make test` before opening a PR. For changes to the install path, webhooks,
+3. Run `make lint` and `make test` before opening a PR, and `make test-race` when you change concurrent
+   code (CI runs all three). For changes to the install path, webhooks,
    manifests or pod behaviour, also run `make test-e2e` or `make test-deploy` (each creates its own kind
    cluster). `make help` lists every target.
 
