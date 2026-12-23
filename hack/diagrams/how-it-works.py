@@ -23,11 +23,11 @@ def chip(x, y, name):
     add(f'<rect x="{x}" y="{y}" width="{w:.0f}" height="22" rx="11" fill="{bg}" class="chip-{name}"/>')
     add(f'<text x="{x + w/2:.0f}" y="{y + 15}" font-size="12" font-weight="700" fill="{fg}" text-anchor="middle" class="chiptext-{name}">{name}</text>')
     return x + w + 6
-def card(x, y, w, h, title, lines, cls="card", chips=()):
+def card(x, y, w, h, title, lines, cls="card", chips=(), top=50, step=19):
     add(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" class="{cls}"/>')
     text(x + 16, y + 28, title, size=15, weight=700)
     for i, l in enumerate(lines):
-        text(x + 16, y + 50 + i * 19, l, cls="s", size=13)
+        text(x + 16, y + top + i * step, l, cls="s", size=13)
     cx = x + 16
     for c in chips:
         cx = chip(cx, y + h - 34, c)
@@ -98,11 +98,11 @@ text(735, 562, "no outbound connections", cls="s", size=12)
 add('<rect x="995" y="120" width="210" height="430" rx="16" class="band-p"/>')
 text(1015, 147, "PROOF", cls="cap", size=12, weight=700)
 card(1010, 160, 180, 150, "Audit record", ["signed, hash-chained,", "locked against edits", "(S3 Object Lock)"])
-card(1010, 435, 180, 95, "amphora-audit", ["verifies the chain,", "writes a report"])
+card(1010, 435, 180, 95, "amphora-audit", ["verifies the chain,", "writes a report and", "an inventory"], top=48, step=17)
 
 # edges
 arrow(cx[0], 76, cx[0], 160); label(cx[0] + 10, 102, ["ModelDeployment, or Pods", "in a gated namespace"])
-arrow(700, 76, 700, 160); label(690, 102, ["request with a", "client certificate"], anchor="end")
+arrow(700, 76, 700, 160); label(690, 102, ["request with a", "certificate or token"], anchor="end")
 arrow(285, 235, 355, 235); label(320, 226, ["admitted"], anchor="middle")
 arrow(580, 235, 650, 235); label(615, 207, ["only what", "passed"], anchor="middle")
 arrow(cx[0], 310, cx[0], 435); label(cx[0] + 10, 355, ["admitted; model files", "checked before start"])
