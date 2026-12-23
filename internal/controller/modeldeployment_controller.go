@@ -71,7 +71,7 @@ const (
 	// pod was removed and the deployment will be re-placed after a backoff.
 	PhaseRolledBack = "RolledBack"
 	// PhasePromotionPaused means consecutive gate failures hit
-	// evalFailureThreshold; an operator must set approvePromotionAnnotation.
+	// evalFailureThreshold; an operator must set ApprovePromotionAnnotation.
 	PhasePromotionPaused = "PromotionPaused"
 	// PhasePending means no node currently has capacity; the controller
 	// retries on pendingRequeueInterval.

@@ -32,6 +32,7 @@ const (
 	imageV2      = "registry.example/llm@sha256:bbb"
 	controllerID = "controller"
 	teamA        = "team-a"
+	approverName = "alice"
 	servingPod   = "llm-serve"
 	candidatePod = "llm-serve-2"
 	teamB        = "team-b"
@@ -66,7 +67,7 @@ func recordActivity(t *testing.T, priv ed25519.PrivateKey) DirStore {
 			Reason: "RolloutErrors", Details: md("2", imageV2, map[string]string{DetailCandidate: candidatePod,
 				DetailPod: servingPod, DetailMessage: "3 of 20 requests | failed"})},
 		{Kind: KindDeploymentApproval, Subject: testSubject, Actor: controllerID, Decision: decisionAllow,
-			Details: md("2", imageV2, map[string]string{"evalFailures": "3"})},
+			Details: md("2", imageV2, map[string]string{"evalFailures": "3", DetailApprovedBy: approverName})},
 		{Kind: KindDeploymentPhase, Subject: testSubject, Actor: controllerID, Decision: "Warming",
 			Details: md("2", imageV2, map[string]string{DetailFrom: "Scheduled"})},
 		{Kind: KindDeploymentPhase, Subject: otherSubject, Actor: controllerID, Decision: phaseRejected,
@@ -129,6 +130,9 @@ func TestReportSummarisesTheRecord(t *testing.T) {
 	if s := d.Events[1].Summary; !strings.Contains(s, "llm-serve took traffic") ||
 		!strings.Contains(s, "sha256:files") {
 		t.Errorf("promotion summary %q", s)
+	}
+	if e := d.Events[4]; e.ApprovedBy != approverName || e.Summary != "alice approved a retry after 3 failed attempts" {
+		t.Errorf("approval does not name its account: %+v", e)
 	}
 	if d.Events[3].Generation != "2" || d.Events[3].Image != imageV2 {
 		t.Errorf("rollback names its version: %+v", d.Events[3])

@@ -65,9 +65,12 @@ const (
 	DetailChecker        = "checker"
 	DetailCheckerSummary = "checkerSummary"
 	DetailMessage        = "message"
-	DetailWeight         = "weight"
-	DetailStatus         = "status"
-	DetailTenantSource   = "tenantSource"
+	// DetailApprovedBy is the Kubernetes account that approved a paused
+	// promotion.
+	DetailApprovedBy   = "approvedBy"
+	DetailWeight       = "weight"
+	DetailStatus       = "status"
+	DetailTenantSource = "tenantSource"
 	// DetailGateway is the certificate name of the gateway that passed on
 	// the tenant's certificate (tenant source TenantSourceGatewayCertificate).
 	DetailGateway = "gateway"

@@ -50,7 +50,8 @@ const (
 
 // eventDetails are the audit details copied into an Event's message, in order.
 var eventDetails = []string{
-	auditDetailPod, auditDetailCandidate, auditDetailWeight, auditDetailModelSigner, auditDetailMessage,
+	auditDetailPod, auditDetailCandidate, auditDetailWeight, auditDetailModelSigner, auditDetailApprovedBy,
+	auditDetailMessage,
 }
 
 // emitEvent mirrors a decision about md as a Kubernetes Event, so

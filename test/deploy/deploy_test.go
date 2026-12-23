@@ -632,6 +632,29 @@ spec: {image: "amphora-stubmodel:deploy", tenancyClass: SingleTenant}
 
 	It("keeps serving under steady traffic and repeated releases for DEPLOY_SOAK", soak)
 
+	It("stamps an approval with the account that gave it, whatever name the caller writes", func() {
+		const approve, by = "amphora.amphora.sh/approve-promotion", "amphora.amphora.sh/promotion-approved-by"
+		if releaseTag != "" {
+			Skip("only for this checkout's manager")
+		}
+		annotate := func(user string, annotations ...string) {
+			GinkgoHelper()
+			kubectl(append([]string{"annotate", "modeldeployment", modelName, "-n", tenantNS, "--overwrite",
+				"--as=" + user, "--as-group=system:masters"}, annotations...)...)
+		}
+		stamp := func() string {
+			return jsonpath("modeldeployment", modelName, tenantNS,
+				`{.metadata.annotations.amphora\.amphora\.sh/promotion-approved-by}`)
+		}
+		// The deployment is not paused, so the approval waits on it.
+		annotate("alice", approve+"=true", by+"=mallory")
+		Expect(stamp()).To(Equal("alice"))
+		annotate("mallory", by+"=mallory")
+		Expect(stamp()).To(Equal("alice"))
+		annotate("alice", approve+"-")
+		Expect(stamp()).To(BeEmpty())
+	})
+
 	It("identifies callers by client certificate once caller certificates are turned on", func() {
 		if os.Getenv("DEPLOY_CHART") != "" {
 			Skip("a published chart is tested with its default values")

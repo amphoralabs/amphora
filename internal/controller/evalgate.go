@@ -37,9 +37,13 @@ const (
 	// (false-negative handling), so a flaky probe cannot loop
 	// swap/rollback forever.
 	evalFailureThreshold = 3
-	// approvePromotionAnnotation, set to "true" on a paused ModelDeployment,
+	// ApprovePromotionAnnotation, set to "true" on a paused ModelDeployment,
 	// resets the circuit breaker and lets promotion resume.
-	approvePromotionAnnotation = "amphora.amphora.sh/approve-promotion"
+	ApprovePromotionAnnotation = "amphora.amphora.sh/approve-promotion"
+	// ApprovedByAnnotation holds the account that set
+	// ApprovePromotionAnnotation, until the approval is used. The admission
+	// webhook writes it; a value from anyone else is replaced or refused.
+	ApprovedByAnnotation = "amphora.amphora.sh/promotion-approved-by"
 	// evalRetryInterval is the poll interval while waiting for a pod to
 	// become Ready.
 	evalRetryInterval = 5

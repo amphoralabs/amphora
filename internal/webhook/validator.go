@@ -51,9 +51,11 @@ import (
 //+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1beta1-modeldeployment,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=modeldeployments,verbs=create;update,versions=v1beta1,name=vmodeldeployment.kb.io,admissionReviewVersions=v1
 //+kubebuilder:webhook:path=/validate-amphora-amphora-sh-v1beta1-pausepool,mutating=false,failurePolicy=fail,sideEffects=None,groups=amphora.amphora.sh,resources=pausepools,verbs=create;update,versions=v1beta1,name=vpausepool.kb.io,admissionReviewVersions=v1
 
-// SetupWithManager registers both validators with mgr's webhook server.
+// SetupWithManager registers both validators, and the webhook that stamps who
+// approved a promotion, with mgr's webhook server.
 // md configures the ModelDeployment validator from what the manager verifies.
 func SetupWithManager(mgr ctrl.Manager, md ModelDeploymentValidator) error {
+	setupApproverStamp(mgr)
 	if err := ctrl.NewWebhookManagedBy(mgr).For(&amphorav1beta1.ModelDeployment{}).
 		WithValidator(&md).Complete(); err != nil {
 		return fmt.Errorf("registering ModelDeployment webhook: %w", err)
@@ -92,15 +94,17 @@ type ModelDeploymentValidator struct {
 var _ admission.CustomValidator = &ModelDeploymentValidator{}
 
 // ValidateCreate implements admission.CustomValidator.
-func (v *ModelDeploymentValidator) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	return v.validate(obj)
+func (v *ModelDeploymentValidator) ValidateCreate(ctx context.Context, obj runtime.Object) (admission.Warnings, error) {
+	warnings, err := v.validate(obj)
+	return warnings, errors.Join(err, validateApprover(ctx, &amphorav1beta1.ModelDeployment{}, obj))
 }
 
 // ValidateUpdate implements admission.CustomValidator. The same rules apply
 // to the new object; tenancyClass immutability is enforced by the CRD's CEL
 // rule and is deliberately not duplicated here.
-func (v *ModelDeploymentValidator) ValidateUpdate(_ context.Context, _, newObj runtime.Object) (admission.Warnings, error) {
-	return v.validate(newObj)
+func (v *ModelDeploymentValidator) ValidateUpdate(ctx context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
+	warnings, err := v.validate(newObj)
+	return warnings, errors.Join(err, validateApprover(ctx, oldObj, newObj))
 }
 
 // ValidateDelete implements admission.CustomValidator. Deletes are not

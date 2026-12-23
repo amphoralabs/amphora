@@ -86,6 +86,7 @@ const (
 	auditDetailImage        = audit.DetailImage
 	auditDetailTenancyClass = audit.DetailTenancyClass
 	auditDetailEvalFailures = "evalFailures"
+	auditDetailApprovedBy   = audit.DetailApprovedBy
 	auditDetailModelDigest  = audit.DetailModelFilesDigest
 	auditDetailModelSigner  = audit.DetailModelSigner
 	auditDetailCodeFiles    = audit.DetailModelCodeFiles

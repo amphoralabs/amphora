@@ -51,6 +51,18 @@ after a second (`status.lastEvalFailureTime` records the last one), and after 3 
 promotion pauses until an operator approves. Without canaries only
 latency is checked and `QualityVerified` stays `False`.
 
+To approve, set an annotation; the controller removes it when it uses the approval, and tries again:
+
+```bash
+kubectl annotate modeldeployment <name> -n <namespace> amphora.amphora.sh/approve-promotion=true
+```
+
+The admission webhook writes the account that set it to `amphora.amphora.sh/promotion-approved-by`, and the
+audit record and its report name that account. Nobody can write another name there: the webhook replaces it, and
+a request that still carries a different one is refused. If the spec changes while an approval waits, the
+account that changed it becomes the approver. The account is the one the Kubernetes API server
+authenticated: with a GitOps tool that is the tool's service account, and the person is in its Git history.
+
 ## Replacing a serving model
 
 A change to the spec of a `Serving` deployment (new image,

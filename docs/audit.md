@@ -26,7 +26,7 @@ entries, or the bucket, before their retention ends: for a trial, set a short on
   names the verified model files' digest, the node and the node's region),
   release decisions (a new version that failed, each change of its share of traffic during a rollout,
   and the moment a new version takes all requests and the old one stops serving), promotion approvals
-  and the deletion of a deployment. A **promotion to `Serving` is written and confirmed before traffic may reach
+  (with the Kubernetes account that gave them) and the deletion of a deployment. A **promotion to `Serving` is written and confirmed before traffic may reach
   the pod**: while the store cannot be written, a pod that passed the eval gate stays `Warming`
   (condition `PromotionRecorded=False`, reason `AuditUnavailable`) and is retried every 10s. A store
   that stops answering counts as unavailable: confirming a promotion gives up after 10s, even while a
@@ -58,8 +58,8 @@ record and then reports what it shows, for everything or one `-namespace` or `-d
 optional `-since`/`-until` period: whether the record verified (chain by chain), every decision
 about each deployment in time order (versions promoted, with the checks they passed and the model
 files' digest; versions refused, rolled back or paused; traffic shares during a rollout; operator
-approvals), requests per model through the proxy (allowed, refused by reason, callers, and how many
-callers' tenant came from the header rather than a certificate) and the pod gate's decisions
+approvals and who gave them), requests per model through the proxy (allowed, refused by reason, callers,
+and how many callers' tenant came from the header rather than a certificate) and the pod gate's decisions
 (counts, and every refusal in full). `-format markdown` (default) is for people, `-format json` for
 tools; `-o` writes to a file. A record that does not verify still gets a report, which says so on
 top and marks every decision read from a damaged chain *unverified*, and the command exits 1.
