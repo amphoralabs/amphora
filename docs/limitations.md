@@ -98,7 +98,8 @@ What Amphora does not do, or does only partly, today.
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
 - **Image verification trusts at most one public key and one keyless identity** (or identity pattern).
   Several keys, signatures made with other certificates, and cosign's older `.sig` tag format are not
-  supported. The Sigstore trusted root is a file: it is not refreshed automatically. Only the model
+  supported. The Sigstore trusted root is a file: it is not refreshed automatically. Only the
+  first 16 Sigstore bundles attached to a digest are read, attestations included. Only the model
   image is checked, not the pause image of pool pods or the TLS sidecar image. An image is checked
   when its spec generation is first seen, not again later, so revoking a key does not stop a deployment
   that already passed until its spec changes. Registry credentials come from the manager's Docker config
