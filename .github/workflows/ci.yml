@@ -79,6 +79,22 @@ jobs:
         # excluded, matching local dev workflow.
         run: make test
 
+  race:
+    # The same tests with Go's race detector, which fails a test when two goroutines use the same
+    # memory without synchronisation.
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go test -race
+        run: make test-race
+
   vuln-scan:
     runs-on: ubuntu-latest
     steps:

@@ -116,6 +116,10 @@ vet: ## Run go vet against code.
 test: manifests generate fmt vet envtest ## Run tests.
 	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway) -coverprofile cover.out
 
+.PHONY: test-race
+test-race: envtest ## Run the same tests with Go's race detector (needs cgo and a C compiler).
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" CGO_ENABLED=1 go test -race $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway)
+
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
 # MinIO server for the audit Object Lock tests. MinIO no longer publishes community images; this is
 # Chainguard's free rebuild of the upstream server, pinned by digest.

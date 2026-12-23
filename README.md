@@ -165,6 +165,7 @@ Requires Go (see `go.mod`) and Docker for the end-to-end tests.
 
 ```bash
 make test             # unit and envtest suites
+make test-race        # the same suites with Go's race detector
 make test-e2e         # builds the images and runs the full path on a throwaway kind cluster
 make lint             # golangci-lint (the version CI uses)
 make shellcheck       # every shell script
