@@ -80,7 +80,8 @@ func main() {
 	var probeAddr string
 	var secureMetrics bool
 	var podTLSImage, podTLSSecret, podTLSGateways, podClientCert, podClientKey, podCA string
-	var imageSigningKey, checkerCA string
+	var checkerCA string
+	var imageSigning imageSigningFlags
 	var modelSigning modelSigningFlags
 	var checkerFlags checkerList
 	var proxyMetricsPort int
@@ -106,9 +107,7 @@ func main() {
 	flag.StringVar(&podClientCert, "pod-client-cert", "", "controller client certificate for sidecar-protected pods")
 	flag.StringVar(&podClientKey, "pod-client-key", "", "private key for -pod-client-cert")
 	flag.StringVar(&podCA, "pod-ca", "", "CA bundle pod serving certificates must chain to")
-	flag.StringVar(&imageSigningKey, "image-signing-public-key", "",
-		"PEM public key (cosign) every model image must be signed with. When set, images must be pinned by digest "+
-			"and a deployment whose image signature does not verify never runs")
+	imageSigning.bind(flag.CommandLine)
 	modelSigning.bind(flag.CommandLine)
 	flag.Var(&checkerFlags, "checker",
 		"Register an eval-gate checker as name=url (http or https; repeatable). Deployments select it with "+
@@ -206,19 +205,12 @@ func main() {
 
 	// Typed as the interface so that "off" is a true nil, not a nil pointer.
 	var imageVerifier controller.ImageVerifier
-	if imageSigningKey != "" {
-		keyPEM, err := os.ReadFile(imageSigningKey) // #nosec G304 -- operator-supplied path
-		if err != nil {
-			setupLog.Error(err, "reading -image-signing-public-key")
-			os.Exit(1)
-		}
-		v, err := imageverify.NewFromPEM(keyPEM)
-		if err != nil {
-			setupLog.Error(err, "loading -image-signing-public-key")
-			os.Exit(1)
-		}
+	if v, err := imageSigning.verifier(); err != nil {
+		setupLog.Error(err, "model image signature verification")
+		os.Exit(1)
+	} else if v != nil {
 		imageVerifier = v
-		setupLog.Info("model image signature verification enabled", "publicKey", imageSigningKey)
+		setupLog.Info("model image signature verification enabled", "signers", imageSigning.signers())
 	}
 
 	modelVerify, err := modelSigning.config()
@@ -322,14 +314,95 @@ type controllers struct {
 	proxySelector    string
 }
 
-// proxyTraffic reads the proxy's request counts for rollouts, or is nil
-// (rollouts refused) when port is 0.
+// keylessFlags name the identity trusted for keyless signatures.
+type keylessFlags struct {
+	issuer, identity, identityRegexp, trustedRoot string
+}
+
+// load returns the identity, or nil when no flag is set. prefix is the
+// flags' common prefix, for the error message.
+func (f keylessFlags) load(prefix string) (*modelverify.Keyless, error) {
+	if f == (keylessFlags{}) {
+		return nil, nil
+	}
+	if f.trustedRoot == "" {
+		return nil, fmt.Errorf("keyless signing needs -%s-trusted-root", prefix)
+	}
+	b, err := os.ReadFile(f.trustedRoot) // #nosec G304 -- operator-supplied path
+	if err != nil {
+		return nil, err
+	}
+	return &modelverify.Keyless{Issuer: f.issuer, Identity: f.identity, IdentityRegexp: f.identityRegexp,
+		TrustedRoot: b}, nil
+}
+
+// String describes the identity for the startup log.
+func (f keylessFlags) String() string {
+	return "keyless " + f.identity + f.identityRegexp + " (" + f.issuer + ")"
+}
+
+// imageSigningFlags name the signers model images may be signed by.
+type imageSigningFlags struct {
+	publicKey string
+	keyless   keylessFlags
+}
+
+func (f *imageSigningFlags) bind(fs *flag.FlagSet) {
+	fs.StringVar(&f.publicKey, "image-signing-public-key", "",
+		"PEM public key (cosign) trusted to sign model images. With any trusted image signer, images must be pinned "+
+			"by digest and a deployment whose image signature does not verify never runs")
+	fs.StringVar(&f.keyless.issuer, "image-signing-oidc-issuer", "",
+		"OIDC issuer of the identity trusted for keylessly signed model images (`cosign sign` without a key)")
+	fs.StringVar(&f.keyless.identity, "image-signing-identity", "",
+		"identity (email or workflow URI) trusted for keylessly signed model images")
+	fs.StringVar(&f.keyless.identityRegexp, "image-signing-identity-regexp", "",
+		"pattern matching the trusted identity, instead of -image-signing-identity")
+	fs.StringVar(&f.keyless.trustedRoot, "image-signing-trusted-root", "",
+		"Sigstore trusted root (trusted_root.json) keyless image signatures are checked against")
+}
+
+// verifier returns the image verifier, or nil when no signer is trusted.
+func (f *imageSigningFlags) verifier() (*imageverify.Verifier, error) {
+	var p imageverify.Policy
+	if f.publicKey != "" {
+		b, err := os.ReadFile(f.publicKey) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			return nil, err
+		}
+		if len(b) == 0 {
+			return nil, fmt.Errorf("-image-signing-public-key %s is empty", f.publicKey)
+		}
+		p.PublicKey = b
+	}
+	k, err := f.keyless.load("image-signing")
+	if err != nil {
+		return nil, err
+	}
+	p.Keyless = k
+	if p.PublicKey == nil && p.Keyless == nil {
+		return nil, nil
+	}
+	return imageverify.New(p)
+}
+
+// signers describes the trusted image signers for the startup log.
+func (f *imageSigningFlags) signers() []string {
+	var out []string
+	if f.publicKey != "" {
+		out = append(out, "key "+f.publicKey)
+	}
+	if f.keyless != (keylessFlags{}) {
+		out = append(out, f.keyless.String())
+	}
+	return out
+}
+
 // modelSigningFlags name the signers model files (spec.modelFiles and gated
 // pods) may be signed by, and the image that verifies them.
 type modelSigningFlags struct {
-	publicKey, certificateRoots, verifierImage    string
-	issuer, identity, identityRegexp, trustedRoot string
-	allowRemoteCode                               bool
+	publicKey, certificateRoots, verifierImage string
+	keyless                                    keylessFlags
+	allowRemoteCode                            bool
 }
 
 func (f *modelSigningFlags) bind(fs *flag.FlagSet) {
@@ -338,13 +411,13 @@ func (f *modelSigningFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.certificateRoots, "model-signing-certificate-roots", "",
 		"PEM file of CA certificates trusted for model files signed with a certificate (`model_signing sign "+
 			"certificate`, as NVIDIA signs NGC models)")
-	fs.StringVar(&f.issuer, "model-signing-oidc-issuer", "",
+	fs.StringVar(&f.keyless.issuer, "model-signing-oidc-issuer", "",
 		"OIDC issuer of the identity trusted for keylessly signed model files (`model_signing sign sigstore`)")
-	fs.StringVar(&f.identity, "model-signing-identity", "",
+	fs.StringVar(&f.keyless.identity, "model-signing-identity", "",
 		"identity (email or workflow URI) trusted for keylessly signed model files")
-	fs.StringVar(&f.identityRegexp, "model-signing-identity-regexp", "",
+	fs.StringVar(&f.keyless.identityRegexp, "model-signing-identity-regexp", "",
 		"pattern matching the trusted identity, instead of -model-signing-identity")
-	fs.StringVar(&f.trustedRoot, "model-signing-trusted-root", "",
+	fs.StringVar(&f.keyless.trustedRoot, "model-signing-trusted-root", "",
 		"Sigstore trusted root (trusted_root.json) keyless signatures are checked against")
 	fs.StringVar(&f.verifierImage, "model-verifier-image", "",
 		"amphora-modelverify image run as an init container to verify model files before the model server "+
@@ -373,17 +446,11 @@ func (f *modelSigningFlags) config() (*controller.ModelVerifyConfig, error) {
 		}
 		p.CertificateRoots = string(b)
 	}
-	if f.issuer != "" || f.identity != "" || f.identityRegexp != "" || f.trustedRoot != "" {
-		if f.trustedRoot == "" {
-			return nil, errors.New("keyless model signing needs -model-signing-trusted-root")
-		}
-		b, err := os.ReadFile(f.trustedRoot) // #nosec G304 -- operator-supplied path
-		if err != nil {
-			return nil, err
-		}
-		p.Keyless = &modelverify.Keyless{Issuer: f.issuer, Identity: f.identity, IdentityRegexp: f.identityRegexp,
-			TrustedRoot: b}
+	k, err := f.keyless.load("model-signing")
+	if err != nil {
+		return nil, err
 	}
+	p.Keyless = k
 	trusted := len(p.PublicKeys) > 0 || p.CertificateRoots != "" || p.Keyless != nil
 	if trusted != (f.verifierImage != "") {
 		return nil, errors.New("a trusted model signer and -model-verifier-image must be set together")
@@ -409,8 +476,8 @@ func (f *modelSigningFlags) signers() []string {
 	if f.certificateRoots != "" {
 		out = append(out, "certificate roots "+f.certificateRoots)
 	}
-	if f.issuer != "" {
-		out = append(out, "keyless "+f.identity+f.identityRegexp+" ("+f.issuer+")")
+	if f.keyless != (keylessFlags{}) {
+		out = append(out, f.keyless.String())
 	}
 	return out
 }
@@ -421,6 +488,8 @@ func measuresTraffic(proxyMetricsPort int, podTLS *controller.PodTLSConfig) bool
 	return proxyMetricsPort != 0 || podTLS.GatewayMode()
 }
 
+// proxyTraffic reads the proxy's request counts for rollouts, or is nil
+// (rollouts refused) when port is 0.
 func proxyTraffic(mgr ctrl.Manager, port int, namespace, selector string) (controller.TrafficReader, error) {
 	if port == 0 {
 		return nil, nil

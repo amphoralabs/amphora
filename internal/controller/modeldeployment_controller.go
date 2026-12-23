@@ -111,7 +111,7 @@ type ModelDeploymentReconciler struct {
 	APIReader client.Reader
 
 	// ImageVerifier, when set, requires every model image to be pinned by
-	// digest and signed by a trusted key before any pod runs it (fails
+	// digest and signed by a trusted signer before any pod runs it (fails
 	// closed; see ensureImageVerified). Nil turns the check off.
 	ImageVerifier ImageVerifier
 

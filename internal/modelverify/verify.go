@@ -238,15 +238,30 @@ func newKeyVerifier(publicKeyPEM []byte) (keyVerifier, error) {
 }
 
 func newKeylessVerifier(k *Keyless) (*keylessVerifier, error) {
+	v, id, err := k.Verifier()
+	if err != nil {
+		return nil, err
+	}
+	return &keylessVerifier{
+		verifier: v,
+		policy:   verify.NewPolicy(verify.WithoutArtifactUnsafe(), id),
+		issuer:   k.Issuer,
+	}, nil
+}
+
+// Verifier returns a verifier of Sigstore keyless signatures against k's
+// trusted root, and the policy option that requires k's identity. Both are
+// needed: the verifier alone accepts any Sigstore identity.
+func (k *Keyless) Verifier() (*verify.Verifier, verify.PolicyOption, error) {
 	if k.Issuer == "" {
-		return nil, errors.New("the OIDC issuer is required")
+		return nil, nil, errors.New("the OIDC issuer is required")
 	}
 	if (k.Identity == "") == (k.IdentityRegexp == "") {
-		return nil, errors.New("exactly one of the identity and the identity pattern is required")
+		return nil, nil, errors.New("exactly one of the identity and the identity pattern is required")
 	}
 	tr, err := root.NewTrustedRootFromJSON(k.TrustedRoot)
 	if err != nil {
-		return nil, fmt.Errorf("parsing the trusted root: %w", err)
+		return nil, nil, fmt.Errorf("parsing the trusted root: %w", err)
 	}
 	// As cosign and the reference tool: the certificate must carry a signed
 	// certificate timestamp, and the signature must be in the transparency
@@ -254,17 +269,13 @@ func newKeylessVerifier(k *Keyless) (*keylessVerifier, error) {
 	v, err := verify.NewVerifier(tr, verify.WithSignedCertificateTimestamps(1), verify.WithTransparencyLog(1),
 		verify.WithObserverTimestamps(1))
 	if err != nil {
-		return nil, fmt.Errorf("building verifier: %w", err)
+		return nil, nil, fmt.Errorf("building verifier: %w", err)
 	}
 	id, err := verify.NewShortCertificateIdentity(k.Issuer, "", k.Identity, k.IdentityRegexp)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return &keylessVerifier{
-		verifier: v,
-		policy:   verify.NewPolicy(verify.WithoutArtifactUnsafe(), verify.WithCertificateIdentity(id)),
-		issuer:   k.Issuer,
-	}, nil
+	return v, verify.WithCertificateIdentity(id), nil
 }
 
 type statement struct {

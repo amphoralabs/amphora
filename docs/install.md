@@ -211,6 +211,26 @@ Keep the `/-`: an `add` to `volumeMounts` or `volumes` without it replaces the l
 webhook's certificate. For a private registry, mount a Docker config Secret into the manager the same
 way and set `DOCKER_CONFIG` to its directory. From then on, `spec.image` must be pinned by digest.
 
+Images signed keylessly (`cosign sign registry.example/models/llm@sha256:<digest>` with no key, for
+example in a CI workflow) need no key of yours: trust the signer's identity instead of, or beside, the
+key. Put the Sigstore trusted root, which `cosign initialize` writes to
+`~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json`, in the same ConfigMap
+(`--from-file=trusted_root.json`) and give the manager these arguments in the patch above,
+whose volume and volume mount stay. Without a key of your own, leave `cosign.pub` out of the ConfigMap
+and `--image-signing-public-key` out of the patch:
+
+```yaml
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-oidc-issuer=https://token.actions.githubusercontent.com}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-identity=https://github.com/example/images/.github/workflows/sign.yml@refs/heads/main}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --image-signing-trusted-root=/etc/amphora/signing/trusted_root.json}
+```
+
+(`--image-signing-identity-regexp` matches several identities; anchor it with `^` and `$`.) The
+manager reads the trusted root when it starts: when Sigstore rotates its keys, update the file in the
+ConfigMap and restart the manager
+(`kubectl rollout restart deployment/amphora-controller-manager -n amphora-system`), or new signatures
+stop verifying.
+
 **Optional: require signed model files.** Sign the model directory with the OpenSSF tool and give the
 manager the public key and the verifier image:
 

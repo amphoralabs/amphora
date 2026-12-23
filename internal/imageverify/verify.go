@@ -15,18 +15,22 @@ limitations under the License.
 */
 
 // Package imageverify checks that a model image is pinned by digest and signed
-// with a trusted key before it is allowed to run.
+// by a trusted signer before it is allowed to run.
 //
 // Signatures are Sigstore bundles attached to the image digest as OCI 1.1
-// referrers, the format cosign v3 writes by default
-// (`cosign sign --key cosign.key <image>@sha256:...`). Verification is
-// key-based and works offline from the public Sigstore infrastructure:
-// transparency-log entries in a bundle, if any, are not required.
+// referrers, the format cosign v3 writes by default. A signer is a public key
+// (`cosign sign --key cosign.key <image>@sha256:...`), for which
+// transparency-log entries are not required, or a keyless identity
+// (`cosign sign <image>@sha256:...`), whose signature must be in the
+// transparency log. Both are checked offline from the public Sigstore
+// infrastructure. Attestations attached to the same digest, such as build
+// provenance, are not signatures and are never accepted as one.
 package imageverify
 
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -41,12 +45,17 @@ import (
 	"github.com/sigstore/sigstore-go/pkg/verify"
 	"github.com/sigstore/sigstore/pkg/cryptoutils"
 	"github.com/sigstore/sigstore/pkg/signature"
+
+	"github.com/amphoralabs/amphora/internal/modelverify"
 )
 
 // BundleArtifactType is the OCI artifact type of a Sigstore bundle.
 const BundleArtifactType = "application/vnd.dev.sigstore.bundle.v0.3+json"
 
 const (
+	// signPredicateType is the predicate cosign v3 writes in an image
+	// signature. A bundle with any other predicate is an attestation.
+	signPredicateType = "https://sigstore.dev/cosign/sign/v1"
 	// maxBundles caps how many signature bundles are tried per image, so a
 	// registry cannot make verification arbitrarily slow.
 	maxBundles = 16
@@ -60,23 +69,63 @@ const (
 var (
 	ErrNotPinned        = errors.New("image is not pinned by digest (expected <image>@sha256:<digest>)")
 	ErrNoSignature      = errors.New("no signature bundle is attached to the image digest")
-	ErrSignatureInvalid = errors.New("no signature on the image digest verifies against the trusted key")
+	ErrSignatureInvalid = errors.New("no signature on the image digest verifies against a trusted signer")
 
 	// errBadBundle marks a referrer whose content (not its download) is wrong.
 	errBadBundle = errors.New("malformed signature bundle")
+	// errNotSignature marks a bundle that is an attestation, not a signature.
+	errNotSignature = errors.New("bundle is an attestation, not an image signature")
 )
 
-// Verifier verifies image signatures against one trusted public key.
+// Policy names the trusted signers. Each part that is set is an alternative:
+// an image is accepted when one of them signed it.
+type Policy struct {
+	// PublicKey is a PEM public key (ECDSA, RSA or Ed25519, as written by
+	// `cosign generate-key-pair`).
+	PublicKey []byte
+	// Keyless accepts Sigstore keyless signatures by one identity.
+	Keyless *modelverify.Keyless
+}
+
+// Verifier verifies image signatures against a Policy.
 type Verifier struct {
-	verifier   *verify.Verifier
+	signers    []signer
 	remoteOpts []remote.Option
 }
 
-// NewFromPEM returns a Verifier trusting the PEM-encoded public key (ECDSA,
-// RSA or Ed25519, as written by `cosign generate-key-pair`). Registry
+// signer is one trusted signer: a verifier and what it requires of whoever
+// signed (the key, or the certificate's identity).
+type signer struct {
+	verifier *verify.Verifier
+	require  verify.PolicyOption
+}
+
+// New returns a Verifier for p, which must trust at least one signer. Registry
 // credentials come from the default keychain (the Docker config file named by
 // $DOCKER_CONFIG, or ~/.docker/config.json); public registries need none.
-func NewFromPEM(publicKeyPEM []byte) (*Verifier, error) {
+func New(p Policy) (*Verifier, error) {
+	v := &Verifier{remoteOpts: []remote.Option{remote.WithAuthFromKeychain(authn.DefaultKeychain)}}
+	if len(p.PublicKey) > 0 {
+		kv, err := newKeyVerifier(p.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+		v.signers = append(v.signers, signer{kv, verify.WithKey()})
+	}
+	if p.Keyless != nil {
+		kv, identity, err := p.Keyless.Verifier()
+		if err != nil {
+			return nil, fmt.Errorf("keyless: %w", err)
+		}
+		v.signers = append(v.signers, signer{kv, identity})
+	}
+	if len(v.signers) == 0 {
+		return nil, errors.New("the policy trusts no signer")
+	}
+	return v, nil
+}
+
+func newKeyVerifier(publicKeyPEM []byte) (*verify.Verifier, error) {
 	pub, err := cryptoutils.UnmarshalPEMToPublicKey(publicKeyPEM)
 	if err != nil {
 		return nil, fmt.Errorf("parsing public key: %w", err)
@@ -92,10 +141,7 @@ func NewFromPEM(publicKeyPEM []byte) (*Verifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("building verifier: %w", err)
 	}
-	return &Verifier{
-		verifier:   v,
-		remoteOpts: []remote.Option{remote.WithAuthFromKeychain(authn.DefaultKeychain)},
-	}, nil
+	return v, nil
 }
 
 // ParseDigest returns image's digest reference, or ErrNotPinned if image is
@@ -118,8 +164,8 @@ func ParseDigest(image string, opts ...name.Option) (name.Digest, error) {
 }
 
 // Verify returns nil only if image is pinned by digest and at least one
-// Sigstore bundle attached to that digest carries a valid signature by the
-// trusted key over that exact digest.
+// Sigstore bundle attached to that digest carries a valid signature by a
+// trusted signer over that exact digest.
 func (v *Verifier) Verify(ctx context.Context, image string) error {
 	d, err := ParseDigest(image)
 	if err != nil {
@@ -140,7 +186,7 @@ func (v *Verifier) Verify(ctx context.Context, image string) error {
 		return fmt.Errorf("reading signature index of %s: %w", d, err)
 	}
 
-	policy := verify.NewPolicy(verify.WithArtifactDigest("sha256", raw), verify.WithKey())
+	digest := verify.WithArtifactDigest("sha256", raw)
 	var tried int
 	var fetchErr, verifyErr error
 	for _, desc := range manifest.Manifests {
@@ -160,21 +206,51 @@ func (v *Verifier) Verify(ctx context.Context, image string) error {
 			fetchErr = err
 			continue
 		}
-		if _, err := v.verifier.Verify(b, policy); err != nil {
-			verifyErr = err
+		if err := v.verifyBundle(b, digest); err != nil {
+			if !errors.Is(err, errNotSignature) {
+				verifyErr = err
+			}
 			continue
 		}
 		return nil
 	}
 	switch {
-	case tried == 0:
-		return ErrNoSignature
 	case verifyErr != nil:
 		return fmt.Errorf("%w: %w", ErrSignatureInvalid, verifyErr)
-	default:
-		// Every candidate failed to download: not proven bad, retry later.
+	case fetchErr != nil:
+		// No candidate was proven bad and one could not be read: retry later.
 		return fmt.Errorf("fetching signatures of %s: %w", d, fetchErr)
+	default:
+		return ErrNoSignature
 	}
+}
+
+// verifyBundle returns nil if b is an image signature by one of the trusted
+// signers over digest.
+func (v *Verifier) verifyBundle(b *bundle.Bundle, digest verify.ArtifactPolicyOption) error {
+	// Checked before the signature, on the same payload bytes the signature
+	// covers. The signer of an image may also sign attestations about it
+	// (provenance, a failed scan): those do not approve it.
+	if env := b.GetDsseEnvelope(); env != nil {
+		var st struct {
+			PredicateType string `json:"predicateType"`
+		}
+		if err := json.Unmarshal(env.GetPayload(), &st); err != nil {
+			return fmt.Errorf("%w: %w", errBadBundle, err)
+		}
+		if st.PredicateType != signPredicateType {
+			return errNotSignature
+		}
+	}
+	var errs []error
+	for _, s := range v.signers {
+		_, err := s.verifier.Verify(b, verify.NewPolicy(digest, s.require))
+		if err == nil {
+			return nil
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // fetchBundle reads the Sigstore bundle stored in the referrer manifest ref.

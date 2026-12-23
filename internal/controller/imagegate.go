@@ -34,7 +34,7 @@ import (
 )
 
 // ImageVerifier checks that a model image may run: pinned by digest and
-// signed by a trusted key (see internal/imageverify). A nil ImageVerifier on
+// signed by a trusted signer (see internal/imageverify). A nil ImageVerifier on
 // the reconciler means image verification is off.
 type ImageVerifier interface {
 	Verify(ctx context.Context, image string) error
@@ -94,7 +94,7 @@ func (r *ModelDeploymentReconciler) ensureImageVerified(ctx context.Context, md 
 		imageVerifications.WithLabelValues(reasonSignatureVerified).Inc()
 		meta.SetStatusCondition(&md.Status.Conditions, metav1.Condition{
 			Type: conditionImageVerified, Status: metav1.ConditionTrue, Reason: reasonSignatureVerified,
-			Message:            "image digest is signed by the trusted key",
+			Message:            "image digest is signed by a trusted signer",
 			ObservedGeneration: md.Generation,
 		})
 		// Persist now: the Serving fast path returns without writing status,

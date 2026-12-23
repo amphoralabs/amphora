@@ -240,10 +240,15 @@ running deployment is out of region, its pod is deleted, traffic stops, and it i
 
 ## Signed model images (opt-in)
 
-Turned on with `--image-signing-public-key`. Every model image
+Turned on with a trusted signer: a public key (`--image-signing-public-key`) or a keyless identity
+(`--image-signing-oidc-issuer` with `--image-signing-identity` or `--image-signing-identity-regexp`, and
+`--image-signing-trusted-root`). Every model image
 must be pinned by digest (`image@sha256:...`; the webhook rejects anything else) and carry a
-Sigstore signature bundle, attached to that digest as cosign v3.1 or newer writes it, that verifies against
-the configured public key. The controller checks this before any pod is created or hijacked, and
+Sigstore signature bundle, attached to that digest as cosign v3.1 or newer writes it, that one of the
+trusted signers made. A keyless signature must match the identity and issuer, carry a signed certificate
+timestamp and be in the transparency log; it is checked against the trusted root file, without calling
+Sigstore. Attestations on the same digest, such as build provenance, are not signatures: an image that
+has only those counts as unsigned, even when the trusted signer made them. The controller checks this before any pod is created or hijacked, and
 it **fails closed**: an unpinned image or an invalid signature is `Rejected`, a missing signature or
 an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
 pod already running the deployment is deleted. The result is the `ImageVerified` condition and
@@ -306,9 +311,9 @@ labelled are not checked until they are re-created. Setting it up: [install](ins
   went through the gate (or was created by the manager); a pod's creation time is set by the API
   server. Do not edit the annotation: only cluster administrators can, as with the label. A namespace
   whose label is removed and added again between two of the manager's reads keeps its old stamp.
-- **Images:** with `--image-signing-public-key`, every container image of the pod (init, regular and
+- **Images:** with a trusted image signer, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
-  by the key. A passing image is not re-checked for 10 minutes.
+  by a trusted signer. A passing image is not re-checked for 10 minutes.
 - **Location:** with the namespace annotation `amphora.amphora.sh/allowed-regions: "eu-west-1,..."`,
   every pod gets a required node affinity on `topology.kubernetes.io/region` (added to each of its
   existing required terms), and a pod that is not restricted to those regions, or is bound to a node
