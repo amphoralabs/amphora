@@ -81,7 +81,7 @@ pill(1100, 605, 200, "Auditor or customer", "checks the proof")
 add('<rect x="40" y="120" width="850" height="210" rx="16" class="band-a"/>')
 text(60, 147, "AMPHORA", cls="cap", size=12, weight=700)
 text(875, 147, "Refuses when unsure", cls="refuse", size=12, weight=700, anchor="end")
-card(cols[0][0], 160, cols[0][1], 150, "Admission webhooks", ["Refuse unsafe specs, and", "unsigned or unpinned images"], chips=("Load", "Location"))
+card(cols[0][0], 160, cols[0][1], 150, "Admission webhooks", ["Refuse unsafe specs and,", "with signing on, unsigned", "or unpinned images"], chips=("Load", "Location"))
 card(cols[1][0], 160, cols[1][1], 150, "Controller", ["Places in an allowed region,", "verifies, tests, rolls out"], chips=("Load", "Location", "Release"))
 card(cols[2][0], 160, cols[2][1], 150, "Proxy", ["Can verify each caller;", "then only their team's models"], chips=("Access",))
 

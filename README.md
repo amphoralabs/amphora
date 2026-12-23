@@ -34,7 +34,7 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 
 | Check | What it stops | How |
 |---|---|---|
-| **Load** | A tampered or unknown model going live | Once you configure the signers you trust, container images must carry a valid signature and are pinned to their digest; model files on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts, whether you signed them with your own key, their publisher signed them with a certificate (as NVIDIA does for NGC models), or they were signed keylessly with Sigstore. A signed folder that holds code a server would run (Python files, pickle weights beside safetensors) is refused, as are settings that turn on remote code, unless the operator allows remote code. |
+| **Load** | A tampered or unknown model going live | Once you configure the signers you trust, container images must carry a valid signature and are pinned to their digest; the model files a deployment declares on a volume are checked against an [OpenSSF Model Signing](https://github.com/sigstore/model-transparency) signature before the server starts, whether you signed them with your own key, their publisher signed them with a certificate (as NVIDIA does for NGC models), or they were signed keylessly with Sigstore. A signed folder that holds code a server would run (Python files, pickle weights beside safetensors) is refused, as are settings that turn on remote code, unless the operator allows remote code. |
 | **Connect** | A model server sending data out, or loading unverified weights at run time | Shipped network policies block all outbound traffic from model pods and allow inbound traffic only from Amphora (needs a CNI that enforces them). |
 | **Access** | One team or customer reaching another's model | Once you turn on client certificates or OpenID Connect tokens, each caller is identified, at the proxy or at an inference gateway's check, and reaches only its own namespace's models. Tenancy classes decide which models may share a node or a GPU, down to hardware-isolated MIG slices. |
 | **Location** | A model running outside the regions it is allowed in | Models are placed only on nodes in their allowed regions; one that drifts out of region is stopped and moved. |
@@ -74,14 +74,15 @@ content), or an autoscaler (a deployed model keeps its GPU until it is removed).
 1. **Models Amphora runs.** You describe each model in a `ModelDeployment`: image, server settings,
    tenancy class, allowed regions and release checks. The admission webhooks refuse invalid or unsafe
    specs up front. The controller places the model on a node in an allowed region, verifies the
-   signatures of its image and model files, and starts it beside the version already serving.
+   signatures of its image and declared model files if signing is set up, and starts it beside the version
+   already serving.
 2. **The release gate.** The new version must pass the eval gate: a health probe, canary prompts, and
    optionally your own checker. Only then does the controller hand it to the proxy, all at once or
    step by step, with automatic rollback if its requests start failing. A version that fails is
    removed and the current one keeps serving.
 3. **Model servers you already run.** Label a namespace `amphora.amphora.sh/gate=enforce` and every new
-   pod in it passes the same Load and Location checks: its image must be signed and pinned, its allowed
-   regions are enforced, and its declared model files are verified before the server starts. The rest
+   pod in it passes the same Load and Location checks: with signing set up, its image must be signed and
+   pinned, its allowed regions are enforced, and its declared model files are verified before the server starts. The rest
    of the cluster is not affected. These servers keep their own Services: the proxy's caller checks
    cover only the models Amphora runs, and in gateway mode the gateway's access check also covers servers
    whose pods all went through the gate ([details](docs/security-controls.md#behind-an-inference-gateway-opt-in)).
