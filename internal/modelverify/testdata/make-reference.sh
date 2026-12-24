@@ -3,7 +3,7 @@
 # writing testdata/model.sig and testdata/model.pub. The private key lives in
 # a temporary directory and is deleted; regenerate both files together.
 #
-#   pip install 'model-signing==1.1.1'
+#   pip install 'model-signing==1.1.1' certifi pyOpenSSL
 #   internal/modelverify/testdata/make-reference.sh
 #
 # Without a pip that may install packages, set MODEL_SIGNING to another way

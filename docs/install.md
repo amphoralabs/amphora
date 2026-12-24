@@ -293,7 +293,7 @@ stop verifying.
 manager the public key and the verifier image:
 
 ```bash
-pip install model-signing
+pip install model-signing certifi pyOpenSSL     # model-signing 1.1.1 needs both but does not install them
 openssl ecparam -name prime256v1 -genkey -noout -out model.key     # keep model.key secret
 openssl ec -in model.key -pubout -out model.pub
 model_signing sign key models/llm --private_key model.key --signature models/llm.sig
