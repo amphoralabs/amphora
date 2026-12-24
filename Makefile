@@ -182,8 +182,8 @@ test-upgrade:
 # SOAK_DURATION, with a release of the model every 15m. Fails on any failed request, a restarted
 # manager or proxy pod, or a manager or proxy container whose memory keeps growing (soaks of 30m
 # or more). Memory samples go to bin/soak-report.tsv. Its cluster has a second node, which holds
-# 20 more deployments and a pause pool released with the model; the leader's reconcile times
-# during the soak go to bin/reconcile-report.tsv.
+# up to 20 more deployments (as many as its CPU has room for) and a pause pool released with the
+# model; the leader's reconcile times during the soak go to bin/reconcile-report.tsv.
 SOAK_DURATION ?= 1h
 SOAK_TIMEOUT ?= 6h
 .PHONY: test-soak

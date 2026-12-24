@@ -48,8 +48,8 @@ What Amphora does not do, or does only partly, today.
 - **Long-running behaviour is checked in kind with a stub model server only.** `make test-soak` (weekly
   in CI, 2 hours) sends requests through the proxy every 200ms while the model is released again every
   15 minutes, and fails on any failed request, a restarted manager or proxy pod, or manager or proxy
-  memory that keeps growing. Its cluster has two nodes; 20 more deployments and a pause pool on the
-  second one are released with the model. It does not use a real model server or a GPU.
+  memory that keeps growing. Its cluster has two nodes; up to 20 more deployments (as many as the
+  node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
