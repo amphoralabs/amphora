@@ -421,14 +421,14 @@ Images are signed keyless with cosign and each release carries a CycloneDX SBOM 
 To check an image, with cosign v3.1 or newer:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-beta.1 \
+cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-beta.1 --new-bundle-format=false \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-For images of releases up to v0.1.0-beta.1, add `--new-bundle-format=false`. They are signed in cosign's
-older format, and without the flag cosign v3 checks only the build provenance where a release has one, not
-the image signature.
+Images of releases up to v0.1.0-beta.1 need `--new-bundle-format=false`: they are signed in cosign's older
+format, and without the flag cosign v3 checks only the build provenance where a release has one, not the
+image signature. Leave the flag out for images of later releases and for the chart.
 
 Each image and each `amphora-audit` binary also has signed SLSA build provenance: which workflow,
 commit and tag built that exact digest. Check it with the GitHub CLI (releases up to v0.1.0-alpha.11
