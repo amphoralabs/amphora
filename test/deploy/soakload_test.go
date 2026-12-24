@@ -23,22 +23,46 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // The soak's load: more deployments and a pause pool beside the test model,
 // so the reconcile times cover many deployments and the pool controller.
 const (
-	loadNS     = "tenant-load"
-	loadPool   = "load-pool"
-	loadModels = 20
-	loadPoolOf = 4
+	loadNS        = "tenant-load"
+	loadPool      = "load-pool"
+	maxLoadModels = 20
+	loadPoolOf    = 4
 	// Enough VRAM on each node for every load model and its release candidate.
 	loadNodeVRAMMB = "1000000"
 	// The load models start all at once, so on a small machine their health probes
 	// can take longer than the default 150ms; three misses would pause a model until
 	// it is approved. The soak measures the controller, not that limit.
 	loadEvalTimeoutMillis = 5000
+	// What the TLS sidecar of every model and pool pod requests; the stub model
+	// itself requests nothing.
+	loadPodMilliCPU = 250
 )
+
+// loadModels is how many load models this run has; startLoad sets it.
+var loadModels int
+
+// loadModelsFor returns how many load models fit on node, at most maxLoadModels.
+// A release runs a second pod of each beside the first, and the pause pool is
+// refilled meanwhile; the kubelet rejects a pod its CPU has no room for.
+func loadModelsFor(node string) int {
+	GinkgoHelper()
+	allocatable := resource.MustParse(jsonpath("node", node, "", "{.status.allocatable.cpu}"))
+	free := allocatable.MilliValue()
+	for _, request := range strings.Fields(kubectl("get", "pods", "-A", "--field-selector", "spec.nodeName="+node,
+		"-o", "jsonpath={.items[*].spec.containers[*].resources.requests.cpu}")) {
+		q := resource.MustParse(request)
+		free -= q.MilliValue()
+	}
+	fit := (int(free/loadPodMilliCPU) - loadPoolOf) / 2
+	Expect(fit).To(BeNumerically(">=", 1), "node %s has %dm CPU free: too little for the soak's load", node, free)
+	return min(fit, maxLoadModels)
+}
 
 func loadModel(i int) string { return fmt.Sprintf("load-model-%02d", i) }
 
@@ -56,6 +80,7 @@ func startLoad() {
 		free = nodes[1]
 	}
 
+	loadModels = loadModelsFor(free)
 	By(fmt.Sprintf("load: %d more deployments and a pause pool of %d on node %s", loadModels, loadPoolOf, free))
 	kubectl("label", "node", "--all", "--overwrite", "amphora.amphora.sh/gpu-vram-mb="+loadNodeVRAMMB)
 	prepareTenant(loadNS)

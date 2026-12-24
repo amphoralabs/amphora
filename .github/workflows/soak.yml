@@ -1,7 +1,7 @@
 name: Soak
 
 # Runs the install test with a soak (`make test-soak`) on a two-node cluster: requests through the
-# proxy every 200ms and a release of the model and of 20 more deployments every 15 minutes, for
+# proxy every 200ms and a release of the model and of up to 20 more deployments every 15 minutes, for
 # SOAK_DURATION, weekly and on demand. Fails on any failed request, a restarted manager or proxy pod,
 # or memory that keeps growing. The memory samples and the leader's reconcile times are printed at
 # the end of the log.
