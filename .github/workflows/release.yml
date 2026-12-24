@@ -85,7 +85,7 @@ jobs:
 
       - name: Install cosign
         if: env.PUBLISH == 'true'
-        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign image (keyless, OIDC)
         if: env.PUBLISH == 'true'
@@ -94,6 +94,8 @@ jobs:
       # Verify exactly what docs/install.md tells users to run. The signing step only
       # proves cosign ran; this proves the signature is there and carries the
       # identity consumers are told to expect.
+      # Keep this before the provenance step: cosign also accepts an attestation here, so
+      # afterwards this would pass without an image signature.
       - name: Verify the signature we just made
         if: env.PUBLISH == 'true'
         run: |
