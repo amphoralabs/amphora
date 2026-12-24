@@ -427,7 +427,8 @@ cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-beta.1 \
 ```
 
 For images of releases up to v0.1.0-beta.1, add `--new-bundle-format=false`. They are signed in cosign's
-older format, and without the flag cosign v3 checks only their build provenance, not the image signature.
+older format, and without the flag cosign v3 checks only the build provenance where a release has one, not
+the image signature.
 
 Each image and each `amphora-audit` binary also has signed SLSA build provenance: which workflow,
 commit and tag built that exact digest. Check it with the GitHub CLI (releases up to v0.1.0-alpha.11
