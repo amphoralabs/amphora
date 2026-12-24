@@ -395,10 +395,15 @@ var _ = Describe("amphora installed from the shipped manifests with a real cert-
 			}
 			certs, _ := kubectlTry("get", "certificates,certificaterequests,issuers,clusterissuers", "-A")
 			_, _ = fmt.Fprintf(GinkgoWriter, "--- certificates ---\n%s\n", certs)
-			for _, d := range []string{"deploy/amphora-controller-manager", "deploy/amphora-proxy"} {
-				logs, _ := kubectlTry("logs", d, "-n", systemNS, "--tail=60")
-				_, _ = fmt.Fprintf(GinkgoWriter, "--- %s ---\n%s\n", d, logs)
-			}
+			models, _ := kubectlTry("get", "modeldeployments", "-A", "-o", `jsonpath={range .items[*]}`+
+				`{.metadata.namespace}/{.metadata.name} {.status.phase} evalFailures={.status.evalFailures} `+
+				`{.status.conditions[?(@.type=="Ready")].message}{"\n"}{end}`)
+			_, _ = fmt.Fprintf(GinkgoWriter, "--- model deployments ---\n%s\n", models)
+			// Every manager pod: only the one holding the lease logs what happened to a model.
+			mgr, _ := kubectlTry("logs", "-l", "control-plane=controller-manager", "-n", systemNS, "--prefix", "--tail=300")
+			_, _ = fmt.Fprintf(GinkgoWriter, "--- manager ---\n%s\n", mgr)
+			proxy, _ := kubectlTry("logs", "deploy/amphora-proxy", "-n", systemNS, "--tail=60")
+			_, _ = fmt.Fprintf(GinkgoWriter, "--- proxy ---\n%s\n", proxy)
 			desc, _ := kubectlTry("describe", "pods", "-n", systemNS)
 			_, _ = fmt.Fprintf(GinkgoWriter, "--- describe ---\n%s\n", desc)
 		}

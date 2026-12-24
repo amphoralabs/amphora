@@ -34,6 +34,10 @@ const (
 	loadPoolOf = 4
 	// Enough VRAM on each node for every load model and its release candidate.
 	loadNodeVRAMMB = "1000000"
+	// The load models start all at once, so on a small machine their health probes
+	// can take longer than the default 150ms; three misses would pause a model until
+	// it is approved. The soak measures the controller, not that limit.
+	loadEvalTimeoutMillis = 5000
 )
 
 func loadModel(i int) string { return fmt.Sprintf("load-model-%02d", i) }
@@ -66,8 +70,12 @@ spec: {nodeName: %s, tenancyClass: TrustedMultiTenant, gpuSlice: timeslice, targ
 apiVersion: amphora.amphora.sh/v1beta1
 kind: ModelDeployment
 metadata: {name: %s, namespace: %s}
-spec: {image: "amphora-stubmodel:deploy", tenancyClass: TrustedMultiTenant, gpuFraction: timeslice}
-`, loadModel(i), loadNS)
+spec:
+  image: "amphora-stubmodel:deploy"
+  tenancyClass: TrustedMultiTenant
+  gpuFraction: timeslice
+  evalGate: {timeoutMillis: %d}
+`, loadModel(i), loadNS, loadEvalTimeoutMillis)
 	}
 	Expect(applyStdin(b.String())).To(Succeed())
 	waitLoadServing(0)
