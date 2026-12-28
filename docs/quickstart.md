@@ -1,8 +1,8 @@
 # Quick start on a test cluster
 
 Install Amphora on a test cluster with one NVIDIA GPU, put a small vLLM model behind it, and send it a
-request. This uses the defaults: no signing keys, no audit bucket, no client certificates. That is fine
-for a test and not for production; [the install guide](install.md) adds each of them.
+request. This uses the defaults: no signing keys and no audit bucket. That is fine
+for a test and not for production; [the install guide](install.md) adds each of them. Step 6 turns on client certificates.
 
 > Beta: not yet independently security-reviewed. Use a cluster you can throw away. To try it on a laptop
 > with no GPU instead: [try it locally](try-it-locally.md).
@@ -18,7 +18,7 @@ Hugging Face, so model pods need outbound access to it.
 kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
 kubectl wait --for=condition=Available deployment --all -n cert-manager --timeout=300s
 
-helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.1 \
+helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
   -n amphora-system --create-namespace --wait
 ```
 
@@ -42,7 +42,7 @@ reach them:
 NS=team-a
 kubectl create namespace "$NS"
 for f in serving-certificate.yaml model-pod-ingress-tls.yaml; do
-  curl -fsSL "https://raw.githubusercontent.com/amphoralabs/amphora/v0.1.0-beta.1/config/podtls/tenant/$f" |
+  curl -fsSL "https://raw.githubusercontent.com/amphoralabs/amphora/v0.1.0-beta.2/config/podtls/tenant/$f" |
     sed "s/NAMESPACE/$NS/g" | kubectl apply -n "$NS" -f -
 done
 kubectl wait --for=condition=Ready certificate/amphora-model-tls -n "$NS" --timeout=120s
@@ -101,9 +101,39 @@ curl -s -o /dev/null -w '%{http_code}\n' http://localhost:18080/v1/completions \
   -H 'X-Amphora-Model: team-a/nope'   # 404: no such model
 ```
 
-Without client certificates, the proxy believes the namespace in the header. With
-`-tls-client-ca` (or OpenID Connect tokens) it takes the tenant from the caller's certificate or token
-and refuses other tenants' models ([install, step 4](install.md)).
+So far the proxy believes the namespace in the header, so anyone who can reach it can use any model. The
+next step changes that.
+
+## 6. Let only known callers in
+
+Turn on client certificates and issue one for `team-a` (needs Helm 3.14 or newer):
+
+```bash
+helm upgrade amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
+  -n amphora-system --reset-then-reuse-values --set proxy.callerCertificates.enabled=true --wait
+
+curl -fsSL https://raw.githubusercontent.com/amphoralabs/amphora/v0.1.0-beta.2/config/callers/caller-certificate.yaml |
+  sed "s/NAMESPACE/$NS/g" | kubectl apply -n amphora-system -f -
+kubectl wait --for=condition=Ready "certificate/amphora-caller-$NS" -n amphora-system --timeout=60s
+for f in tls.crt tls.key ca.crt; do
+  (umask 077; kubectl get secret "amphora-caller-$NS" -n amphora-system \
+    -o "go-template={{index .data \"$f\" | base64decode}}" > "$f")
+done
+```
+
+The proxy now speaks https and its pods were replaced, so start the port-forward in the second terminal
+again. Then ask with and without the certificate:
+
+```bash
+curl -s --cert tls.crt --key tls.key --cacert ca.crt https://localhost:18080/v1/completions \
+  -H 'X-Amphora-Model: team-a/llm' -H 'Content-Type: application/json' \
+  -d '{"model": "llm", "prompt": "2+2=", "max_tokens": 2}'
+curl -s -o /dev/null -w '%{http_code}\n' --cacert ca.crt https://localhost:18080/v1/completions \
+  -H 'X-Amphora-Model: team-a/llm'   # 401: no certificate
+```
+
+The certificate's name is the namespace: its holder reaches only `team-a`'s models and gets `403` for any
+other. Renewal, a leaked key, and OpenID Connect tokens: [install, step 4](install.md).
 
 ## What next
 

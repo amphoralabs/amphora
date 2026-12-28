@@ -48,14 +48,14 @@ Each release publishes the chart to ghcr.io, signed like the images
 ([verifying a release](https://github.com/amphoralabs/amphora/blob/main/docs/install.md#verifying-a-release)):
 
 ```bash
-helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.1 \
+helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
   -n amphora-system --create-namespace
 ```
 
 From a checkout, `helm install amphora ./charts/amphora -n amphora-system --create-namespace` installs the
 same chart.
 
-To identify callers, add `--set proxy.callerCertificates.enabled=true` (not in chart 0.1.0-beta.1). The proxy
+To identify callers, add `--set proxy.callerCertificates.enabled=true`. The proxy
 then serves https and answers `401` to a caller without a client certificate, and `403` for a model outside
 the namespace its certificate names. Issuing the certificates:
 [install, step 4](https://github.com/amphoralabs/amphora/blob/main/docs/install.md).
