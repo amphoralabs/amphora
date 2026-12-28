@@ -86,7 +86,9 @@ pods are replaced during an upgrade from that release or an earlier one, creatin
 `ModelDeployment` can be refused in the same way; running models are not affected.
 
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
-in `ContainerCreating` until it exists (first command). The network policies apply either way:
+in `ContainerCreating` until it exists (first command). The network policies apply either way.
+The `config/` paths here and in the later steps are in a checkout of the release
+(`git clone --branch v0.1.0-beta.2 https://github.com/amphoralabs/amphora`):
 
 ```bash
 NS=team-a
