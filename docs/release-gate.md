@@ -8,6 +8,8 @@ Before a version takes traffic, its pod must be Ready and pass a health probe wi
 `timeoutMillis`, and, if `canaryConfigMapRef` is set, answer its canary prompts
 (`/v1/completions`, temperature 0) within `canaryTimeoutMillis` (default 10s; set
 `servedModelName` if the server registers the model under a name other than the deployment's).
+Prompts are sent as they are, without the model's chat template, so the gate does not test the template
+([limits](limitations.md)).
 The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
 `{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
 `match` (answers are whitespace-trimmed first):
