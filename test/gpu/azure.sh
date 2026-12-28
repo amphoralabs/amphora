@@ -21,6 +21,7 @@ REPO_ROOT="$(cd "$GPU_DIR/../.." && pwd)"
 REGION="${AMPHORA_AZURE_REGION:-}"
 SIZE="${AMPHORA_AZURE_VM_SIZE:-Standard_NC24ads_A100_v4}"
 GROUP="${AMPHORA_AZURE_GROUP:-amphora-gpu-test}"
+ZONE="${AMPHORA_AZURE_ZONE:-}" # availability zone (1, 2 or 3); empty: Azure chooses
 HOURS="${AMPHORA_AZURE_HOURS:-4}"
 DISK_GB="${AMPHORA_AZURE_DISK_GB:-200}"
 # TrustedLaunch with Secure Boot off, so the GPU Operator's or a DKMS-built
@@ -125,7 +126,7 @@ up() {
   log "creating $SIZE in $REGION (Ubuntu 24.04), SSH allowed from $myip only"
   local security=(--security-type "$SECURITY_TYPE")
   [ "$SECURITY_TYPE" != TrustedLaunch ] || security+=(--enable-secure-boot false --enable-vtpm true)
-  az vm create -g "$GROUP" -n "$VM" --size "$SIZE" --image "$IMAGE" "${security[@]}" \
+  az vm create -g "$GROUP" -n "$VM" --size "$SIZE" --image "$IMAGE" "${security[@]}" ${ZONE:+--zone "$ZONE"} \
     --admin-username "$ADMIN" --ssh-key-values "$STATE/id_ed25519.pub" --nsg "$VM-nsg" \
     --public-ip-sku Standard --os-disk-size-gb "$DISK_GB" --storage-sku Premium_LRS \
     --os-disk-delete-option Delete --nic-delete-option Delete --tags amphora-gpu-test=true \

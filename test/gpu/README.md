@@ -139,7 +139,8 @@ test/gpu/azure.sh status   # anything still left
 
 A shutdown from inside an Azure VM does not stop its billing, so instead Azure's auto-shutdown
 deallocates the VM `AMPHORA_AZURE_HOURS` (default 4) after `up`; only the disk is left until `down`.
-The VM is created with Trusted Launch and Secure Boot off, so the driver loads; set
+If a region has no capacity (`AllocationFailed`), run `down`, then `up` again with `AMPHORA_AZURE_ZONE=1`, `2` or
+`3` to ask one availability zone. The VM is created with Trusted Launch and Secure Boot off, so the driver loads; set
 `AMPHORA_AZURE_SECURITY_TYPE=Standard` where the size does not support Trusted Launch.
 
 ## Dry run on kind
