@@ -149,7 +149,10 @@ other. Renewal, a leaked key, and OpenID Connect tokens: [install, step 4](insta
 ```bash
 kubectl delete modeldeployment llm -n "$NS"   # first, while Amphora still runs
 helm uninstall amphora -n amphora-system
+kubectl delete certificate,secret "amphora-caller-$NS" -n amphora-system   # from step 6
+rm tls.crt tls.key ca.crt
 kubectl delete namespace "$NS"
 ```
 
-The resource definitions stay after `helm uninstall`; [uninstall](uninstall.md) removes the rest.
+The resource definitions and the `amphora-system` namespace, with the callers' certificate authority in it,
+stay after `helm uninstall`; [uninstall](uninstall.md) removes the rest.
