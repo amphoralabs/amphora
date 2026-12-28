@@ -55,14 +55,12 @@ gpu_allocatable() {
 }
 
 image() { # image <component>: the Amphora image reference for this mode
-  local suffix="" name="$1"
-  [ "$name" = manager ] || suffix="-$name"
   if gpu_mode && [ -n "$TAG" ]; then
-    echo "$REGISTRY/amphora$suffix:$TAG"
+    echo "$REGISTRY/amphora-$1:$TAG"
   elif gpu_mode; then
-    echo "amphora$suffix:gpu-local"
+    echo "amphora-$1:gpu-local"
   else
-    echo "amphora$suffix:gpu-dryrun"
+    echo "amphora-$1:gpu-dryrun"
   fi
 }
 
