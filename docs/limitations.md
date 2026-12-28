@@ -52,6 +52,11 @@ What Amphora does not do, or does only partly, today.
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
+- **The eval gate does not test the chat template.** Canary prompts and checker cases go to
+  `/v1/completions` as plain text, without the model's chat template. A wrong or tampered template, which
+  changes answers only on `/v1/chat/completions`, passes the gate. Verified model files (`spec.modelFiles`)
+  catch a template changed after signing, but not one that was already bad when it was signed, or one the
+  server takes from its arguments or image.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
