@@ -417,8 +417,9 @@ func deleteAndWait(kind, name string) {
 // stopPodsNow ends the wait in which a stopping pod still answers requests, for
 // pods a spec is finished with: they hold their node until they are gone, so the
 // next spec would wait too. The pods still stop in the kubelet, and it returns
-// when they are gone. The release specs, the rollout specs and "moves a
-// deployment to the other node" leave the wait alone.
+// when they are gone. Inside the release specs, the rollout specs and "moves a
+// deployment to the other node" the wait is left alone; only their final
+// cleanup cuts it short.
 func stopPodsNow(selector string) {
 	_, _ = kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", selector, "--grace-period=1", "--timeout=60s")
 }
