@@ -46,6 +46,7 @@ const (
 	verbBuild      = "build"
 	kindPod        = "pod"
 	kindMD         = "modeldeployment"
+	kindPool       = "pausepool"
 	modelKeyPrefix = "default/"
 	curlStatusOnly = "%{http_code}"
 	curlCACert     = "--cacert"
@@ -405,6 +406,21 @@ func apply(manifest string) {
 func deleteAndWait(kind, name string) {
 	GinkgoHelper()
 	kubectl(verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+	switch kind {
+	case kindMD:
+		stopPodsNow("amphora.amphora.sh/hijacked-by=" + name)
+	case kindPool:
+		stopPodsNow("amphora.amphora.sh/pause-pool=" + name + ",!amphora.amphora.sh/hijacked-by")
+	}
+}
+
+// stopPodsNow ends the wait in which a stopping pod still answers requests, for
+// pods a spec is finished with: they hold their node until they are gone, so the
+// next spec would wait too. The pods still stop in the kubelet, and it returns
+// when they are gone. The release specs, the rollout specs and "moves a
+// deployment to the other node" leave the wait alone.
+func stopPodsNow(selector string) {
+	_, _ = kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", selector, "--grace-period=1", "--timeout=60s")
 }
 
 var _ = Describe("controller + proxy on a real cluster", Ordered, func() {
@@ -499,7 +515,7 @@ spec:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("verifies quality with canary prompts: a matching canary is promoted with QualityVerified=True", func() {
@@ -582,7 +598,7 @@ data:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("rolls back failing hijacked pods repeatedly without orphaning pods, refilling the pool each time", func() {
@@ -610,7 +626,7 @@ data:
 
 		deleteAndWait(kindMD, md)
 		deleteAndWait("configmap", "canary-bad2")
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	Context("residency: allowedRegions is enforced against the node region label", func() {

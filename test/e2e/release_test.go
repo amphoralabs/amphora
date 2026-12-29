@@ -56,6 +56,7 @@ func gateWithCanaries(cm string) {
 var _ = Describe("releasing a changed spec of a Serving deployment", Ordered, func() {
 	AfterAll(func() {
 		_, _ = kubectlTry(verbDelete, kindMD, releaseMD, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+		stopPodsNow("amphora.amphora.sh/hijacked-by=" + releaseMD)
 		_, _ = kubectlTry(verbDelete, "configmap", releaseBadCM, releaseGoodCM, "-n", nsDefault, "--ignore-not-found")
 	})
 

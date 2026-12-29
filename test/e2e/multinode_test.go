@@ -62,6 +62,7 @@ var _ = Describe("two GPU nodes", Ordered, func() {
 	AfterAll(func() {
 		for _, md := range []string{mdCentral, mdAnywhere, mdThird, mdMoving} {
 			_, _ = kubectlTry(verbDelete, kindMD, md, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+			stopPodsNow("amphora.amphora.sh/hijacked-by=" + md)
 		}
 		// Back to one GPU node for every other spec.
 		_, _ = kubectlTry("label", "node", second, nodeVRAMLabel+"-", regionLabel+"-")
@@ -95,7 +96,9 @@ var _ = Describe("two GPU nodes", Ordered, func() {
 	})
 
 	It("moves a deployment to the other node when its allowed region changes", func() {
-		deleteAndWait(kindMD, mdAnywhere) // frees the first node
+		// The first node is free once this deployment's pod is gone. Until then that pod still
+		// answers requests and counts for the sharing rules, so the other deployment has to wait.
+		kubectl(verbDelete, kindMD, mdAnywhere, "-n", nsDefault, "--timeout=120s")
 		kubectl("patch", kindMD, mdCentral, "-n", nsDefault, "--type=merge",
 			"-p", fmt.Sprintf(`{"spec":{"allowedRegions":[%q]}}`, regionPrimary))
 		servingOn(mdCentral, first, "curl-mn-moved")
