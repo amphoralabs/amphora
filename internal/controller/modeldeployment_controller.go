@@ -397,7 +397,7 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&amphorav1beta1.ModelDeployment{}).
 		Owns(&corev1.Pod{}).
-		// Node label changes (region, GPU capacity) must re-check the
+		// Node label (region, GPU capacity) or MIG slice changes must re-check the
 		// deployments on that node promptly: residency is enforced on
 		// reconcile, and nothing else triggers one for a healthy Serving
 		// deployment.

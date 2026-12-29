@@ -32,9 +32,9 @@ import (
 )
 
 // nodeCapacityChanged lets through only the Node events that can change a
-// placement decision: a node appearing, disappearing, or having its labels
-// changed (region, GPU capacity, MIG capability) or the MIG slices it offers. Kubelet heartbeats update a
-// Node's status every few seconds and are filtered out.
+// placement decision: a node appearing or disappearing, or a change in its
+// labels (region, GPU capacity, MIG capability) or in the MIG slices it offers.
+// Kubelet heartbeats update a Node's status every few seconds and are filtered out.
 var nodeCapacityChanged = predicate.Funcs{
 	CreateFunc: func(event.CreateEvent) bool { return true },
 	DeleteFunc: func(event.DeleteEvent) bool { return true },
