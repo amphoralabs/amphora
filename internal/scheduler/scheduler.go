@@ -113,6 +113,11 @@ type NodeSpec struct {
 	// what pods that are not placements hold. A GPU can offer fewer slices than
 	// its memory divided by their size (an 80 GB A100 has seven of 10 GB).
 	MIGSlices map[string]int64
+	// Occupants are the deployments with a pod on the node, by group (see
+	// PlacementRequest.Group). A deployment's placement is released before its
+	// pod has stopped; until then the pod may still be answering, so the
+	// sharing rules hold for it like for a placement.
+	Occupants map[string]amphorav1beta1.TenancyClass
 }
 
 // PlacementRequest is a placement ask derived from a ModelDeployment's spec.
@@ -545,7 +550,7 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*nodeState, error) {
 	var best *nodeState
 	for _, n := range s.nodes {
-		if !s.compatibleLocked(n, req, mode) {
+		if !s.compatibleLocked(n, req, mode) || !occupantsAllow(n, req) {
 			continue
 		}
 		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) {
@@ -579,7 +584,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if len(s.nodes) == 0 {
 		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
 	}
-	var outside, noMIG, shared, full, noSlice int
+	var outside, noMIG, shared, stopping, full, noSlice int
 	seen := map[string]struct{}{}
 	for _, n := range s.nodes {
 		switch {
@@ -594,6 +599,8 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 			noMIG++
 		case !s.compatibleLocked(n, req, mode):
 			shared++
+		case !occupantsAllow(n, req):
+			stopping++
 		case n.freeVRAMMB() < req.VRAMMB:
 			full++
 		case !n.hasSlicesFor(req):
@@ -616,6 +623,9 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if shared > 0 {
 		reasons = append(reasons, fmt.Sprintf(
 			"%d where the sharing rules for %s (isolation, co-location limit) rule it out", shared, req.TenancyClass))
+	}
+	if stopping > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d where a model that is still stopping rules it out for now", stopping))
 	}
 	if full > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d without %d MB of free GPU memory", full, req.VRAMMB))
@@ -640,14 +650,30 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 
 	// Placements of the requester's own group are not "others".
 	// MaxColocatedModels counts distinct deployments.
-	existingClasses := make(map[amphorav1beta1.TenancyClass]struct{})
-	others := map[string]struct{}{}
+	others := map[string]amphorav1beta1.TenancyClass{}
 	for model := range n.placements {
-		if s.group[model] == req.group() {
-			continue
+		if s.group[model] != req.group() {
+			others[s.group[model]] = s.tenancyClass[model]
 		}
-		existingClasses[s.tenancyClass[model]] = struct{}{}
-		others[s.group[model]] = struct{}{}
+	}
+	return sharingAllowed(req, others)
+}
+
+// occupantsAllow applies the sharing rules to the pods on n, which include
+// those of deployments whose placement is already released. Restore does not
+// use it: a pod that already runs is not evicted for one that is stopping.
+func occupantsAllow(n *nodeState, req PlacementRequest) bool {
+	others := maps.Clone(n.spec.Occupants)
+	delete(others, req.group())
+	return sharingAllowed(req, others)
+}
+
+// sharingAllowed reports whether req may run on a node beside others
+// (deployment -> tenancy class).
+func sharingAllowed(req PlacementRequest, others map[string]amphorav1beta1.TenancyClass) bool {
+	existingClasses := make(map[amphorav1beta1.TenancyClass]struct{})
+	for _, class := range others {
+		existingClasses[class] = struct{}{}
 	}
 	if len(existingClasses) > 0 {
 		// SingleTenant requires exclusive ownership: reject any node that

@@ -86,4 +86,29 @@ var _ = Describe("MIG slices a node offers", func() {
 		Expect(k8sClient.Get(ctx, podKey, &pod)).To(Succeed())
 		Expect(pod.Spec.NodeName).To(Equal(nodeName))
 	})
+	It("keeps other tenants off a node until a removed SingleTenant model has stopped", func() {
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "stopping-node", Labels: map[string]string{NodeVRAMLabel: "81920"}}}
+		Expect(k8sClient.Create(ctx, node)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, node) })
+		old := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "old-serve", Namespace: testNamespace, Labels: map[string]string{hijackedByLabel: "old"}},
+			Spec: corev1.PodSpec{NodeName: node.Name, Containers: []corev1.Container{{Name: "c", Image: testImage,
+				Env: []corev1.EnvVar{{Name: tenancyClassEnv, Value: string(amphorav1beta1.TenancySingleTenant)}}}}}}
+		Expect(k8sClient.Create(ctx, old)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, old, client.GracePeriodSeconds(0)) })
+		// No kubelet here: the pod keeps its deletion timestamp, as during its grace period.
+		Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+
+		reconciler := &ModelDeploymentReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), Scheduler: scheduler.NewScheduler(nil)}
+		place := func() error {
+			GinkgoHelper()
+			Expect(reconciler.syncSchedulerNodes(ctx)).To(Succeed())
+			_, err := reconciler.Scheduler.Place(scheduler.PlacementRequest{Model: "other/new", VRAMMB: 8192,
+				TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, RequestedMode: scheduler.PackingModeTimeSlice})
+			return err
+		}
+		Expect(place()).To(MatchError(ContainSubstring("still stopping")))
+		Expect(k8sClient.Delete(ctx, old, client.GracePeriodSeconds(0))).To(Succeed())
+		Expect(place()).To(Succeed())
+	})
 })
