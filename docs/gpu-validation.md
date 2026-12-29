@@ -223,7 +223,7 @@ The k3s server exited twice early in the run, while the first vLLM image was bei
 machine's disk; the checks still passed.
 
 More was tried on the same machine after the suite, with scripts written for that session (not part of the
-suite), and with the first fix below in place:
+suite), and, except for the quick start, with the first fix below in place:
 
 | What | Result |
 |---|---|
@@ -232,7 +232,7 @@ suite), and with the first fix below in place:
 | One tenant's model ran out of GPU memory in its slice | The other tenant's model kept answering; no pod restarted. |
 | 40 minutes of requests with 16 gradual releases, about two minutes apart | 14,434 of 14,438 requests answered; the other 4 led to the second fix below. No manager or proxy restart; their memory did not grow. |
 | Slices of different sizes on one GPU: `3g.40gb`, `2g.20gb` and `1g.10gb` | Signed `Qwen/Qwen2.5-7B-Instruct`, signed `HuggingFaceTB/SmolLM2-1.7B-Instruct` and the 0.5B model served side by side, each seeing one MIG device. A second `3g.40gb` model stayed `Pending`. |
-| Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step; loading the weights from its disk took most of it. |
+| Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step. |
 | [Uninstall guide](uninstall.md) | Its last step found nothing left. |
 | [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. Whether the model server receives the caller's token was not checked: vLLM does not report it. |
 | [Quick start](quickstart.md) with MIG off: chart and images built from source, weights downloaded at start-up | First refused: the model answered `2+2=` with `4 -` where the test prompt asked for two tokens and accepts only a number. With one token it served about 75 s after it was created, on its first try, and every step gave the result the page describes. |
