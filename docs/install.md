@@ -15,7 +15,8 @@ test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
   certificates from it; tested with v1.21.2 and v1.21.3).
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
-  where MIG is available). Add the standard `topology.kubernetes.io/region` label if you use
+  where MIG is available). MIG slices need no label: the scheduler reads how many `nvidia.com/mig-*` the
+  node offers. Add the standard `topology.kubernetes.io/region` label if you use
   `allowedRegions`: nodes without it never match a region-constrained deployment.
 - A `RuntimeClass` named `nvidia` (for example from the NVIDIA GPU Operator). Pods the controller
   creates request it.

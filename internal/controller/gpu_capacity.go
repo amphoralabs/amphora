@@ -22,6 +22,7 @@ import (
 	"math"
 	"regexp"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -83,12 +84,19 @@ func (r *ModelDeploymentReconciler) syncSchedulerNodes(ctx context.Context) erro
 	if err := r.List(ctx, &nodes, client.HasLabels{NodeVRAMLabel}); err != nil {
 		return fmt.Errorf("listing GPU nodes: %w", err)
 	}
+	held, err := r.slicesHeldByOthers(ctx, nodes.Items)
+	if err != nil {
+		return err
+	}
 	labelled := make(map[string]struct{}, len(nodes.Items))
 	for _, n := range nodes.Items {
 		labelled[n.Name] = struct{}{}
 		spec, err := nodeSpecFromLabels(n)
 		if err != nil {
 			continue
+		}
+		for name, count := range held[n.Name] {
+			spec.MIGSlices[name] -= count
 		}
 		if err := r.Scheduler.SyncNode(spec); err != nil {
 			continue
@@ -114,7 +122,57 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 		TotalVRAMMB: vramMB,
 		MIGCapable:  n.Labels[NodeMIGCapableLabel] == nodeMIGCapableTrue,
 		Region:      n.Labels[RegionLabel],
+		MIGSlices:   migSlices(n.Status.Allocatable),
 	}, nil
+}
+
+// migResourcePrefix starts the extended resources the NVIDIA device plugin
+// offers MIG slices as with its mixed strategy, e.g. "nvidia.com/mig-1g.10gb".
+const migResourcePrefix = "nvidia.com/mig-"
+
+// migSlices returns the MIG slices in list, by resource name (never nil).
+func migSlices(list corev1.ResourceList) map[string]int64 {
+	out := map[string]int64{}
+	for name, quantity := range list {
+		if strings.HasPrefix(string(name), migResourcePrefix) {
+			out[string(name)] = quantity.Value()
+		}
+	}
+	return out
+}
+
+// slicesHeldByOthers counts, per node, the MIG slices held by pods that are not
+// a placement in the scheduler: idle PausePool pods, pods Amphora did not
+// create, and deployments' pods that are still shutting down. It reads no pods
+// when no node offers MIG slices.
+func (r *ModelDeploymentReconciler) slicesHeldByOthers(ctx context.Context, nodes []corev1.Node) (map[string]map[string]int64, error) {
+	held := map[string]map[string]int64{}
+	for _, n := range nodes {
+		if len(migSlices(n.Status.Allocatable)) > 0 {
+			held[n.Name] = map[string]int64{}
+		}
+	}
+	if len(held) == 0 {
+		return held, nil
+	}
+	var pods corev1.PodList
+	// Read-only, and on every reconcile: do not copy each pod out of the cache.
+	if err := r.List(ctx, &pods, client.UnsafeDisableDeepCopy); err != nil {
+		return nil, fmt.Errorf("listing pods that hold MIG slices: %w", err)
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		onNode, ok := held[pod.Spec.NodeName]
+		if !ok || isTerminal(pod) || (pod.Labels[hijackedByLabel] != "" && pod.DeletionTimestamp.IsZero()) {
+			continue
+		}
+		for _, c := range pod.Spec.Containers {
+			for name, count := range migSlices(c.Resources.Limits) {
+				onNode[name] += count
+			}
+		}
+	}
+	return held, nil
 }
 
 // migProfileVRAMPattern matches the VRAM component of NVIDIA's MIG profile
