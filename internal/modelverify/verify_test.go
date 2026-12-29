@@ -61,7 +61,7 @@ func newVerifier(t *testing.T, k ms.Key) *Verifier {
 }
 
 var modelFiles = map[string]string{
-	weightsFile: "tensor bytes",
+	weightsFile: ms.Safetensors("tensor bytes"),
 	configFile:  `{"hidden_size":8}`,
 	// "a/b" sorts before "a-c" by path component but after it as a string:
 	// verification must not depend on the order the signer listed files in.

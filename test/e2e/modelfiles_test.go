@@ -90,7 +90,7 @@ var _ = Describe("model file signatures on a real cluster", Ordered, func() {
 	BeforeAll(func() {
 		By("signing a model directory, and making a tampered copy carrying the same signature")
 		key := ms.NewKey(GinkgoT())
-		files := map[string]string{"config.json": `{"hidden_size":8}`, weightsName: "tensor bytes"}
+		files := map[string]string{"config.json": `{"hidden_size":8}`, weightsName: ms.Safetensors("tensor bytes")}
 		good := ms.WriteFiles(GinkgoT(), files)
 		sig := ms.SignDir(GinkgoT(), key, "tiny", good)
 
@@ -105,7 +105,7 @@ var _ = Describe("model file signatures on a real cluster", Ordered, func() {
 		for name, data := range files {
 			write("models/good/"+name, data)
 			if name == weightsName {
-				data = "swapped tensor bytes"
+				data = ms.Safetensors("swapped tensor bytes")
 			}
 			write("models/bad/"+name, data)
 		}

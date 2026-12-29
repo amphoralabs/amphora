@@ -302,7 +302,10 @@ A signature says who published the files, not that they are safe to run, so the 
 folder holding files a model server would run as code: Python files (`.py`, `.pyc`), which a server
 runs with remote code turned on, and pickle-format weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`,
 `.ckpt`) beside `.safetensors` ones, where a server choosing a format by itself could load the pickle
-copy. This covers every file in the folder, including those the signature ignores. A folder with only
+copy. A pickle that starts with the protocol marker, and PyTorch's zip format, are also recognised by content
+under any name ([limitations](limitations.md)), and a file
+named `.safetensors` must start as one does (a header length and that much JSON), or the folder
+is refused. This covers every file in the folder, including those the signature ignores. A folder with only
 pickle weights passes. A deployment with `spec.modelFiles` is also refused when `spec.args` or an
 inline `spec.env` setting turns on remote code (`--trust-remote-code`, `TRUST_REMOTE_CODE=true`,
 `"trust_remote_code": true`; only an explicit off value such as `--no-trust-remote-code` or `=false`
