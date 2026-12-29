@@ -33,6 +33,8 @@ import (
 const (
 	modelingFile = "modeling_tiny.py"
 	pickleFile   = "pytorch_model.bin"
+	// notSafetensors is part of the message about a disguised file.
+	notSafetensors = "not safetensors files"
 	// pickleData is an empty dict in pickle protocol 4.
 	pickleData = "\x80\x04}."
 )
@@ -70,14 +72,14 @@ func TestVerifyRefusesSignedFilesThatRunCode(t *testing.T) {
 		{"a file that is both pickle and safetensors, under a neutral name",
 			withFiles(map[string]string{"data.dat": pickleAndSafetensors()}), "beside safetensors ones (data.dat)"},
 		{"a file that is both, named .safetensors", withFiles(map[string]string{weightsFile: pickleAndSafetensors()}),
-			"not safetensors files"},
+			notSafetensors},
 		{"a pickle named .safetensors", withFiles(map[string]string{"model.safetensors": pickleData}),
 			"1 files named .safetensors that are not safetensors files (model.safetensors)"},
 		{"a pickle named .safetensors as the only weights",
 			withFiles(map[string]string{"model.SAFETENSORS": pickleData}, weightsFile), "model.SAFETENSORS"},
 		{"a PyTorch file named .safetensors",
-			withFiles(map[string]string{weightsFile: zipWith(t, "archive/data.pkl")}), "not safetensors files"},
-		{"an empty .safetensors file", withFiles(map[string]string{weightsFile: ""}), "not safetensors files"},
+			withFiles(map[string]string{weightsFile: zipWith(t, "archive/data.pkl")}), notSafetensors},
+		{"an empty .safetensors file", withFiles(map[string]string{weightsFile: ""}), notSafetensors},
 		// Unknown content does not clear a file with a pickle extension: a
 		// protocol 0 pickle has no marker.
 		{"an old pickle with no marker", withFiles(map[string]string{pickleFile: "cos\nsystem\n(S'id'\ntR."}),
