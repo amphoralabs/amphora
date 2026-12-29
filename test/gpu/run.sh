@@ -157,6 +157,9 @@ EOF
   wait_for 300 sh -c "kubectl get pausepool gpu-pool -n $NS -o jsonpath='{.status.currentSize}' | grep -qx 1" ||
     { result c03_hijack FAIL "the pool never had an idle pod"; return; }
   local idle; idle="$(kubectl get pausepool gpu-pool -n "$NS" -o jsonpath='{.status.pausePodNames[0]}')"
+  # The pool counts a pod that is still pulling its image; a model takes only a ready one.
+  kubectl wait --for=condition=Ready "pod/$idle" -n "$NS" --timeout=300s >/dev/null ||
+    { result c03_hijack FAIL "the pool pod did not become ready"; return; }
   # No args, env or volumes: a running pool pod cannot gain them. In gpu mode
   # the server runs with its image's defaults and serves the model it loads
   # when started without arguments (Qwen/Qwen3-0.6B for vLLM v0.34.0).
