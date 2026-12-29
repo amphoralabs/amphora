@@ -234,13 +234,12 @@ suite), and with the first fix below in place:
 | Slices of different sizes on one GPU: `3g.40gb`, `2g.20gb` and `1g.10gb` | Signed `Qwen/Qwen2.5-7B-Instruct`, signed `HuggingFaceTB/SmolLM2-1.7B-Instruct` and the 0.5B model served side by side, each seeing one MIG device. A second `3g.40gb` model stayed `Pending`. |
 | Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step; loading the weights from its disk took most of it. |
 | [Uninstall guide](uninstall.md) | Its last step found nothing left. |
-| [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. |
+| [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. Whether the model server receives the caller's token was not checked: vLLM does not report it. |
 | [Quick start](quickstart.md) with MIG off: chart and images built from source, weights downloaded at start-up | First refused: the model answered `2+2=` with `4 -` where the test prompt asked for two tokens and accepts only a number. With one token it served about 75 s after it was created, on its first try, and every step gave the result the page describes. |
 
 SmolLM2 was first refused: its published files include `training_args.bin`, a pickle file, which could run code when
-loaded. It was served after that file was removed and the folder signed again. While about 35 GB were being
-downloaded and copied to the same disk, k3s restarted several times and all seven models' pods were stopped;
-they were recreated and served again with no manual step.
+loaded. It was served after that file was removed and the folder signed again. While these models were being
+downloaded and copied to the machine's disk, the Kubernetes API server stopped answering several times.
 
 The run led to these fixes:
 
