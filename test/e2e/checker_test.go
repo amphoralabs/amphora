@@ -74,8 +74,8 @@ spec:
 	})
 
 	AfterAll(func() {
-		_, _ = kubectlTry(verbDelete, kindMD, "e2e-checker-pass", "e2e-checker-refuse", "-n", nsDefault,
-			"--ignore-not-found", "--timeout=120s")
+		_, _ = deleteNow(kindMD, "e2e-checker-pass")
+		_, _ = deleteNow(kindMD, "e2e-checker-refuse")
 		_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
 		// Specs in other containers may run next and create through the webhook.
 		waitForManagerRestart(modelDeployment("admission-warmup"))

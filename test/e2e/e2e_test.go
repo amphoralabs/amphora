@@ -46,6 +46,7 @@ const (
 	verbBuild      = "build"
 	kindPod        = "pod"
 	kindMD         = "modeldeployment"
+	kindPool       = "pausepool"
 	modelKeyPrefix = "default/"
 	curlStatusOnly = "%{http_code}"
 	curlCACert     = "--cacert"
@@ -404,7 +405,30 @@ func apply(manifest string) {
 
 func deleteAndWait(kind, name string) {
 	GinkgoHelper()
-	kubectl(verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+	out, err := deleteNow(kind, name)
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// deleteNow deletes an object and, for a ModelDeployment or a PausePool, its
+// pods without the wait in which a stopping pod still answers requests: a spec
+// that is finished with them would only make the next one wait for the node. That
+// wait cannot be cut short once it has begun, so the object is deleted without
+// its pods, and then the pods with a short grace period. The release and rollout
+// specs and "moves a deployment to the other node" remove a serving pod the
+// ordinary way, wait included.
+func deleteNow(kind, name string) (string, error) {
+	pods := map[string]string{
+		kindMD:   "amphora.amphora.sh/hijacked-by=" + name,
+		kindPool: "amphora.amphora.sh/pause-pool=" + name + ",!amphora.amphora.sh/hijacked-by",
+	}[kind]
+	args := []string{verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s"}
+	if pods == "" {
+		return kubectlTry(args...)
+	}
+	if out, err := kubectlTry(append(args, "--cascade=orphan")...); err != nil {
+		return out, err
+	}
+	return kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", pods, "--grace-period=1", "--timeout=60s")
 }
 
 var _ = Describe("controller + proxy on a real cluster", Ordered, func() {
@@ -499,7 +523,7 @@ spec:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("verifies quality with canary prompts: a matching canary is promoted with QualityVerified=True", func() {
@@ -582,7 +606,7 @@ data:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("rolls back failing hijacked pods repeatedly without orphaning pods, refilling the pool each time", func() {
@@ -610,7 +634,7 @@ data:
 
 		deleteAndWait(kindMD, md)
 		deleteAndWait("configmap", "canary-bad2")
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	Context("residency: allowedRegions is enforced against the node region label", func() {
