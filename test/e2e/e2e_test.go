@@ -485,8 +485,9 @@ spec:
 		poolSize := func() string { return field("pausepool", "e2e-pool", "{.status.currentSize}") }
 		Eventually(poolSize, time.Minute, 2*time.Second).Should(Equal("1"))
 
+		// The point of a pool is a fast start: well under the 25s a removed serving pod keeps running.
 		apply(modelDeployment(md))
-		Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+		Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 20*time.Second, time.Second).
 			Should(Equal("Serving"))
 
 		pod := field(kindMD, md, "{.status.activePod}")

@@ -54,8 +54,10 @@ What Amphora does not do, or does only partly, today.
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
 - **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
   running that long (it also holds its GPU share until then), and longer answers may be cut off. A new version
-  that is rolled back, and a pod removed because its node left the allowed regions, stop at once. Deleting a
-  deployment or pool takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
+  that is rolled back, and a pod removed because its node left the allowed regions, stop at once. So does a pod
+  that came from a PausePool: when the first version of a deployment that started in one is replaced, the
+  requests it is answering may be cut off (the versions after it always run in newly created pods). Deleting a
+  deployment whose pod was newly created takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
   another tenant's model may wait as `Pending`. A model that is allowed to share the node may be placed
   before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted): the node then
   rejects its pod, and Amphora retries.

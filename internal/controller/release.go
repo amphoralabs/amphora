@@ -93,7 +93,7 @@ const drainSeconds = 25
 // server may abandon them as soon as it is told to stop. Every container in the
 // request's path needs it, since all are told at the same time. It is set when
 // the pod is created (a running pod cannot gain it), and a forced deletion
-// skips it.
+// skips it. PausePool pods do not have it (see newPausePod).
 func drainBeforeStop() *corev1.Lifecycle {
 	return &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: drainSeconds}}}
 }

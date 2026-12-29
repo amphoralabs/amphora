@@ -78,7 +78,7 @@ recorded, does `status.endpoint` switch to it in one update, and the label
 `amphora.amphora.sh/serving: "true"` (for routing by pod label, such as an inference gateway's pool)
 moves to it from the old pod; the old pod is then deleted, and keeps
 running for 25 seconds more so that requests it is answering can finish; an answer that takes longer
-may be cut off, and pods created by an earlier Amphora version have no such wait. If the new version fails, it is removed
+may be cut off, and pods that came from a pause pool or were created by an earlier Amphora version have no such wait. If the new version fails, it is removed
 and the old one keeps serving (condition `Released=False`, reason `ReleaseFailed`), and it is
 retried after 10s, then after 20s; after 3 failures the release pauses until an operator approves, and a newer spec
 gets fresh attempts. A newer spec during a release replaces the candidate. A new pod is always
