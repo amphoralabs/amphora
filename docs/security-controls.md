@@ -303,7 +303,8 @@ folder holding files a model server would run as code: Python files (`.py`, `.py
 runs with remote code turned on, and pickle-format weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`,
 `.ckpt`) beside `.safetensors` ones, where a server choosing a format by itself could load the pickle
 copy. Pickle and PyTorch files are also recognised by their content, whatever their name, and a file
-named `.safetensors` must start with a valid safetensors header, or the folder is refused. This covers every file in the folder, including those the signature ignores. A folder with only
+named `.safetensors` must start as one does (a header length and that much JSON), or the folder
+is refused. This covers every file in the folder, including those the signature ignores. A folder with only
 pickle weights passes. A deployment with `spec.modelFiles` is also refused when `spec.args` or an
 inline `spec.env` setting turns on remote code (`--trust-remote-code`, `TRUST_REMOTE_CODE=true`,
 `"trust_remote_code": true`; only an explicit off value such as `--no-trust-remote-code` or `=false`

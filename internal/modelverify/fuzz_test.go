@@ -62,13 +62,13 @@ func FuzzCheckLoadable(f *testing.F) {
 		for _, f := range files {
 			ext := strings.ToLower(path.Ext(f.name))
 			switch {
-			case slices.Contains(codeExts, ext):
-				code++
 			case ext == ".safetensors":
 				safetensors = true
 				disguised = disguised || f.format != formatSafetensors
 			case slices.Contains(pickleExts, ext) || f.format == formatPickle:
 				pickle = true
+			case slices.Contains(codeExts, ext):
+				code++
 			}
 		}
 		wantRefused := (code > 0 && !allowCode) || (pickle && safetensors) || disguised

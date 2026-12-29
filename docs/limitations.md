@@ -158,9 +158,10 @@ What Amphora does not do, or does only partly, today.
   CNI enforces them; opening egress for model pods opens this path too. Point the server at the
   verified mount path (`spec.modelFiles.mountPath`).
 - **Not every file that can run code is recognised.** The model file check knows Python files by their
-  extension, and pickle files by extension or by content (pickle protocol 2 to 5, and PyTorch's zip
-  format). A pickle of protocol 0 or 1 or inside a tar archive, under a name that does not suggest
-  pickle, is not caught, nor are other formats whose parser can be made to run code (Keras, for example):
+  extension, and pickle files by extension or by content (one that starts with the protocol marker,
+  as Python writes since protocol 2, and PyTorch's zip format). A pickle without that marker or inside a
+  tar archive, under a name that does not suggest pickle (`.safetensors` included, if it is made to start
+  as such a file does), is not caught, nor are other formats whose parser can be made to run code (Keras, for example):
   only signing protects those files. A harmless file with a pickle extension (an OpenVINO `.bin`, for
   example) is refused beside safetensors, because its content cannot prove that it is not a pickle. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
   command, args and inline env, not in values read from a ConfigMap, a Secret or a file; without Python

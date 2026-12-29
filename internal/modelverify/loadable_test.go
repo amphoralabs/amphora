@@ -67,6 +67,10 @@ func TestVerifyRefusesSignedFilesThatRunCode(t *testing.T) {
 			"1 pickle-format weight files beside safetensors ones (notes.txt)"},
 		{"a PyTorch file under another name", withFiles(map[string]string{"extra.dat": zipWith(t, "archive/data.pkl")}),
 			"1 pickle-format weight files beside safetensors ones (extra.dat)"},
+		{"a file that is both pickle and safetensors, under a neutral name",
+			withFiles(map[string]string{"data.dat": pickleAndSafetensors()}), "beside safetensors ones (data.dat)"},
+		{"a file that is both, named .safetensors", withFiles(map[string]string{weightsFile: pickleAndSafetensors()}),
+			"not safetensors files"},
 		{"a pickle named .safetensors", withFiles(map[string]string{"model.safetensors": pickleData}),
 			"1 files named .safetensors that are not safetensors files (model.safetensors)"},
 		{"a pickle named .safetensors as the only weights",
@@ -107,7 +111,12 @@ func TestVerifyAllowsCodeFilesWhenTheOperatorDoes(t *testing.T) {
 	if res.CodeFiles != 2 {
 		t.Fatalf("CodeFiles = %d, want 2", res.CodeFiles)
 	}
-	// Allowing code does not allow pickle weights beside safetensors.
+	// Allowing code does not allow a pickle that calls itself Python, nor
+	// pickle weights beside safetensors.
+	disguised := withFiles(map[string]string{modelingFile: pickleData})
+	if _, err := verifySigned(t, disguised, true); !errors.Is(err, ErrUnsafeFiles) {
+		t.Fatalf("err = %v, want ErrUnsafeFiles for a pickle named .py", err)
+	}
 	files[pickleFile] = pickleData
 	if _, err := verifySigned(t, files, true); !errors.Is(err, ErrUnsafeFiles) {
 		t.Fatalf("err = %v, want ErrUnsafeFiles for pickle beside safetensors", err)
@@ -176,7 +185,8 @@ func TestReadFormat(t *testing.T) {
 		{"header longer than the file", st[:20], formatOther},
 		{"header not JSON", "\x03\x00\x00\x00\x00\x00\x00\x00{a}", formatOther},
 		{"two JSON values", "\x04\x00\x00\x00\x00\x00\x00\x00{}{}", formatOther},
-		{"pickle behind a safetensors-like start", "\x80\x02G\x00\x00\x00\x00\x00{\"a" + strings.Repeat("N", 0x470300), formatPickle},
+		{"pickle that is also a safetensors file", pickleAndSafetensors(), formatPickle},
+		{"pickle protocol byte 0", "\x80\x00}.", formatPickle},
 		{"pickle protocol 2", "\x80\x02}q\x00.", formatPickle},
 		{"pickle protocol 5", "\x80\x05}.", formatPickle},
 		{"zip that cannot be listed", "PK\x03\x04 cut off", formatPickle},
@@ -194,6 +204,15 @@ func TestReadFormat(t *testing.T) {
 func header(n int) string {
 	h := `{"__metadata__":{"k":"v"}}`
 	return string(binary.LittleEndian.AppendUint64(nil, uint64(n))) + h + strings.Repeat(" ", n-len(h))
+}
+
+// pickleAndSafetensors is both: a header length whose bytes are a pickle's
+// marker and a float instruction (0x470280), and a header that is valid JSON.
+func pickleAndSafetensors() string {
+	const n = 0x470280
+	h := `{"__metadata__":{"k":"`
+	h += strings.Repeat("N", n-len(h)-len(`"}}`)) + `"}}`
+	return string(binary.LittleEndian.AppendUint64(nil, n)) + h
 }
 
 func zipWith(t *testing.T, name string) string {

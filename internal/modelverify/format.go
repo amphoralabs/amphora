@@ -69,27 +69,30 @@ func readFormat(r io.ReaderAt, size int64) (format, error) {
 	if _, err := r.ReadAt(head, 0); err != nil && !errors.Is(err, io.EOF) {
 		return formatOther, err
 	}
-	// Safetensors first: its leading header length can look like a pickle's
-	// two-byte marker.
-	ok, err := isSafetensors(r, head, size)
-	switch {
-	case err != nil:
-		return formatOther, err
-	case ok:
-		return formatSafetensors, nil
-	// A pickle of protocol 2 to 5, which is also how PyTorch files older
-	// than its zip format start.
-	case len(head) > 1 && head[0] == 0x80 && head[1] >= 2 && head[1] <= 5:
-		return formatPickle, nil
-	case strings.HasPrefix(string(head), "PK\x03\x04") && zipHoldsPickle(r, size):
+	// Pickle first: a file can be made that is both, and it must count as the
+	// dangerous one.
+	if startsLikePickle(head) || (strings.HasPrefix(string(head), "PK\x03\x04") && zipHoldsPickle(r, size)) {
 		return formatPickle, nil
 	}
-	return formatOther, nil
+	ok, err := isSafetensors(r, head, size)
+	if err != nil || !ok {
+		return formatOther, err
+	}
+	return formatSafetensors, nil
 }
 
-// isSafetensors reports whether the file starts with a safetensors header: a
-// little-endian length and that many bytes of JSON holding one object. The
-// whole header is read, so a pickle cannot pass by starting like one.
+// startsLikePickle reports whether a file starts with a pickle's protocol
+// marker and an instruction, as PyTorch files older than its zip format also
+// do. No pickle instruction has a value below '(', and the third byte of a
+// safetensors file is below it unless the header is over 2.6 MB, so ordinary
+// safetensors files whose first two bytes look like the marker do not match.
+func startsLikePickle(head []byte) bool {
+	return len(head) > 2 && head[0] == 0x80 && head[1] <= 5 && head[2] >= '('
+}
+
+// isSafetensors reports whether the file starts as a safetensors file does: a
+// little-endian length and that many bytes of JSON holding one object. It does
+// not check the tensors the header describes.
 func isSafetensors(r io.ReaderAt, head []byte, size int64) (bool, error) {
 	if len(head) < 8 {
 		return false, nil

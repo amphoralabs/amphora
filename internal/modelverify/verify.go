@@ -392,10 +392,10 @@ func checkLoadable(files []modelFile, allowCode bool) (int, error) {
 			if f.format != formatSafetensors {
 				disguised = append(disguised, f.name)
 			}
-		case slices.Contains(codeExts, ext):
-			code = append(code, f.name)
 		case slices.Contains(pickleExts, ext), f.format == formatPickle:
 			pickle = append(pickle, f.name)
+		case slices.Contains(codeExts, ext):
+			code = append(code, f.name)
 		}
 	}
 	var problems []string
