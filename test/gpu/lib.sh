@@ -17,14 +17,16 @@ KIND_CLUSTER="${AMPHORA_GPU_KIND_CLUSTER:-amphora-gpu-dryrun}"
 NS="${AMPHORA_GPU_NAMESPACE:-team-a}"
 REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
 # true: the GPU is split into MIG slices of MIG_PROFILE (an A100, H100 or RTX PRO 6000), and
-# checks c11-c14 run, with a second tenant in NS_B. In kind mode the node is
-# only labelled MIG-capable, so the placement and admission rules still run.
+# checks c11-c14 run, with a second tenant in NS_B. In kind mode each node is labelled
+# MIG-capable and advertises KIND_MIG_SLICES of the slice resource, which the kubelet
+# counts like real ones, so placement, admission and a full node can be checked.
 MIG="${AMPHORA_GPU_MIG:-false}"
 MIG_PROFILE="${AMPHORA_GPU_MIG_PROFILE:-1g.10gb}"
 NS_B="${AMPHORA_GPU_NAMESPACE_B:-team-b}"
+KIND_MIG_SLICES=7 # what an 80 GB A100 or H100 offers with 1g.10gb
 # 2: a second GPU node joins (gpu mode: the k3s agent at AMPHORA_GPU_AGENT, a private
 # address the first machine reaches over SSH with ~/.ssh/amphora-node; kind mode: a
-# worker node), and checks c16-c18 run. Not with MIG.
+# worker node), and checks c16-c18 run; with MIG, c19 and c20 too.
 NODES="${AMPHORA_GPU_NODES:-1}"
 AGENT="${AMPHORA_GPU_AGENT:-}"
 REGION_B="$REGION-b" # the second node's region in c18
@@ -48,10 +50,10 @@ mig_mode() { [ "$MIG" = true ]; }
 
 # The extended resource a model pod asks for: a whole (time-sliced) GPU, or one MIG slice.
 gpu_resource() { if mig_mode; then echo "nvidia.com/mig-$MIG_PROFILE"; else echo nvidia.com/gpu; fi; }
-# How many of them the node offers.
+# gpu_allocatable [node]: how many of them the node (default: the first) offers.
 gpu_allocatable() {
   local r; r="$(gpu_resource)"
-  kubectl get node "$(node_name)" -o jsonpath="{.status.allocatable.${r//./\\.}}"
+  kubectl get node "${1:-$(node_name)}" -o jsonpath="{.status.allocatable.${r//./\\.}}"
 }
 
 image() { # image <component>: the Amphora image reference for this mode
@@ -85,11 +87,26 @@ node_name() {
 second_node() { kubectl get nodes -l "$ROLE_LABEL=second" -o jsonpath='{.items[0].metadata.name}'; }
 gpu_nodes() { if multinode; then echo "$(node_name) $(second_node)"; else node_name; fi; }
 
-# agent_ssh <command>: runs a command on the second machine (gpu mode).
+# agent_ssh <command>: runs a command on the second machine (gpu mode), as the same user.
 agent_ssh() {
   [ -n "$AGENT" ] || die "AMPHORA_GPU_AGENT is not set"
   # shellcheck disable=SC2029 # the arguments are a command for the remote shell
-  ssh -i "$HOME/.ssh/amphora-node" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "ubuntu@$AGENT" "$@"
+  ssh -i "$HOME/.ssh/amphora-node" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 "$(id -un)@$AGENT" "$@"
+}
+
+mig_slices_ready() { local n; n="$(gpu_allocatable "$1")"; [ "${n:-0}" -ge 2 ]; } # mig_slices_ready <node>
+
+# mig_node <node>: marks the node MIG-capable and gives it its slices: from the GPU
+# Operator's MIG manager, or in kind mode as a resource the node only advertises.
+mig_node() {
+  kubectl label node "$1" --overwrite amphora.amphora.sh/gpu-mig-capable=true >/dev/null
+  if gpu_mode; then
+    kubectl label node "$1" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" >/dev/null
+  else
+    kubectl patch node "$1" --subresource=status --type=merge -p \
+      "{\"status\": {\"capacity\": {\"$(gpu_resource)\": \"$KIND_MIG_SLICES\"}}}" >/dev/null
+  fi
+  wait_for 900 mig_slices_ready "$1"
 }
 
 # The context must be the one this suite created, never an ambient cluster.

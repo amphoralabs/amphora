@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rents one GPU VM on Azure, runs the validation suite on it, copies the
+# Rents one GPU VM on Azure (or two), runs the validation suite on it, copies the
 # evidence back and removes everything it created.
 #
 #   test/gpu/azure.sh up        checks, then creates the VM; with AMPHORA_GPU_MIG=true also turns MIG on
@@ -14,6 +14,9 @@
 # AMPHORA_AZURE_HOURS (default 4) after `up` whatever happens to this script;
 # the disk remains until `down`. A shutdown from inside an Azure VM does not
 # stop billing, so nothing relies on one.
+#
+# With AMPHORA_GPU_NODES=2 it rents two VMs in one network; the second joins the
+# first's cluster as a k3s agent.
 set -euo pipefail
 
 GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,8 +32,10 @@ DISK_GB="${AMPHORA_AZURE_DISK_GB:-200}"
 SECURITY_TYPE="${AMPHORA_AZURE_SECURITY_TYPE:-TrustedLaunch}"
 IMAGE="Canonical:ubuntu-24_04-lts:server:latest"
 MIG="${AMPHORA_GPU_MIG:-false}"
+NODES="${AMPHORA_GPU_NODES:-1}"
 STATE="${AMPHORA_AZURE_STATE:-$REPO_ROOT/bin/gpu-azure}"
 VM=amphora-gpu-test
+VM2=$VM-2
 ADMIN=azureuser
 
 log() { printf '%s  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
@@ -44,13 +49,15 @@ SSH_OPTS=(-i "$STATE/id_ed25519" -o StrictHostKeyChecking=accept-new -o "UserKno
   -o ServerAliveInterval=30 -o ConnectTimeout=10)
 
 group_exists() { [ "$(az group exists -n "$GROUP" -o tsv)" = true ]; }
-vm_exists() { group_exists && az vm show -g "$GROUP" -n "$VM" -o none 2>/dev/null; }
-public_ip() { vm_exists && az vm show -d -g "$GROUP" -n "$VM" --query publicIps -o tsv; }
+# These take a VM name; without one they mean the first VM.
+vm_exists() { group_exists && az vm show -g "$GROUP" -n "${1:-$VM}" -o none 2>/dev/null; }
+public_ip() { vm_exists "${1:-$VM}" && az vm show -d -g "$GROUP" -n "${1:-$VM}" --query publicIps -o tsv; }
+private_ip() { az vm show -d -g "$GROUP" -n "$1" --query privateIps -o tsv; }
 # shellcheck disable=SC2029 # the arguments are a command for the remote shell
 remote() { local ip; ip="$(public_ip)" || true; [ -n "$ip" ] || die "no VM"; ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" "$@"; }
 
-wait_ssh() {
-  local ip; ip="$(public_ip)"
+wait_ssh() { # wait_ssh <vm>
+  local ip; ip="$(public_ip "$1")"
   local deadline=$((SECONDS + 600))
   until ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" true 2>/dev/null; do
     [ "$SECONDS" -lt "$deadline" ] || die "no SSH to $ip after 10 minutes (the VM still exists: azure.sh down)"
@@ -75,14 +82,15 @@ preflight() {
     [ "$restricted" = 0 ] || die "$SIZE is restricted in $REGION for this subscription"
     # The size's family and all VMs in the region each have their own vCPU limit.
     local q
+    vcpus=$((vcpus * NODES))
     for q in "$family" cores; do
       usage="$(az vm list-usage -l "$REGION" --query "[?name.value=='$q'] | [0].[currentValue, limit]" -o tsv |
         paste -sd ' ')" || continue
       [ -n "$usage" ] || continue
       read -r used limit <<<"$usage"
       [ $((limit - used)) -ge "$vcpus" ] ||
-        die "the $q quota in $REGION has $((limit - used)) of $limit vCPUs free; $SIZE needs $vcpus"
-      log "$q quota: $used of $limit vCPUs in use; $SIZE needs $vcpus"
+        die "the $q quota in $REGION has $((limit - used)) of $limit vCPUs free; $NODES x $SIZE needs $vcpus"
+      log "$q quota: $used of $limit vCPUs in use; $NODES x $SIZE needs $vcpus"
     done
   else
     log "could not read the VM sizes or quota (permission?); continuing"
@@ -90,15 +98,17 @@ preflight() {
 }
 
 # Installs the driver and turns MIG mode on, restarting the VM when needed.
-mig_host() {
-  scp -q "${SSH_OPTS[@]}" "$GPU_DIR/mig-host.sh" "$ADMIN@$(public_ip):"
-  local i step
+mig_host() { # mig_host <vm>
+  local vm="$1" ip i step
+  ip="$(public_ip "$vm")"
+  scp -q "${SSH_OPTS[@]}" "$GPU_DIR/mig-host.sh" "$ADMIN@$ip:"
   for i in 1 2 3; do
-    step="$(remote "AMPHORA_NVIDIA_DRIVER=${AMPHORA_NVIDIA_DRIVER:-} bash mig-host.sh" | tail -1)" ||
+    # shellcheck disable=SC2029 # the driver name is meant to expand here
+    step="$(ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" "AMPHORA_NVIDIA_DRIVER=${AMPHORA_NVIDIA_DRIVER:-} bash mig-host.sh" | tail -1)" ||
       die "MIG cannot be enabled on this VM (see above); remove it: test/gpu/azure.sh down"
     case "$step" in
-      ready) log "MIG mode is on"; return ;;
-      reboot) log "restarting the VM ($i)"; az vm restart -g "$GROUP" -n "$VM" -o none; wait_ssh ;;
+      ready) log "MIG mode is on ($vm)"; return ;;
+      reboot) log "restarting $vm ($i)"; az vm restart -g "$GROUP" -n "$vm" -o none; wait_ssh "$vm" ;;
       *) die "unexpected answer from mig-host.sh: $step" ;;
     esac
   done
@@ -107,7 +117,7 @@ mig_host() {
 
 up() {
   preflight
-  local myip off
+  local myip vm
   myip="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
   [ -f "$STATE/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "$VM" -f "$STATE/id_ed25519"
   rm -f "$STATE/known_hosts"
@@ -123,21 +133,34 @@ up() {
   az network nsg rule create -g "$GROUP" --nsg-name "$VM-nsg" -n ssh-from-one-address --priority 100 \
     --access Allow --protocol Tcp --direction Inbound --source-address-prefixes "$myip/32" \
     --destination-port-ranges 22 -o none
-  log "creating $SIZE in $REGION (Ubuntu 24.04), SSH allowed from $myip only"
+  log "SSH allowed from $myip only"
+  create_vm "$VM"
+  if [ "$NODES" -ge 2 ]; then create_vm "$VM2"; fi
+  local vms=("$VM"); if [ "$NODES" -ge 2 ]; then vms+=("$VM2"); fi
+  for vm in "${vms[@]}"; do
+    wait_ssh "$vm"
+    if [ "$MIG" = true ]; then mig_host "$vm"; fi
+  done
+  log "ready: $ADMIN@$(public_ip). Next: test/gpu/azure.sh run; afterwards: test/gpu/azure.sh down"
+}
+
+# create_vm <name>: one VM, with its auto-shutdown set at once. Both VMs are in one
+# virtual network, inside which Azure's default rules allow every port.
+create_vm() {
+  local vm="$1" off
+  log "creating $vm: $SIZE in $REGION (Ubuntu 24.04)"
   local security=(--security-type "$SECURITY_TYPE")
   [ "$SECURITY_TYPE" != TrustedLaunch ] || security+=(--enable-secure-boot false --enable-vtpm true)
-  az vm create -g "$GROUP" -n "$VM" --size "$SIZE" --image "$IMAGE" "${security[@]}" ${ZONE:+--zone "$ZONE"} \
+  az vm create -g "$GROUP" -n "$vm" --size "$SIZE" --image "$IMAGE" "${security[@]}" ${ZONE:+--zone "$ZONE"} \
     --admin-username "$ADMIN" --ssh-key-values "$STATE/id_ed25519.pub" --nsg "$VM-nsg" \
+    --vnet-name "${VM}VNET" --subnet "${VM}Subnet" \
     --public-ip-sku Standard --os-disk-size-gb "$DISK_GB" --storage-sku Premium_LRS \
     --os-disk-delete-option Delete --nic-delete-option Delete --tags amphora-gpu-test=true \
     -o none 2>"$STATE/launch.err" ||
-    die "the VM was not created: $(tail -5 "$STATE/launch.err") (remove the rest: test/gpu/azure.sh down)"
+    die "$vm was not created: $(tail -5 "$STATE/launch.err") (remove the rest: test/gpu/azure.sh down)"
   off="$(date -u -d "+$HOURS hours" +%H%M)"
-  az vm auto-shutdown -g "$GROUP" -n "$VM" --time "$off" -o none
+  az vm auto-shutdown -g "$GROUP" -n "$vm" --time "$off" -o none
   log "created; Azure deallocates it at ${off:0:2}:${off:2} UTC at the latest"
-  wait_ssh
-  if [ "$MIG" = true ]; then mig_host; fi
-  log "ready: $ADMIN@$(public_ip). Next: test/gpu/azure.sh run; afterwards: test/gpu/azure.sh down"
 }
 
 # --- run -----------------------------------------------------------------------
@@ -150,10 +173,15 @@ run() {
     git -C "$REPO_ROOT" diff --quiet HEAD || log "uncommitted changes are NOT shipped; testing $ref"
     git -C "$REPO_ROOT" bundle create "$STATE/src.bundle" HEAD 2>/dev/null
     scp -q "${SSH_OPTS[@]}" "$STATE/src.bundle" "$GPU_DIR/remote.sh" "$REPO_ROOT/go.mod" "$ADMIN@$ip:"
+    local multi=""
+    if [ "$NODES" -ge 2 ]; then
+      node_key
+      multi="AMPHORA_GPU_NODES=$NODES AMPHORA_GPU_AGENT=$(private_ip "$VM2")"
+    fi
     log "starting the suite on $ip at $ref"
     # Detached, so a dropped SSH connection does not stop it; `run` again only
     # reattaches. With MIG, mig-host.sh installed the driver on the host.
-    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION \
+    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION $multi \
       ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
       ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
@@ -167,6 +195,18 @@ run() {
   log "evidence in $STATE/evidence; the VM is still running: test/gpu/azure.sh down"
   local rc; rc="$(remote cat suite.done)"
   [ "$rc" = 0 ] || die "the suite failed (exit $rc)"
+}
+
+# A key of the test's own, made here, with which the first VM reaches the second
+# over SSH (to join it to the cluster, copy images and model files, and stop it in
+# the node-loss checks). It opens nothing but the second VM.
+node_key() {
+  [ -f "$STATE/node_key" ] || ssh-keygen -q -t ed25519 -N '' -C "$VM-node" -f "$STATE/node_key"
+  local second; second="$(public_ip "$VM2")" || true; [ -n "$second" ] || die "the second VM is not running"
+  # shellcheck disable=SC2029 # the key is meant to expand here
+  ssh "${SSH_OPTS[@]}" "$ADMIN@$second" "grep -qxF '$(cat "$STATE/node_key.pub")' .ssh/authorized_keys ||
+    echo '$(cat "$STATE/node_key.pub")' >>.ssh/authorized_keys"
+  remote 'mkdir -p .ssh && cat >.ssh/amphora-node && chmod 600 .ssh/amphora-node' <"$STATE/node_key"
 }
 
 # --- down and status -----------------------------------------------------------
@@ -183,7 +223,10 @@ status() {
   if ! group_exists; then log "resource group $GROUP does not exist: nothing of ours is left"; return; fi
   echo "resource group $GROUP:"
   az resource list -g "$GROUP" --query '[].[type, name]' -o tsv
-  if vm_exists; then echo "VM power state: $(az vm show -d -g "$GROUP" -n "$VM" --query powerState -o tsv)"; fi
+  local vm
+  for vm in "$VM" "$VM2"; do
+    if vm_exists "$vm"; then echo "$vm: $(az vm show -d -g "$GROUP" -n "$vm" --query powerState -o tsv)"; fi
+  done
 }
 
 case "${1:-}" in
@@ -192,5 +235,5 @@ case "${1:-}" in
   ssh) remote "${@:2}" ;;
   down) down ;;
   status) status ;;
-  *) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
