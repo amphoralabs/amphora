@@ -40,7 +40,7 @@ limitations under the License.
 // run as code: Python files (unless the Verifier allows code files), or
 // pickle files beside safetensors ones, where a server choosing a format by
 // itself could load the pickle files. Pickle files are recognised by name and
-// by content, and a file named .safetensors must be one.
+// by content, and a file named .safetensors must start as one does.
 package modelverify
 
 import (
@@ -386,16 +386,16 @@ func checkLoadable(files []modelFile, allowCode bool) (int, error) {
 	safetensors := false
 	for _, f := range files {
 		ext := strings.ToLower(path.Ext(f.name))
-		switch {
-		case ext == ".safetensors":
+		if slices.Contains(codeExts, ext) {
+			code = append(code, f.name)
+		}
+		if ext == ".safetensors" {
 			safetensors = true
 			if f.format != formatSafetensors {
 				disguised = append(disguised, f.name)
 			}
-		case slices.Contains(pickleExts, ext), f.format == formatPickle:
+		} else if slices.Contains(pickleExts, ext) || f.format == formatPickle {
 			pickle = append(pickle, f.name)
-		case slices.Contains(codeExts, ext):
-			code = append(code, f.name)
 		}
 	}
 	var problems []string

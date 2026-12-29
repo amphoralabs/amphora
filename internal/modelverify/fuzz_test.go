@@ -40,6 +40,7 @@ func FuzzCheckLoadable(f *testing.F) {
 	f.Add("a.pyc\n.py\npy", false)
 	f.Add("model.safetensors\nnotes.txt!", false)
 	f.Add("model.safetensors!", true)
+	f.Add("modeling.py!", false)
 	f.Add("weights.dat!\nmodel.SAFETENSORS~", false)
 	f.Fuzz(func(t *testing.T, names string, allowCode bool) {
 		list := strings.Split(names, "\n")
@@ -61,14 +62,15 @@ func FuzzCheckLoadable(f *testing.F) {
 		var pickle, safetensors, disguised bool
 		for _, f := range files {
 			ext := strings.ToLower(path.Ext(f.name))
+			if slices.Contains(codeExts, ext) {
+				code++
+			}
 			switch {
 			case ext == ".safetensors":
 				safetensors = true
 				disguised = disguised || f.format != formatSafetensors
 			case slices.Contains(pickleExts, ext) || f.format == formatPickle:
 				pickle = true
-			case slices.Contains(codeExts, ext):
-				code++
 			}
 		}
 		wantRefused := (code > 0 && !allowCode) || (pickle && safetensors) || disguised
