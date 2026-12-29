@@ -351,7 +351,8 @@ spec:
 
 Sign only what the server needs to load. A model folder holding Python files (custom modeling code
 a server runs with `--trust-remote-code`) is refused, and so is one holding pickle-format weights
-(`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, or pickle content under any other name) beside
+(`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, or recognisable pickle content under another
+name, see [limitations](limitations.md)) beside
 `.safetensors` ones: delete the pickle copies before signing. A file named `.safetensors` that does not start
 as a safetensors file does is refused too. With verified model files, Amphora also refuses settings that turn on remote code. For a
 model that needs its own code, the cluster operator can give the manager `--allow-model-remote-code`,
