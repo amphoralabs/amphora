@@ -235,6 +235,7 @@ suite), and with the first fix below in place:
 | Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step; loading the weights from its disk took most of it. |
 | [Uninstall guide](uninstall.md) | Its last step found nothing left. |
 | [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. |
+| [Quick start](quickstart.md) with MIG off: chart and images built from source, weights downloaded at start-up | First refused: the model answered `2+2=` with `4 -` where the test prompt asked for two tokens and accepts only a number. With one token it served about 75 s after it was created, on its first try, and every step gave the result the page describes. |
 
 SmolLM2 was first refused: its published files include `training_args.bin`, a pickle file, which could run code when
 loaded. It was served after that file was removed and the folder signed again. While about 35 GB were being

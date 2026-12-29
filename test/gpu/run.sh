@@ -108,7 +108,7 @@ canaries() {
   # The stub model answers only "2+2="; a real model also gets a factual question.
   if gpu_mode; then extra=', {"prompt": "The capital of France is", "max_tokens": 4, "match": "contains", "expected": "Paris"}'; fi
   kubectl create configmap "$name" -n "$NS" --dry-run=client -o yaml \
-    --from-literal=canaries.json="[{\"prompt\": \"2+2=\", \"max_tokens\": 2, \"match\": \"number\", \"expected\": \"$wanted\"}$extra]" |
+    --from-literal=canaries.json="[{\"prompt\": \"2+2=\", \"max_tokens\": 1, \"match\": \"number\", \"expected\": \"$wanted\"}$extra]" |
     kubectl apply -f - >/dev/null
 }
 
