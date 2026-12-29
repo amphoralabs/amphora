@@ -170,8 +170,8 @@ data:
 
 	AfterAll(func() {
 		_, _ = kubectlTry(verbDelete, "namespace", gatedModelsNS, "--ignore-not-found", "--timeout=120s")
-		_, _ = kubectlTry(verbDelete, kindMD, "e2e-files-good", "e2e-files-bad", "-n", nsDefault,
-			"--ignore-not-found", "--timeout=120s")
+		_, _ = deleteNow(kindMD, "e2e-files-good")
+		_, _ = deleteNow(kindMD, "e2e-files-bad")
 		_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
 		// Specs in other containers may run next and create through the webhook.
 		waitForManagerRestart(modelDeployment("admission-warmup"))
