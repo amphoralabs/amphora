@@ -74,20 +74,41 @@ func (r *ModelDeploymentReconciler) deploymentsForNode(ctx context.Context, obj 
 		}
 	}
 
-	var mds amphorav1beta1.ModelDeploymentList
-	if err := r.List(ctx, &mds); err != nil {
-		logger.Error(err, "listing ModelDeployments for a node event", "node", obj.GetName())
-	} else {
-		for _, md := range mds.Items {
-			if md.Status.Phase == PhasePending {
-				seen[types.NamespacedName{Namespace: md.Namespace, Name: md.Name}] = struct{}{}
-			}
-		}
+	for _, req := range r.pendingDeployments(ctx, obj) {
+		seen[req.NamespacedName] = struct{}{}
 	}
 
 	reqs := make([]reconcile.Request, 0, len(seen))
 	for key := range seen {
 		reqs = append(reqs, reconcile.Request{NamespacedName: key})
+	}
+	return reqs
+}
+
+// modelPodGone lets through only the removal of a deployment's pod: until then
+// it holds its place on the node (podsOnNodes).
+var modelPodGone = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	UpdateFunc:  func(event.UpdateEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	DeleteFunc: func(e event.DeleteEvent) bool {
+		return e.Object != nil && e.Object.GetLabels()[hijackedByLabel] != ""
+	},
+}
+
+// pendingDeployments returns every Pending deployment, so freed capacity is
+// used without waiting for the pendingRequeueInterval poll.
+func (r *ModelDeploymentReconciler) pendingDeployments(ctx context.Context, obj client.Object) []reconcile.Request {
+	var mds amphorav1beta1.ModelDeploymentList
+	if err := r.List(ctx, &mds); err != nil {
+		log.FromContext(ctx).Error(err, "listing ModelDeployments that wait for room", "event", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for _, md := range mds.Items {
+		if md.Status.Phase == PhasePending {
+			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&md)})
+		}
 	}
 	return reqs
 }

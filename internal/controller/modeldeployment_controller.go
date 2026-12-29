@@ -43,9 +43,9 @@ import (
 const schedulerFinalizer = "modeldeployment.amphora.amphora.sh/scheduler-release"
 
 // pendingRequeueInterval bounds how soon a capacity-starved ModelDeployment
-// is retried. Node events re-trigger Pending deployments directly (see
-// deploymentsForNode); this poll is a fallback for capacity freed by other
-// deployments being deleted or rolled back.
+// is retried. Node events and the removal of another deployment's pod
+// re-trigger Pending deployments directly (see nodewatch.go); this poll is a
+// fallback.
 const pendingRequeueInterval = 30 * time.Second
 
 // requeueShortly re-runs a reconcile soon after a step that changed the
@@ -403,6 +403,8 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// deployment.
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(r.deploymentsForNode),
 			builder.WithPredicates(nodeCapacityChanged)).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.pendingDeployments),
+			builder.WithPredicates(modelPodGone)).
 		Complete(r)
 }
 
