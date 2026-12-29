@@ -62,7 +62,7 @@ func TestVerifyRefusesSignedFilesThatRunCode(t *testing.T) {
 		{"compiled Python", withFiles(map[string]string{"code/__pycache__/m.cpython-312.pyc": "x"}), "1 Python files"},
 		{"upper-case extension", withFiles(map[string]string{"Modeling.PY": "x"}), "1 Python files"},
 		{"a pickle named .py, without safetensors", withFiles(map[string]string{modelingFile: pickleData}, weightsFile),
-			"1 Python files"},
+			"Python files (modeling_tiny.py)"},
 		{"pickle weights beside safetensors", withFiles(map[string]string{pickleFile: pickleData}),
 			"1 pickle-format weight files beside safetensors ones (pytorch_model.bin)"},
 		{"a pickle checkpoint in a subfolder", withFiles(map[string]string{"original/consolidated.00.pth": "p"}),
