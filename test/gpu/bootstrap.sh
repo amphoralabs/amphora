@@ -91,12 +91,12 @@ EOF
   helm repo update nvidia >/dev/null
   # Either time-slicing the whole GPU, or MIG slices with each slice its own
   # resource (mixed strategy). Enabling MIG mode needs a reboot on a cloud VM;
-  # mig-host.sh does that before this runs, the reboot here is a fallback. The
-  # layout is also the MIG manager's default: its own default (all-disabled) would
-  # turn MIG off again, with a reboot, before the nodes are labelled below.
+  # mig-host.sh does that before this runs, the reboot here is a fallback. No
+  # default layout: the MIG manager's own (all-disabled) would turn MIG off again,
+  # with a reboot, on a node that mig_node has not labelled yet.
   local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
   if mig_mode; then
-    sharing=(--set mig.strategy=mixed --set "migManager.config.default=all-$MIG_PROFILE" --set 'migManager.env[0].name=WITH_REBOOT'
+    sharing=(--set mig.strategy=mixed --set migManager.config.default= --set 'migManager.env[0].name=WITH_REBOOT'
       --set-string 'migManager.env[0].value=true')
   fi
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
