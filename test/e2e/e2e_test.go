@@ -405,23 +405,30 @@ func apply(manifest string) {
 
 func deleteAndWait(kind, name string) {
 	GinkgoHelper()
-	kubectl(verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
-	switch kind {
-	case kindMD:
-		stopPodsNow("amphora.amphora.sh/hijacked-by=" + name)
-	case kindPool:
-		stopPodsNow("amphora.amphora.sh/pause-pool=" + name + ",!amphora.amphora.sh/hijacked-by")
-	}
+	out, err := deleteNow(kind, name)
+	Expect(err).NotTo(HaveOccurred(), out)
 }
 
-// stopPodsNow ends the wait in which a stopping pod still answers requests, for
-// pods a spec is finished with: they hold their node until they are gone, so the
-// next spec would wait too. The pods still stop in the kubelet, and it returns
-// when they are gone. Inside the release specs, the rollout specs and "moves a
-// deployment to the other node" the wait is left alone; only their final
-// cleanup cuts it short.
-func stopPodsNow(selector string) {
-	_, _ = kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", selector, "--grace-period=1", "--timeout=60s")
+// deleteNow deletes an object and, for a ModelDeployment or a PausePool, its
+// pods without the wait in which a stopping pod still answers requests: a spec
+// that is finished with them would only make the next one wait for the node. That
+// wait cannot be cut short once it has begun, so the object is deleted without
+// its pods, and then the pods with a short grace period. The release and rollout
+// specs and "moves a deployment to the other node" remove a serving pod the
+// ordinary way, wait included.
+func deleteNow(kind, name string) (string, error) {
+	pods := map[string]string{
+		kindMD:   "amphora.amphora.sh/hijacked-by=" + name,
+		kindPool: "amphora.amphora.sh/pause-pool=" + name + ",!amphora.amphora.sh/hijacked-by",
+	}[kind]
+	args := []string{verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s"}
+	if pods == "" {
+		return kubectlTry(args...)
+	}
+	if out, err := kubectlTry(append(args, "--cascade=orphan")...); err != nil {
+		return out, err
+	}
+	return kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", pods, "--grace-period=1", "--timeout=60s")
 }
 
 var _ = Describe("controller + proxy on a real cluster", Ordered, func() {

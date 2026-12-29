@@ -61,8 +61,7 @@ var _ = Describe("two GPU nodes", Ordered, func() {
 
 	AfterAll(func() {
 		for _, md := range []string{mdCentral, mdAnywhere, mdThird, mdMoving} {
-			_, _ = kubectlTry(verbDelete, kindMD, md, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
-			stopPodsNow("amphora.amphora.sh/hijacked-by=" + md)
+			_, _ = deleteNow(kindMD, md)
 		}
 		// Back to one GPU node for every other spec.
 		_, _ = kubectlTry("label", "node", second, nodeVRAMLabel+"-", regionLabel+"-")

@@ -311,9 +311,8 @@ var _ = Describe("audit record in an Object Lock bucket", Ordered, func() {
 	})
 
 	AfterAll(func() {
-		_, _ = kubectlTry(verbDelete, kindMD, "e2e-audit", "e2e-audit-outage", "-n", nsDefault,
-			"--ignore-not-found", "--timeout=120s")
-		stopPodsNow("amphora.amphora.sh/hijacked-by in (e2e-audit,e2e-audit-outage)")
+		_, _ = deleteNow(kindMD, "e2e-audit")
+		_, _ = deleteNow(kindMD, "e2e-audit-outage")
 		_, _ = kubectlTry("rollout", "undo", "deploy/manager", "-n", systemNS)
 		_, _ = kubectlTry("rollout", "undo", "deploy/proxy", "-n", systemNS)
 		// Specs in other containers may run next and create through the webhook
