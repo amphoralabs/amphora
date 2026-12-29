@@ -20,26 +20,32 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
-func TestNodeLabelsChangedPredicate(t *testing.T) {
+func TestNodeCapacityChangedPredicate(t *testing.T) {
 	node := func(region string) *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n", Labels: map[string]string{RegionLabel: region}}}
 	}
-	if !nodeLabelsChanged.Create(event.CreateEvent{Object: node("a")}) {
+	if !nodeCapacityChanged.Create(event.CreateEvent{Object: node("a")}) {
 		t.Error("a new node must trigger")
 	}
-	if !nodeLabelsChanged.Delete(event.DeleteEvent{Object: node("a")}) {
+	if !nodeCapacityChanged.Delete(event.DeleteEvent{Object: node("a")}) {
 		t.Error("a deleted node must trigger")
 	}
-	if !nodeLabelsChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: node("b")}) {
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: node("b")}) {
 		t.Error("a label change must trigger")
 	}
 	heartbeat := node("a")
 	heartbeat.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}
-	if nodeLabelsChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: heartbeat}) {
+	if nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: heartbeat}) {
 		t.Error("a status-only update (kubelet heartbeat) must not trigger")
+	}
+	sliced := node("a")
+	sliced.Status.Allocatable = corev1.ResourceList{testMIGResource: resource.MustParse("7")}
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: sliced}) {
+		t.Error("a change in the MIG slices the node offers must trigger")
 	}
 }

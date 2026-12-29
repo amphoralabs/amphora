@@ -18,8 +18,10 @@ What Amphora does not do, or does only partly, today.
   when the resources are identical; otherwise it cold-creates. Set requests equal to limits (and
   cpu and memory) for Guaranteed QoS. A pod the kubelet rejects (resource unavailable) is kept 30s
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
-  `nvidia.com/gpu` has been used with the NVIDIA device plugin on a real GPU (time-slicing); MIG
-  resource names only with a fake extended resource on envtest.
+  For MIG slices (`nvidia.com/mig-*`) the scheduler counts what each node offers and what running pods
+  hold, so a model waits as `Pending`, or goes to another node, when a node has none left.
+  `nvidia.com/gpu` (whole GPUs or time-sliced shares) is not counted: for capacity, only GPU memory is
+  checked.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them

@@ -31,18 +31,24 @@ import (
 	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
-// nodeLabelsChanged lets through only the Node events that can change a
-// placement decision: a node appearing, disappearing, or having its labels
-// changed (region, GPU capacity, MIG capability). Kubelet heartbeats update a
-// Node's status every few seconds and are filtered out.
-var nodeLabelsChanged = predicate.Funcs{
+// nodeCapacityChanged lets through only the Node events that can change a
+// placement decision: a node appearing or disappearing, or a change in its
+// labels (region, GPU capacity, MIG capability) or in the MIG slices it offers.
+// Kubelet heartbeats update a Node's status every few seconds and are filtered out.
+var nodeCapacityChanged = predicate.Funcs{
 	CreateFunc: func(event.CreateEvent) bool { return true },
 	DeleteFunc: func(event.DeleteEvent) bool { return true },
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		if e.ObjectOld == nil || e.ObjectNew == nil {
 			return false
 		}
-		return !maps.Equal(e.ObjectOld.GetLabels(), e.ObjectNew.GetLabels())
+		if !maps.Equal(e.ObjectOld.GetLabels(), e.ObjectNew.GetLabels()) {
+			return true
+		}
+		before, okBefore := e.ObjectOld.(*corev1.Node)
+		after, okAfter := e.ObjectNew.(*corev1.Node)
+		return okBefore && okAfter &&
+			!maps.Equal(migSlices(before.Status.Allocatable), migSlices(after.Status.Allocatable))
 	},
 	GenericFunc: func(event.GenericEvent) bool { return false },
 }
