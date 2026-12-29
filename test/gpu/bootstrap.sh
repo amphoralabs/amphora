@@ -54,8 +54,6 @@ install_helm() {
   rm -rf "$d"
 }
 
-mig_slices_ready() { local n; n="$(gpu_allocatable)"; [ "${n:-0}" -ge 2 ]; }
-
 cluster_gpu() {
   if ! command -v k3s >/dev/null; then
     log "installing k3s $K3S_VERSION"
@@ -93,10 +91,12 @@ EOF
   helm repo update nvidia >/dev/null
   # Either time-slicing the whole GPU, or MIG slices with each slice its own
   # resource (mixed strategy). Enabling MIG mode needs a reboot on a cloud VM;
-  # mig-host.sh does that before this runs, the reboot here is a fallback.
+  # mig-host.sh does that before this runs, the reboot here is a fallback. No
+  # default layout: the MIG manager's own (all-disabled) would turn MIG off again,
+  # with a reboot, on a node that mig_node has not labelled yet.
   local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
   if mig_mode; then
-    sharing=(--set mig.strategy=mixed --set 'migManager.env[0].name=WITH_REBOOT'
+    sharing=(--set mig.strategy=mixed --set migManager.config.default= --set 'migManager.env[0].name=WITH_REBOOT'
       --set-string 'migManager.env[0].value=true')
   fi
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
@@ -106,11 +106,9 @@ EOF
     --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" "${sharing[@]}" \
     --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
     --wait --timeout 20m
-  local node; node="$(node_name)"
+  local node
   if mig_mode; then
-    kubectl label node "$node" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" \
-      amphora.amphora.sh/gpu-mig-capable=true >/dev/null
-    wait_for 900 mig_slices_ready || die "the node does not offer at least two $(gpu_resource) slices"
+    for node in $(gpu_nodes); do mig_node "$node" || die "$node does not offer at least two $(gpu_resource) slices"; done
   else
     for node in $(gpu_nodes); do gpu_shares_ready "$node" || die "$node does not offer $GPU_SHARES nvidia.com/gpu shares"; done
   fi
@@ -140,7 +138,6 @@ label_gpu_nodes() {
 
 # The second machine joins as a k3s agent, over the private network.
 join_agent() {
-  mig_mode && die "two nodes are not supported with MIG"
   local token ip node
   if ! agent_ssh command -v k3s >/dev/null; then
     log "joining $AGENT as a k3s agent"
@@ -190,7 +187,9 @@ cluster_kind() {
   kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
   # In MIG mode the node stands in for an 80 GB card, so c14's rollout fits beside two regulated models.
   if mig_mode; then
-    kubectl label node --all --overwrite amphora.amphora.sh/gpu-mig-capable=true amphora.amphora.sh/gpu-vram-mb=81920
+    kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=81920
+    local node
+    for node in $(gpu_nodes); do mig_node "$node" || die "$node does not advertise its $(gpu_resource) slices"; done
   fi
   printf 'apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: runc\n' |
     kubectl apply -f -

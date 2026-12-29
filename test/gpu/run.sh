@@ -56,7 +56,7 @@ ask() {
 
 # --- deployments -------------------------------------------------------------
 
-gpu_resources() { if gpu_mode; then echo "resources: {limits: {$(gpu_resource): \"${1:-1}\"}}"; fi; }
+gpu_resources() { if gpu_mode || mig_mode; then echo "resources: {limits: {$(gpu_resource): \"${1:-1}\"}}"; fi; }
 
 # server_args <name> [gpu memory share] [extra args...]: vLLM's arguments, as a YAML list
 server_args() {
@@ -108,7 +108,7 @@ canaries() {
   # The stub model answers only "2+2="; a real model also gets a factual question.
   if gpu_mode; then extra=', {"prompt": "The capital of France is", "max_tokens": 4, "match": "contains", "expected": "Paris"}'; fi
   kubectl create configmap "$name" -n "$NS" --dry-run=client -o yaml \
-    --from-literal=canaries.json="[{\"prompt\": \"2+2=\", \"max_tokens\": 2, \"match\": \"number\", \"expected\": \"$wanted\"}$extra]" |
+    --from-literal=canaries.json="[{\"prompt\": \"2+2=\", \"max_tokens\": 1, \"match\": \"number\", \"expected\": \"$wanted\"}$extra]" |
     kubectl apply -f - >/dev/null
 }
 
@@ -400,14 +400,18 @@ regulated() { # regulated <namespace> <name>: a RegulatedMultiTenant deployment 
 c11_mig_slices() {
   mig_mode || { result c11_mig_slices SKIP "not a MIG run (AMPHORA_GPU_MIG)"; return; }
   gpu_mode || { result c11_mig_slices SKIP "no GPU in kind mode"; return; }
-  local mode slices
+  local mode slices=""
   mode="$(host_nvidia_smi --query-gpu=mig.mode.current --format=csv,noheader | head -1 | tr -d ' ')"
   host_nvidia_smi -L >"$OUT/c11-nvidia-smi.txt" 2>&1 || true
-  slices="$(gpu_allocatable)"
-  if [ "$mode" = Enabled ] && [ "${slices:-0}" -ge 2 ]; then
-    result c11_mig_slices PASS "MIG mode $mode; the node offers $slices $(gpu_resource)"
+  local node ok=true
+  for node in $(gpu_nodes); do
+    slices+="$node: $(gpu_allocatable "$node") "
+    mig_slices_ready "$node" || ok=false
+  done
+  if [ "$mode" = Enabled ] && $ok; then
+    result c11_mig_slices PASS "MIG mode $mode; $(gpu_resource) offered: $slices"
   else
-    result c11_mig_slices FAIL "MIG mode ${mode:-unknown}; $(gpu_resource): ${slices:-none}"
+    result c11_mig_slices FAIL "MIG mode ${mode:-unknown}; $(gpu_resource) offered: $slices"
   fi
 }
 
@@ -442,8 +446,15 @@ c13_mig_tenancy_rules() {
   # A TrustedMultiTenant model never shares a node with RegulatedMultiTenant ones.
   TENANCY=TrustedMultiTenant SPEC_EXTRA="gpuFraction: $MIG_PROFILE" deploy_server trusted
   sleep 90
-  phase_is trusted Serving && problems="$problems a TrustedMultiTenant model is Serving beside regulated ones;"
-  local trusted_state; trusted_state="$(md_field trusted .status.phase)"
+  # With a second node it may serve there, if no regulated model does.
+  local trusted_state trusted_node; trusted_state="$(md_field trusted .status.phase)"
+  trusted_node="$(node_of trusted)"
+  if [ -n "$trusted_node" ]; then
+    trusted_state+=" on $trusted_node"
+    if [ "$trusted_node" = "$(node_of reg-a)" ] || [ "$trusted_node" = "$(NS="$NS_B" node_of reg-b)" ]; then
+      problems="$problems a TrustedMultiTenant model was placed beside regulated ones;"
+    fi
+  fi
   undeploy trusted
   # A RegulatedMultiTenant model without a MIG slice is refused at admission.
   local out
@@ -695,7 +706,9 @@ node_rejoins() {
   kubectl label node "$node" --overwrite "$ROLE_LABEL=second" \
     "amphora.amphora.sh/gpu-vram-mb=$(kubectl get node "$first" -o jsonpath='{.metadata.labels.amphora\.amphora\.sh/gpu-vram-mb}')" \
     "topology.kubernetes.io/region=$REGION" >/dev/null
-  if gpu_mode; then
+  if mig_mode; then
+    mig_node "$node" || return 1
+  elif gpu_mode; then
     wait_for 600 sh -c "[ \"\$(kubectl get node $node -o jsonpath='{.status.allocatable.nvidia\.com/gpu}')\" -ge 1 ]" ||
       return 1
   fi
@@ -749,8 +762,123 @@ c18_nodes_residency() {
   result c18_nodes_residency "${outcome%%:*}" "${outcome#*:}"
 }
 
+# --- two GPU nodes with MIG ----------------------------------------------------
+
+mig_nodes() { mig_mode && multinode; }
+fill_ns() { if [ $(($1 % 2)) = 1 ]; then echo "$NS"; else echo "$NS_B"; fi; } # the two tenants take turns
+fill_undeploy() {
+  local ns
+  for ns in "$NS" "$NS_B"; do kubectl delete modeldeployment --all -n "$ns" --wait=true >/dev/null 2>&1 || true; done
+}
+
+# One regulated model more than a node has slices, from two tenants: the models
+# fill one node's slices and the rest go to the other node, none stuck on the full
+# one. Each has a slice of its own. Leaves them running for c20.
+c19_mig_nodes_full() {
+  mig_nodes || { result c19_mig_nodes_full SKIP "needs MIG and two GPU nodes"; return; }
+  fill_undeploy
+  NS="$NS_B" canaries
+  local slices i ns pod nodes="" devices="" waiting="" states=""
+  slices="$(gpu_allocatable)"
+  # One at a time, so that each is placed knowing the ones before it.
+  for i in $(seq $((slices + 1))); do
+    ns="$(fill_ns "$i")"
+    regulated "$ns" "fill-$i"
+    if NS="$ns" serve_within "fill-$i" "mig_fill_${i}_to_serving"; then
+      nodes+="$(NS="$ns" node_of "fill-$i")"$'\n'
+    else
+      waiting+=" fill-$i"
+      kubectl get modeldeployment "fill-$i" -n "$ns" -o yaml >"$OUT/c19-fill-$i.yaml" 2>&1 || true
+      kubectl get pods -n "$ns" -o wide >"$OUT/c19-fill-$i-pods.txt" 2>&1 || true
+    fi
+  done
+  states="$(grep . <<<"$nodes" | sort | uniq -c | awk '{printf "%s: %s, ", $2, $1}')"
+  states="${states%, }"
+  if [ -n "$waiting" ]; then
+    result c19_mig_nodes_full FAIL "not Serving:$waiting (each node has $slices slices; Serving: $states)"; return
+  fi
+  if [ "$(grep . <<<"$nodes" | sort -u | wc -l)" != 2 ]; then
+    result c19_mig_nodes_full FAIL "not placed on both nodes: $states"; return
+  fi
+  if gpu_mode; then
+    for i in $(seq $((slices + 1))); do
+      ns="$(fill_ns "$i")"; pod="$(NS="$ns" md_field "fill-$i" .status.activePod)"
+      devices+="$(mig_uuids "$ns" "$pod")"$'\n'
+    done
+    printf '%s' "$devices" >"$OUT/c19-mig-devices.txt"
+    if [ "$(grep -c . <<<"$devices")" != $((slices + 1)) ] || [ -n "$(grep . <<<"$devices" | sort | uniq -d)" ]; then
+      result c19_mig_nodes_full FAIL "each pod must see exactly one MIG device of its own (see c19-mig-devices.txt)"; return
+    fi
+  fi
+  result c19_mig_nodes_full PASS "$((slices + 1)) regulated models of two tenants, $slices slices per node; $states"
+}
+
+# The second node is lost while regulated models of two tenants run: one that ran
+# there gets a slice on the first node and answers. When the node is back it offers
+# its slices again and a regulated model serves on it.
+c20_mig_node_loss() {
+  mig_nodes || { result c20_mig_node_loss SKIP "needs MIG and two GPU nodes"; return; }
+  fill_undeploy
+  local first second node outcome
+  first="$(node_name)"; second="$(second_node)"
+  # Regions put one model on each node: lost may run in both, and the first node is in
+  # neither while it is placed; stays may run only in the first node's region. Neither
+  # is edited later, because a changed deployment is released again.
+  kubectl label node "$first" --overwrite topology.kubernetes.io/region=elsewhere >/dev/null
+  ALLOWED="$REGION, $REGION_B" regulated "$NS" lost
+  if ! { serve_within lost mig_lost_to_serving && serving_on lost "$second"; }; then
+    kubectl label node "$first" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    result c20_mig_node_loss FAIL "no regulated model Serving on $second"; return
+  fi
+  kubectl label node "$first" --overwrite "topology.kubernetes.io/region=$REGION_B" >/dev/null
+  NS="$NS_B" ALLOWED="$REGION_B" regulated "$NS_B" stays
+  if ! NS="$NS_B" serve_within stays mig_stays_to_serving; then
+    kubectl label node "$first" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+    result c20_mig_node_loss FAIL "no regulated model Serving on $first"; return
+  fi
+  local stays_pod; stays_pod="$(NS="$NS_B" md_field stays .status.activePod)"
+  log "stopping $second, where $NS/lost runs"
+  if gpu_mode; then agent_ssh sudo systemctl stop k3s-agent; else docker stop "$second" >/dev/null; fi
+  kubectl delete node "$second" --wait=true >/dev/null
+  local start=$SECONDS
+  if ! wait_for "$START_TIMEOUT" serving_on lost "$first"; then
+    outcome="FAIL:lost is not Serving on $first after $second was lost ($(md_field lost .status.phase))"
+  else
+    timing mig_node_lost_to_serving_elsewhere $((SECONDS - start))
+    forwards || log "the proxy port-forwards are not answering"
+    if ! answers lost; then
+      outcome="FAIL:lost moved to $first but does not answer through the proxy (HTTP $LAST_CODE)"
+    elif ! NS="$NS_B" phase_is stays Serving || [ "$(NS="$NS_B" md_field stays .status.activePod)" != "$stays_pod" ]; then
+      outcome="FAIL:the other tenant's model on $first was disturbed"
+    elif gpu_mode && [ "$(mig_uuids "$NS" "$(md_field lost .status.activePod)")" = "$(mig_uuids "$NS_B" "$stays_pod")" ]; then
+      outcome="FAIL:both tenants' models see the same MIG device on $first"
+    else
+      outcome="PASS:lost moved from $second to a slice on $first and answers; the other tenant's model kept running"
+    fi
+  fi
+  log "bringing $second back"
+  if gpu_mode; then agent_ssh sudo systemctl start k3s-agent; else docker start "$second" >/dev/null; fi
+  if ! node_rejoins "$second"; then
+    outcome="FAIL:${outcome#*:}; and $second did not come back with its slices"
+  else
+    kubectl label node "$second" --overwrite topology.kubernetes.io/region=returned >/dev/null
+    ALLOWED=returned regulated "$NS" back
+    if serve_within back mig_rejoined_node_to_serving && serving_on back "$second"; then
+      outcome+="; $second came back with $(gpu_allocatable "$second") slices and serves again"
+    else
+      outcome="FAIL:${outcome#*:}; and no regulated model serves on $second after it came back"
+    fi
+  fi
+  fill_undeploy
+  for node in "$first" "$second"; do
+    kubectl label node "$node" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
+  done
+  result c20_mig_node_loss "${outcome%%:*}" "${outcome#*:}"
+}
+
 ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
-  c08_residency c09_failures c16_nodes_spread c17_node_loss c18_nodes_residency c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release)
+  c08_residency c09_failures c16_nodes_spread c17_node_loss c18_nodes_residency c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release
+  c19_mig_nodes_full c20_mig_node_loss)
 
 main() {
   # A run that was stopped part-way can leave deployments holding the GPU.

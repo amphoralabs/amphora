@@ -8,13 +8,14 @@ machine.
 
 | | Validated | Not validated |
 |---|---|---|
-| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
+| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB), split into 7 MIG slices | MIG on an H100, MIG on more than one node, other GPU models, several GPUs per node |
 | Cluster | single-node k3s; two-node k3s (server and agent, one L4 each) | three or more nodes, managed Kubernetes, OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate | other servers (TGI, SGLang, Triton, KServe) |
-| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
-The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 only ([MIG run](#mig-run-2026-12-13)). MIG
-partitions an A100 or H100 the same way but with other slice sizes; those GPUs have not been tested.
+The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
+([A100 run](#a100-mig-run-2026-12-29)). The MIG checks for two nodes (`c19`, `c20`) have run only in the
+[dry run on kind](../test/gpu/README.md#dry-run-on-kind), without a GPU.
 
 ## Environment
 
@@ -193,6 +194,67 @@ lost node `Serving` on the other node 94 s after the Node was deleted; the resid
 
 The first attempt stopped in setup: the script labelled the k3s node before it had registered
 ([#154](https://github.com/amphoralabs/amphora/pull/154)).
+
+## A100 MIG run (2026-12-29)
+
+| Component | Version |
+|---|---|
+| Machine | Azure `Standard_NC24ads_A100_v4` (1x NVIDIA A100 80 GB, 24 vCPUs), `southcentralus` |
+| OS | Ubuntu 24.04.5 LTS, kernel 7.0.0-1027-azure |
+| NVIDIA driver | 595.112.13 on the host (Ubuntu's server driver), MIG mode on |
+| GPU partitioning | GPU Operator v26.7.3 MIG Manager, mixed strategy, layout `all-1g.10gb` (7 slices) |
+| Kubernetes, vLLM, model, cert-manager | k3s v1.34.13+k3s1 with embedded etcd; the rest as above |
+| Amphora | `main` at `0930a08`, images built from that commit |
+
+`c01`-`c15` all passed in one run; the two-node checks were skipped (one node). The MIG checks:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c11_mig_slices` | PASS | MIG mode on; the node offers 7 `nvidia.com/mig-1g.10gb` slices. |
+| `c12_mig_tenants` | PASS | Two tenants each serve a `RegulatedMultiTenant` model; each pod sees only its own MIG device. |
+| `c13_mig_tenancy_rules` | PASS | A `TrustedMultiTenant` model stayed `Pending` rather than sharing the node with the regulated ones; a `RegulatedMultiTenant` model without a slice was refused at admission. |
+| `c14_mig_release` | PASS | A new version of a regulated model was rolled out onto its own slice and the old version was removed. |
+
+Timings (single runs): first new serving pod, including the image download, 314 s; later new serving pods
+56 s; pause-pool pod after the image swap 99 s; release switch 52 s; signed model files 59 s;
+node back in its allowed region 56 s; gated vLLM Deployment to ready 60 s; regulated release switch 81 s.
+
+The k3s server exited twice early in the run, while the first vLLM image was being downloaded to the
+machine's disk; the checks still passed.
+
+More was tried on the same machine after the suite, with scripts written for that session (not part of the
+suite), and, except for the quick start, with the first fix below in place:
+
+| What | Result |
+|---|---|
+| Seven models started at once, one per slice | All served 63 s after they were created (91 s in a second run). |
+| Manager restarted; manager and NVIDIA device plugin restarted together | The same seven pods kept running. |
+| One tenant's model ran out of GPU memory in its slice | The other tenant's model kept answering; no pod restarted. |
+| 40 minutes of requests with 16 gradual releases, about two minutes apart | 14,434 of 14,438 requests answered; the other 4 led to the second fix below. No manager or proxy restart; their memory did not grow. |
+| Slices of different sizes on one GPU: `3g.40gb`, `2g.20gb` and `1g.10gb` | Signed `Qwen/Qwen2.5-7B-Instruct`, signed `HuggingFaceTB/SmolLM2-1.7B-Instruct` and the 0.5B model served side by side, each seeing one MIG device. A second `3g.40gb` model stayed `Pending`. |
+| Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step. |
+| [Uninstall guide](uninstall.md) | Its last step found nothing left. |
+| [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. Whether the model server receives the caller's token was not checked: vLLM does not report it. |
+| [Quick start](quickstart.md) with MIG off: chart and images built from source, weights downloaded at start-up | First refused: the model answered `2+2=` with `4 -` where the test prompt asked for two tokens and accepts only a number. With one token it served about 75 s after it was created, on its first try, and every step gave the result the page describes. |
+
+SmolLM2 was first refused: its published files include `training_args.bin`, a pickle file, which could run code when
+loaded. It was served after that file was removed and the folder signed again. While these models were being
+downloaded and copied to the machine's disk, the Kubernetes API server stopped answering several times.
+
+The run led to these fixes:
+
+- An eighth `1g.10gb` model was placed on the full node, because the scheduler counted only GPU memory
+  (eight times 10 GB fits in 80 GB, but the GPU offers seven slices), and the kubelet refused its pod.
+  The scheduler now also counts the slices each node offers
+  ([#204](https://github.com/amphoralabs/amphora/pull/204)). With that change on the same machine, models
+  that found no free slice waited as `Pending` with the reason and no pod, and served once slices were
+  freed.
+- When a release replaced a version, answers it was still writing were lost: in a test with answers of about 7
+  seconds, every request in flight at the switch failed (12 of 104 requests over three releases). The old
+  version now keeps running for 25 more seconds: 140 of 140 were answered in the same test
+  ([#205](https://github.com/amphoralabs/amphora/pull/205)).
+- During setup the GPU Operator's MIG manager could turn MIG mode off and restart the machine before the
+  layout was set. `bootstrap.sh` now leaves the GPU alone until it sets the layout.
 
 ## Rerunning it
 

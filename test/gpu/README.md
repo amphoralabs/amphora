@@ -10,7 +10,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine (or two) on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
-| `azure.sh` | The same on Azure, for an A100 with MIG (below). Not run on a GPU yet. |
+| `azure.sh` | The same on Azure, for an A100 with MIG (below). |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
 | Check | What it shows |
@@ -33,9 +33,11 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c16_nodes_spread` | With two GPU nodes: two `SingleTenant` models, each given a GPU of its own, are placed on both nodes and each answers through the proxy. |
 | `c17_node_loss` | With two GPU nodes: the second node is lost (its kubelet stopped and its Node deleted); a model that ran there is placed on the first node and answers. The node then joins again. |
 | `c18_nodes_residency` | With two GPU nodes: a model allowed only in a second region runs on the node in that region and, when the two nodes' regions are swapped, moves to the other node. |
+| `c19_mig_nodes_full` | With MIG and two GPU nodes: one more `RegulatedMultiTenant` model than a node has slices, from two tenants. All serve, none is stuck on the full node, and each pod sees one MIG device of its own. |
+| `c20_mig_node_loss` | With MIG and two GPU nodes: the second node is lost; a regulated model that ran there gets a slice on the first node and answers, while the other tenant's model there keeps running. The node then joins again, offers its slices and serves a regulated model. |
 
 `c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP).
-`c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP). In MIG mode the GPU is split into
+`c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP); `c19` and `c20` need both settings. In MIG mode the GPU is split into
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
 RTX PRO 6000) with the GPU Operator's
 mixed strategy, and every model asks for one slice instead of a time-sliced share.
@@ -53,6 +55,10 @@ one run.
 
 On two AWS `g6.xlarge` machines (one NVIDIA L4 each, a k3s server and an agent) with the same versions:
 `c01`-`c10`, `c15` and the two-node checks `c16`-`c18` all PASS in one run (2026-12-19).
+
+On one NVIDIA A100 80 GB (Azure `Standard_NC24ads_A100_v4`), MIG mode with seven `1g.10gb` slices, host
+driver 595.112.13 and otherwise the same versions: `c01`-`c15` all PASS in one run (2026-12-29, `main` at
+`0930a08`). `c19` and `c20` have only run in the dry run on kind.
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
@@ -113,7 +119,7 @@ For two GPU machines set `AMPHORA_GPU_NODES=2`, for example with two `g6.xlarge`
 each, so both fit an 8-vCPU quota). `up` launches the second machine in the first one's zone if it can,
 and lets the two reach each other on every port. `run` gives the first machine a key of the test's own for
 SSH to the second, which joins the cluster as a k3s agent and gets the same GPU sharing, labels, Amphora
-images and model files. Not with MIG.
+images and model files. `aws.sh` does not combine two machines with MIG.
 
 ```bash
 export AMPHORA_AWS_REGION=eu-central-1 AMPHORA_AWS_INSTANCE_TYPE=g6.xlarge AMPHORA_GPU_NODES=2
@@ -143,6 +149,10 @@ If a region has no capacity (`AllocationFailed`), run `down`, then `up` again wi
 `3` to ask one availability zone. The VM is created with Trusted Launch and Secure Boot off, so the driver loads; set
 `AMPHORA_AZURE_SECURITY_TYPE=Standard` where the size does not support Trusted Launch.
 
+For two VMs set `AMPHORA_GPU_NODES=2` (quota: 48 vCPUs of that family). Both are in one virtual network, each
+has its own auto-shutdown, and `run` joins the second to the first's cluster as on AWS. This has not been run
+on Azure yet.
+
 ## Dry run on kind
 
 Needs Docker, Go and Python 3. Uses its own cluster (`amphora-gpu-dryrun`) and kubeconfig, and the
@@ -155,5 +165,5 @@ kind delete cluster --name amphora-gpu-dryrun
 ```
 
 With `AMPHORA_GPU_NODES=2` the kind cluster has a second node (`kind-two-nodes.yaml`), and `c17` stops
-its container. With `AMPHORA_GPU_MIG=true` the node is only labelled MIG-capable, so `c12`-`c14` check placement,
-admission and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.
+its container. With `AMPHORA_GPU_MIG=true` each node is labelled MIG-capable and advertises 7 slices as a plain
+Kubernetes resource, so `c12`-`c14`, `c19` and `c20` check placement, admission, a full node and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.
