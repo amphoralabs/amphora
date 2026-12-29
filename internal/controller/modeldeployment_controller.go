@@ -397,12 +397,12 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&amphorav1beta1.ModelDeployment{}).
 		Owns(&corev1.Pod{}).
-		// Node label changes (region, GPU capacity) must re-check the
+		// Node label (region, GPU capacity) or MIG slice changes must re-check the
 		// deployments on that node promptly: residency is enforced on
 		// reconcile, and nothing else triggers one for a healthy Serving
 		// deployment.
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(r.deploymentsForNode),
-			builder.WithPredicates(nodeLabelsChanged)).
+			builder.WithPredicates(nodeCapacityChanged)).
 		Complete(r)
 }
 
@@ -492,6 +492,7 @@ func placementRequestFor(md *amphorav1beta1.ModelDeployment) (scheduler.Placemen
 		RequestedMode:      requestedMode,
 		MaxColocatedModels: md.Spec.MaxColocatedModels,
 		AllowedRegions:     md.Spec.AllowedRegions,
+		MIGSlices:          migSlices(resourcesOrEmpty(md.Spec.Resources).Limits),
 	}, nil
 }
 

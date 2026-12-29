@@ -29,6 +29,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -107,6 +108,11 @@ type NodeSpec struct {
 	// A request with AllowedRegions only matches nodes whose Region is listed;
 	// a node with an empty Region never matches such a request (fail closed).
 	Region string
+	// MIGSlices is how many MIG slices the node has for placements, by extended
+	// resource name (for example "nvidia.com/mig-1g.10gb"): what it offers minus
+	// what pods that are not placements hold. A GPU can offer fewer slices than
+	// its memory divided by their size (an 80 GB A100 has seven of 10 GB).
+	MIGSlices map[string]int64
 }
 
 // PlacementRequest is a placement ask derived from a ModelDeployment's spec.
@@ -134,6 +140,11 @@ type PlacementRequest struct {
 	// workload, so SingleTenant exclusivity and MaxColocatedModels count
 	// them once. They still need room for both. Empty means Model.
 	Group string
+	// MIGSlices are the MIG slices the model's pod asks Kubernetes for, by
+	// extended resource name. A node must have that many left, besides the
+	// memory: the kubelet refuses a pod it has no slice for. Empty means the
+	// pod asks for none, and only memory is counted.
+	MIGSlices map[string]int64
 	// PreferredNodes are chosen before any other node that fits, for
 	// example the nodes with an idle pause-pool pod this model could take
 	// instead of cold-creating one. Every placement rule still applies to
@@ -159,7 +170,30 @@ type Placement struct {
 type nodeState struct {
 	spec       NodeSpec
 	usedVRAMMB int64
-	placements map[string]Placement // model -> placement
+	placements map[string]Placement        // model -> placement
+	heldSlices map[string]map[string]int64 // model -> MIG slices its placement holds
+}
+
+func newNodeState(spec NodeSpec) *nodeState {
+	return &nodeState{spec: spec, placements: map[string]Placement{}, heldSlices: map[string]map[string]int64{}}
+}
+
+// hasSlicesFor reports whether the node has the MIG slices req's pod asks for.
+// On a preferred node the pod takes over an idle one that already holds them.
+func (n *nodeState) hasSlicesFor(req PlacementRequest) bool {
+	if slices.Contains(req.PreferredNodes, n.spec.ID) {
+		return true
+	}
+	for name, count := range req.MIGSlices {
+		free := n.spec.MIGSlices[name]
+		for _, held := range n.heldSlices {
+			free -= held[name]
+		}
+		if free < count {
+			return false
+		}
+	}
+	return true
 }
 
 func (n *nodeState) freeVRAMMB() int64 {
@@ -236,7 +270,7 @@ func (s *Scheduler) RegisterNode(spec NodeSpec) error {
 	if _, exists := s.nodes[spec.ID]; exists {
 		return fmt.Errorf("%w: %s", ErrNodeExists, spec.ID)
 	}
-	s.nodes[spec.ID] = &nodeState{spec: spec, placements: make(map[string]Placement)}
+	s.nodes[spec.ID] = newNodeState(spec)
 	s.vramUsedRatio.WithLabelValues(spec.ID).Set(0)
 	s.colocatedModels.WithLabelValues(spec.ID).Set(0)
 	return nil
@@ -258,7 +292,7 @@ func (s *Scheduler) SyncNode(spec NodeSpec) error {
 	defer s.mu.Unlock()
 	n, exists := s.nodes[spec.ID]
 	if !exists {
-		n = &nodeState{placements: make(map[string]Placement)}
+		n = newNodeState(spec)
 		s.nodes[spec.ID] = n
 	}
 	n.spec = spec
@@ -317,6 +351,7 @@ func (s *Scheduler) Release(model string) {
 	for _, n := range s.nodes {
 		if p, ok := n.placements[model]; ok {
 			n.usedVRAMMB -= p.VRAMMB
+			delete(n.heldSlices, model)
 			delete(n.placements, model)
 			delete(s.tenancyClass, model)
 			delete(s.group, model)
@@ -372,6 +407,7 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 	p := Placement{Model: req.Model, NodeID: node.spec.ID, Mode: mode, VRAMMB: req.VRAMMB}
 	node.placements[req.Model] = p
 	node.usedVRAMMB += req.VRAMMB
+	node.heldSlices[req.Model] = req.MIGSlices
 	s.tenancyClass[req.Model] = req.TenancyClass
 	s.group[req.Model] = req.group()
 	s.updateNodeMetricsLocked(node)
@@ -386,7 +422,9 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 // the isolation guarantees. The observed node is validated against the same
 // tenancy, region, and capacity rules as Place; if it no longer satisfies them
 // the caller must evict and re-place. It is idempotent for a model that is
-// already placed (same checks as Place).
+// already placed (same checks as Place). MIG slices are booked but not checked:
+// the running pod already holds its slices, and a node offers none for a moment
+// when its device plugin restarts, which must not evict what runs there.
 func (s *Scheduler) Restore(req PlacementRequest, nodeID string) (Placement, error) {
 	if err := validateRequest(req); err != nil {
 		return Placement{}, err
@@ -510,7 +548,7 @@ func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*n
 		if !s.compatibleLocked(n, req, mode) {
 			continue
 		}
-		if n.freeVRAMMB() < req.VRAMMB {
+		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) {
 			continue
 		}
 		if best == nil || betterFit(n, best, req.PreferredNodes) {
@@ -541,7 +579,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if len(s.nodes) == 0 {
 		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
 	}
-	var outside, noMIG, shared, full int
+	var outside, noMIG, shared, full, noSlice int
 	seen := map[string]struct{}{}
 	for _, n := range s.nodes {
 		switch {
@@ -558,6 +596,8 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 			shared++
 		case n.freeVRAMMB() < req.VRAMMB:
 			full++
+		case !n.hasSlicesFor(req):
+			noSlice++
 		}
 	}
 	var reasons []string
@@ -579,6 +619,10 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	}
 	if full > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d without %d MB of free GPU memory", full, req.VRAMMB))
+	}
+	if noSlice > 0 {
+		names := slices.Sorted(maps.Keys(req.MIGSlices))
+		reasons = append(reasons, fmt.Sprintf("%d without a free MIG slice (%s)", noSlice, strings.Join(names, ", ")))
 	}
 	return fmt.Sprintf("no GPU node fits (%d known): %s", len(s.nodes), strings.Join(reasons, "; "))
 }
