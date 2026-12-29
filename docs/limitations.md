@@ -54,7 +54,9 @@ What Amphora does not do, or does only partly, today.
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
 - **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
   running that long (it also holds its GPU share until then), and longer answers are cut off. A new version
-  that is rolled back, and a pod removed because its node left the allowed regions, stop at once.
+  that is rolled back, and a pod removed because its node left the allowed regions, stop at once. Deleting a
+  deployment or pool takes the 25 seconds too; a model placed on that GPU meanwhile (whole GPUs or time-sliced
+  shares, which are not counted) can be refused by the node at first, and is then retried.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to
