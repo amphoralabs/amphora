@@ -47,8 +47,9 @@ func deleteAndFinalize(ctx context.Context, reconciler *ModelDeploymentReconcile
 		return
 	}
 	Expect(k8sClient.Delete(ctx, &current)).To(Succeed())
-	// envtest runs no garbage collector; remove any cold-created pod by hand.
-	_ = k8sClient.Delete(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: key.Name + "-serve", Namespace: key.Namespace}}, client.GracePeriodSeconds(0))
+	// envtest runs no garbage collector or kubelet; remove the deployment's pods by hand.
+	Expect(k8sClient.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace(key.Namespace),
+		client.MatchingLabels{hijackedByLabel: key.Name}, client.GracePeriodSeconds(0))).To(Succeed())
 	_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
 	Expect(err).NotTo(HaveOccurred())
 }

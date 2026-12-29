@@ -28,6 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 	"github.com/amphoralabs/amphora/internal/scheduler"
 )
 
@@ -84,7 +85,7 @@ func (r *ModelDeploymentReconciler) syncSchedulerNodes(ctx context.Context) erro
 	if err := r.List(ctx, &nodes, client.HasLabels{NodeVRAMLabel}); err != nil {
 		return fmt.Errorf("listing GPU nodes: %w", err)
 	}
-	held, err := r.slicesHeldByOthers(ctx, nodes.Items)
+	held, occupants, err := r.podsOnNodes(ctx, nodes.Items)
 	if err != nil {
 		return err
 	}
@@ -98,6 +99,7 @@ func (r *ModelDeploymentReconciler) syncSchedulerNodes(ctx context.Context) erro
 		for name, count := range held[n.Name] {
 			spec.MIGSlices[name] -= count
 		}
+		spec.Occupants = occupants[n.Name]
 		if err := r.Scheduler.SyncNode(spec); err != nil {
 			continue
 		}
@@ -141,30 +143,40 @@ func migSlices(list corev1.ResourceList) map[string]int64 {
 	return out
 }
 
-// slicesHeldByOthers counts, per node, the MIG slices held by pods that are not
-// a placement in the scheduler: idle PausePool pods, pods Amphora did not
-// create, and deployments' pods that are still shutting down. It reads no pods
-// when no node offers MIG slices.
-func (r *ModelDeploymentReconciler) slicesHeldByOthers(ctx context.Context, nodes []corev1.Node) (map[string]map[string]int64, error) {
-	held := map[string]map[string]int64{}
+// podsOnNodes reads what is on each node. held counts the MIG slices held by
+// pods that are not a placement in the scheduler: idle PausePool pods, pods
+// Amphora did not create, and deployments' pods that are still shutting down.
+// occupants are the deployments with a pod there, shutting down or not.
+func (r *ModelDeploymentReconciler) podsOnNodes(ctx context.Context, nodes []corev1.Node) (
+	held map[string]map[string]int64, occupants map[string]map[string]amphorav1beta1.TenancyClass, err error) {
+	held = map[string]map[string]int64{}
+	occupants = map[string]map[string]amphorav1beta1.TenancyClass{}
 	for _, n := range nodes {
-		if len(migSlices(n.Status.Allocatable)) > 0 {
-			held[n.Name] = map[string]int64{}
-		}
-	}
-	if len(held) == 0 {
-		return held, nil
+		held[n.Name] = map[string]int64{}
+		occupants[n.Name] = map[string]amphorav1beta1.TenancyClass{}
 	}
 	var pods corev1.PodList
 	// Read-only, and on every reconcile: do not copy each pod out of the cache.
 	if err := r.List(ctx, &pods, client.UnsafeDisableDeepCopy); err != nil {
-		return nil, fmt.Errorf("listing pods that hold MIG slices: %w", err)
+		return nil, nil, fmt.Errorf("listing the pods on GPU nodes: %w", err)
 	}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		onNode, ok := held[pod.Spec.NodeName]
-		if !ok || isTerminal(pod) || (pod.Labels[hijackedByLabel] != "" && pod.DeletionTimestamp.IsZero()) {
+		if !ok || isTerminal(pod) {
 			continue
+		}
+		if name := pod.Labels[hijackedByLabel]; name != "" {
+			key, class := pod.Namespace+"/"+name, podTenancyClass(pod)
+			if other, seen := occupants[pod.Spec.NodeName][key]; seen && other != class {
+				// Deleted and created again with another class while the old
+				// pod is stopping: share with nobody until it has gone.
+				class = amphorav1beta1.TenancySingleTenant
+			}
+			occupants[pod.Spec.NodeName][key] = class
+			if pod.DeletionTimestamp.IsZero() {
+				continue // a placement holds its slices
+			}
 		}
 		for _, c := range pod.Spec.Containers {
 			for name, count := range migSlices(c.Resources.Limits) {
@@ -172,7 +184,23 @@ func (r *ModelDeploymentReconciler) slicesHeldByOthers(ctx context.Context, node
 			}
 		}
 	}
-	return held, nil
+	return held, occupants, nil
+}
+
+// tenancyClassEnv tells a serving or pool pod its tenancy class.
+const tenancyClassEnv = "AMPHORA_TENANCY_CLASS"
+
+// podTenancyClass is the tenancy class a serving pod was created for. A pod
+// that does not say is taken for the strictest one.
+func podTenancyClass(pod *corev1.Pod) amphorav1beta1.TenancyClass {
+	for _, c := range pod.Spec.Containers {
+		for _, e := range c.Env {
+			if e.Name == tenancyClassEnv && e.Value != "" {
+				return amphorav1beta1.TenancyClass(e.Value)
+			}
+		}
+	}
+	return amphorav1beta1.TenancySingleTenant
 }
 
 // migProfileVRAMPattern matches the VRAM component of NVIDIA's MIG profile

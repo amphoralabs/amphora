@@ -52,6 +52,13 @@ What Amphora does not do, or does only partly, today.
   15 minutes, and fails on any failed request, a restarted manager or proxy pod, or manager or proxy
   memory that keeps growing. Its cluster has two nodes; up to 20 more deployments (as many as the
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
+- **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
+  running that long (it also holds its GPU share until then), and longer answers may be cut off. A new version
+  that is rolled back, and a pod removed because its node left the allowed regions, stop at once. Deleting a
+  deployment or pool takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
+  another tenant's model may wait as `Pending`. A model that is allowed to share the node may be placed
+  before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted): the node then
+  rejects its pod, and Amphora retries.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to

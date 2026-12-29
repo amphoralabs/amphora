@@ -49,3 +49,16 @@ func TestNodeCapacityChangedPredicate(t *testing.T) {
 		t.Error("a change in the MIG slices the node offers must trigger")
 	}
 }
+
+func TestModelPodGonePredicate(t *testing.T) {
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Labels: map[string]string{hijackedByLabel: "md"}}}
+	if !modelPodGone.Delete(event.DeleteEvent{Object: pod}) {
+		t.Error("the removal of a deployment's pod frees its place on the node and must trigger")
+	}
+	if modelPodGone.Update(event.UpdateEvent{ObjectOld: pod, ObjectNew: pod}) {
+		t.Error("a pod that is still stopping holds its place and must not trigger")
+	}
+	if modelPodGone.Delete(event.DeleteEvent{Object: &corev1.Pod{}}) {
+		t.Error("a pod that is no deployment's must not trigger")
+	}
+}

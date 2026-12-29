@@ -84,6 +84,20 @@ func (r *ModelDeploymentReconciler) releasePlacements(model string) {
 	r.Scheduler.Release(candidateKey(model))
 }
 
+// drainSeconds is how long a pod being removed keeps running before its
+// containers are told to stop. It must stay below the pod's termination grace
+// period (30s, the default), which includes it.
+const drainSeconds = 25
+
+// drainBeforeStop lets requests in flight finish when a pod is removed: a model
+// server may abandon them as soon as it is told to stop. Every container in the
+// request's path needs it, since all are told at the same time. It is set when
+// the pod is created (a running pod cannot gain it), and a forced deletion
+// skips it.
+func drainBeforeStop() *corev1.Lifecycle {
+	return &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: drainSeconds}}}
+}
+
 func isCandidate(p *corev1.Pod) bool { return p.Labels[roleLabel] == roleCandidate }
 
 // servingPods are the active pods that are not release candidates.
@@ -458,7 +472,7 @@ func (r *ModelDeploymentReconciler) switchToCandidate(ctx context.Context, md *a
 	if err := r.Patch(ctx, pod, patch); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}
-	// Graceful: requests in flight on the old version may finish.
+	// Graceful: requests in flight on the old version may finish (drainBeforeStop).
 	if err := r.Delete(ctx, serving); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, err
 	}

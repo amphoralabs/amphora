@@ -121,6 +121,9 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		})).To(Succeed())
 		reconcileOnce()
 		reconcileOnce()
+		var pod corev1.Pod
+		Expect(k8sClient.Get(ctx, podKey(name+"-serve"), &pod)).To(Succeed())
+		Expect(pod.Spec.Containers[0].Lifecycle).To(Equal(drainBeforeStop()), "its requests can finish when it is replaced")
 		markPodReady(ctx, podKey(name+"-serve"))
 		reconcileOnce()
 		Expect(get().Status.Phase).To(Equal(PhaseServing))

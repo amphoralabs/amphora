@@ -224,6 +224,10 @@ Which tenancy classes may share a node:
 | `TrustedMultiTenant` | other `TrustedMultiTenant` models | MIG (the default, or a MIG profile in `gpuFraction`) or time-slicing (`gpuFraction: timeslice`) |
 | `RegulatedMultiTenant` | other `RegulatedMultiTenant` models | MIG only; `gpuFraction` and `allowedRegions` required |
 
+A model counts under these rules while it has a pod on the node, including the time an old version or a deleted
+deployment takes to finish its requests. A pod that is removed by force (for example outside its allowed regions)
+stops counting at once.
+
 Time-slicing gives no guaranteed GPU memory or fault isolation between the models sharing a GPU, so
 only use it between tenants that trust each other. With `gpuFraction: timeslice` (or no
 `gpuFraction`) the scheduler counts 8 GiB of GPU memory per model. Ask for the GPU itself in
