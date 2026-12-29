@@ -217,7 +217,7 @@ func TestPodTargetIsHTTPSOnTheSidecarPortWhenEnabled(t *testing.T) {
 func TestEveryContainerDrainsBeforeStopping(t *testing.T) {
 	pool := &amphorav1beta1.PausePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: tlsNS},
-		Spec:       amphorav1beta1.PausePoolSpec{NodeName: "n", PauseImage: "pause"},
+		Spec:       amphorav1beta1.PausePoolSpec{NodeName: "n", PauseImage: testImage},
 	}
 	pod := newPausePod(pool, &PodTLSConfig{SidecarImage: tlsSidecar})
 	if len(pod.Spec.Containers) != 2 {

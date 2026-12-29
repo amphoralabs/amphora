@@ -116,6 +116,27 @@ var _ = Describe("releasing a changed spec of a Serving deployment", Ordered, fu
 
 	It("switches traffic to a new version that passes, then removes the old pod", func() {
 		before := field(kindMD, releaseMD, "{.status.endpoint}")
+		// Requests of 3s each, one after the other in two streams, so some are
+		// being answered by the old version when traffic moves.
+		type result struct {
+			out string
+			err error
+		}
+		slow := make(chan result, 2)
+		for i := range cap(slow) {
+			go func() {
+				out, err := curlPod(fmt.Sprintf("curl-release-slow-%d", i), 60, "-sS", "--fail", "--fail-early",
+					"-H", "X-Amphora-Model: "+modelKeyPrefix+releaseMD, proxyURL+"slow?n=[1-15]")
+				slow <- result{out, err}
+			}()
+		}
+		for i := range cap(slow) {
+			Eventually(func() string {
+				phase, _ := kubectlTry(verbGet, "pod", fmt.Sprintf("curl-release-slow-%d", i), "-n", nsDefault,
+					"-o", "jsonpath={.status.phase}")
+				return phase
+			}, time.Minute, time.Second).Should(Equal("Running"))
+		}
 		gateWithCanaries(releaseGoodCM)
 		gen := field(kindMD, releaseMD, "{.metadata.generation}")
 		Eventually(func() string { return field(kindMD, releaseMD, "{.status.activePod}") },
@@ -129,6 +150,12 @@ var _ = Describe("releasing a changed spec of a Serving deployment", Ordered, fu
 			return strings.TrimSpace(out)
 		}, 2*time.Minute, 2*time.Second).Should(Equal(releaseMD + "-serve-" + gen))
 		Expect(labelRouted()).To(Equal(releaseMD+"-serve-"+gen), "the label moved with the endpoint")
+		for range cap(slow) {
+			r := <-slow
+			Expect(r.err).NotTo(HaveOccurred(), "a request failed while the version changed:\n%s", r.out)
+			Expect(r.out).To(ContainSubstring(releaseMD + "-serve\n"))
+			Expect(r.out).To(ContainSubstring(releaseMD+"-serve-"+gen), "the requests must span the change")
+		}
 		out, err := viaProxy("curl-release-after", modelKeyPrefix+releaseMD, 10)
 		Expect(err).NotTo(HaveOccurred(), out)
 		Expect(out).To(ContainSubstring("model=" + releaseMD))
