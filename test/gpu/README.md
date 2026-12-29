@@ -10,7 +10,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine (or two) on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
-| `azure.sh` | The same on Azure, for an A100 with MIG (below). Not run on a GPU yet. |
+| `azure.sh` | The same on Azure, for an A100 with MIG (below). |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, restarting the VM as needed. |
 
 | Check | What it shows |
@@ -55,6 +55,10 @@ one run.
 
 On two AWS `g6.xlarge` machines (one NVIDIA L4 each, a k3s server and an agent) with the same versions:
 `c01`-`c10`, `c15` and the two-node checks `c16`-`c18` all PASS in one run (2026-12-19).
+
+On one NVIDIA A100 80 GB (Azure `Standard_NC24ads_A100_v4`), MIG mode with seven `1g.10gb` slices, host
+driver 595.112.13 and otherwise the same versions: `c01`-`c15` all PASS in one run (2026-12-29, `main` at
+`0930a08`). `c19` and `c20` have only run in the dry run on kind.
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine

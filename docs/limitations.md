@@ -4,11 +4,11 @@ What Amphora does not do, or does only partly, today.
 
 - **Validated on single-GPU nodes only, with at most two nodes.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
-  on one NVIDIA L4, time-sliced into four shares; all fourteen, including the four MIG checks, on one
-  NVIDIA RTX PRO 6000 split into four `1g.24gb-me` MIG slices; and the general, pod gate and three
-  two-node checks on a two-node cluster with one time-sliced L4 per node. It has not run with MIG on an
-  A100 or H100, on three or more nodes, with several GPUs per node, or with other GPUs, model servers
-  or models. The CI e2e uses a stub
+  on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
+  PRO 6000 split into four `1g.24gb-me` MIG slices; all fifteen on one NVIDIA A100 80 GB split into seven
+  `1g.10gb` MIG slices; and the general, pod gate and three two-node checks on a two-node cluster with one
+  time-sliced L4 per node. It has not run with MIG on an H100 or on more than one node, on three or more
+  nodes, with several GPUs per node, or with other GPUs, model servers or models. The CI e2e uses a stub
   model server and maps the `nvidia` RuntimeClass to `runc`.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or

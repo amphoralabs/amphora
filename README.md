@@ -26,9 +26,9 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 > [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1)).
 > Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
 > passed the [GPU validation suite](docs/gpu-validation.md) with vLLM: on one NVIDIA L4 (time-sliced), on
-> one NVIDIA RTX PRO 6000 split into MIG slices, and on a two-node cluster with one L4 per node. It has
-> not had an independent security review, and larger clusters, A100/H100 MIG and other GPUs are not
-> validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
+> one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, and on a two-node cluster with one L4
+> per node. It has not had an independent security review, and larger clusters, H100 MIG and other GPUs are
+> not validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
 
 ## The five checks
 
