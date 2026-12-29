@@ -167,7 +167,13 @@ func (r *ModelDeploymentReconciler) podsOnNodes(ctx context.Context, nodes []cor
 			continue
 		}
 		if name := pod.Labels[hijackedByLabel]; name != "" {
-			occupants[pod.Spec.NodeName][pod.Namespace+"/"+name] = podTenancyClass(pod)
+			key, class := pod.Namespace+"/"+name, podTenancyClass(pod)
+			if other, seen := occupants[pod.Spec.NodeName][key]; seen && other != class {
+				// Deleted and created again with another class while the old
+				// pod is stopping: share with nobody until it has gone.
+				class = amphorav1beta1.TenancySingleTenant
+			}
+			occupants[pod.Spec.NodeName][key] = class
 			if pod.DeletionTimestamp.IsZero() {
 				continue // a placement holds its slices
 			}

@@ -108,6 +108,16 @@ var _ = Describe("MIG slices a node offers", func() {
 			return err
 		}
 		Expect(place()).To(MatchError(ContainSubstring("still stopping")))
+
+		By("the deployment is created again with a class that could share")
+		again := old.DeepCopy()
+		again.ObjectMeta = metav1.ObjectMeta{Name: "old-serve-again", Namespace: testNamespace, Labels: old.Labels}
+		again.Spec.Containers[0].Env[0].Value = string(amphorav1beta1.TenancyTrustedMultiTenant)
+		Expect(k8sClient.Create(ctx, again)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, again, client.GracePeriodSeconds(0)) })
+		Expect(place()).To(MatchError(ContainSubstring("still stopping")))
+
+		By("the old pod has gone")
 		Expect(k8sClient.Delete(ctx, old, client.GracePeriodSeconds(0))).To(Succeed())
 		Expect(place()).To(Succeed())
 	})
