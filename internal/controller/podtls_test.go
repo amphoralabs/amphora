@@ -212,25 +212,33 @@ func TestPodTargetIsHTTPSOnTheSidecarPortWhenEnabled(t *testing.T) {
 }
 
 // A release removes the old pod while it may still be answering, and a model
-// server may drop its requests as soon as it is told to stop: every container
-// in the request's path must keep running for a while first.
-func TestEveryContainerDrainsBeforeStopping(t *testing.T) {
+// server may drop its requests as soon as it is told to stop: the sidecar in
+// front of it must keep running for a while first, as the model container does.
+func TestSidecarDrainsBeforeStopping(t *testing.T) {
+	c := (&PodTLSConfig{SidecarImage: tlsSidecar}).sidecar(8000)
+	if c.Lifecycle == nil || c.Lifecycle.PreStop == nil || c.Lifecycle.PreStop.Sleep == nil {
+		t.Fatal("the sidecar stops at once")
+	}
+	if got := c.Lifecycle.PreStop.Sleep.Seconds; got <= 0 || got >= corev1.DefaultTerminationGracePeriodSeconds {
+		t.Errorf("the sidecar waits %ds, want more than 0 and less than the %ds grace period",
+			got, corev1.DefaultTerminationGracePeriodSeconds)
+	}
+}
+
+// The kubelet runs a preStop hook also when a container's image changes, which
+// is how a pause pod takes a model: with one, every hijack waits for it.
+func TestPausePodHasNoStopHook(t *testing.T) {
 	pool := &amphorav1beta1.PausePool{
 		ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: tlsNS},
 		Spec:       amphorav1beta1.PausePoolSpec{NodeName: "n", PauseImage: testImage},
 	}
 	pod := newPausePod(pool, &PodTLSConfig{SidecarImage: tlsSidecar})
 	if len(pod.Spec.Containers) != 2 {
-		t.Fatalf("got %d containers, want the model container and the sidecar", len(pod.Spec.Containers))
+		t.Fatalf("got %d containers, want the pause container and the sidecar", len(pod.Spec.Containers))
 	}
 	for _, c := range pod.Spec.Containers {
-		if c.Lifecycle == nil || c.Lifecycle.PreStop == nil || c.Lifecycle.PreStop.Sleep == nil {
-			t.Errorf("container %s stops at once", c.Name)
-			continue
-		}
-		if got := c.Lifecycle.PreStop.Sleep.Seconds; got <= 0 || got >= corev1.DefaultTerminationGracePeriodSeconds {
-			t.Errorf("container %s waits %ds, want more than 0 and less than the %ds grace period",
-				c.Name, got, corev1.DefaultTerminationGracePeriodSeconds)
+		if c.Lifecycle != nil {
+			t.Errorf("container %s has a lifecycle hook: %+v", c.Name, c.Lifecycle)
 		}
 	}
 }
