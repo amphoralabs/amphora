@@ -285,6 +285,7 @@ func newPausePod(pool *amphorav1beta1.PausePool, podTLS *PodTLSConfig) *corev1.P
 					// port: a ModelDeployment with a different
 					// evalGate.probePort cold-creates instead of hijacking.
 					ReadinessProbe: readinessProbe(defaultProbePort),
+					Lifecycle:      drainBeforeStop(),
 					Env: []corev1.EnvVar{
 						{Name: "AMPHORA_TENANCY_CLASS", Value: string(pool.Spec.TenancyClass)},
 						{

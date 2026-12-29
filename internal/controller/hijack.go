@@ -348,6 +348,7 @@ func (r *ModelDeploymentReconciler) coldCreatePodAs(ctx context.Context, md *amp
 				Image:          md.Spec.Image,
 				Resources:      resourcesOrEmpty(md.Spec.Resources),
 				ReadinessProbe: readinessProbe(probePortFor(md)),
+				Lifecycle:      drainBeforeStop(),
 				Env: []corev1.EnvVar{
 					{Name: "AMPHORA_TENANCY_CLASS", Value: string(md.Spec.TenancyClass)},
 					{Name: "AMPHORA_MODEL", Value: md.Name},
