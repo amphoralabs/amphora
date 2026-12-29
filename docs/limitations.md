@@ -55,8 +55,9 @@ What Amphora does not do, or does only partly, today.
 - **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
   running that long (it also holds its GPU share until then), and longer answers may be cut off. A new version
   that is rolled back, and a pod removed because its node left the allowed regions, stop at once. So does a pod
-  that came from a PausePool: when the first version of a deployment that started in one is replaced, the
-  requests it is answering may be cut off (the versions after it always run in newly created pods). Deleting a
+  that came from a PausePool (a deployment's first pod, or the replacement for one that was lost): when a release
+  replaces it, requests that it is answering, or that reach it while traffic moves, may fail. A release itself
+  always creates a new pod, never one from a PausePool. Deleting a
   deployment whose pod was newly created takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
   another tenant's model may wait as `Pending`. A model that is allowed to share the node may be placed
   before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted): the node then
