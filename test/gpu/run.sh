@@ -143,6 +143,10 @@ c02_cold_create() {
 
 c03_hijack() {
   undeploy llm hijack
+  # undeploy does not wait for the pods. Until the old one has gone, its node takes no other
+  # model, so with two nodes the model would go to the other node instead of to the pool pod.
+  kubectl wait --for=delete pod -l 'amphora.amphora.sh/hijacked-by in (llm, hijack)' -n "$NS" --timeout=300s >/dev/null ||
+    { result c03_hijack FAIL "the previous model's pod did not stop"; return; }
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: amphora.amphora.sh/v1beta1
 kind: PausePool
