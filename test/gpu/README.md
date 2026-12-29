@@ -150,7 +150,8 @@ If a region has no capacity (`AllocationFailed`), run `down`, then `up` again wi
 `AMPHORA_AZURE_SECURITY_TYPE=Standard` where the size does not support Trusted Launch.
 
 For two VMs set `AMPHORA_GPU_NODES=2` (quota: 48 vCPUs of that family). Both are in one virtual network, each
-has its own auto-shutdown, and `run` joins the second to the first's cluster as on AWS.
+has its own auto-shutdown, and `run` joins the second to the first's cluster as on AWS. This has not been run
+on Azure yet.
 
 ## Dry run on kind
 
