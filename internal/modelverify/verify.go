@@ -38,8 +38,9 @@ limitations under the License.
 //
 // A signed folder is also refused when it holds files a model server would
 // run as code: Python files (unless the Verifier allows code files), or
-// pickle-format weights beside safetensors ones, where a server choosing a
-// format by itself could load the pickle files.
+// pickle files beside safetensors ones, where a server choosing a format by
+// itself could load the pickle files. Pickle files are recognised by name and
+// by content, and a file named .safetensors must be one.
 package modelverify
 
 import (
@@ -351,7 +352,15 @@ func (v *Verifier) Verify(ctx context.Context, modelDir string, bundleJSON []byt
 	if err := compare(m.files, actual); err != nil {
 		return nil, err
 	}
-	code, err := checkLoadable(all, v.AllowCodeFiles)
+	files := make([]modelFile, len(all))
+	for i, rel := range all {
+		f, err := fileFormat(filepath.Join(modelDir, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, fmt.Errorf("reading the format of %s: %w", rel, err)
+		}
+		files[i] = modelFile{name: rel, format: f}
+	}
+	code, err := checkLoadable(files, v.AllowCodeFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -365,28 +374,38 @@ var (
 	pickleExts = []string{".bin", ".pt", ".pth", ".pkl", ".pickle", ".ckpt"}
 )
 
-// checkLoadable refuses a folder holding Python files (unless allowCode) or
-// pickle weights beside safetensors ones, and returns how many Python files
-// it holds. files are every file under the folder, ignored ones included:
-// a server reads those too.
-func checkLoadable(files []string, allowCode bool) (int, error) {
-	var code, pickle []string
+// checkLoadable refuses a folder holding Python files (unless allowCode),
+// pickle files beside safetensors ones, or files named .safetensors that are
+// something else, and returns how many Python files it holds. files are every
+// file under the folder, ignored ones included: a server reads those too.
+//
+// A file with a pickle extension counts as pickle whatever its content: not
+// every pickle can be recognised, so an unknown content proves nothing.
+func checkLoadable(files []modelFile, allowCode bool) (int, error) {
+	var code, pickle, disguised []string
 	safetensors := false
 	for _, f := range files {
-		ext := strings.ToLower(path.Ext(f))
+		ext := strings.ToLower(path.Ext(f.name))
 		switch {
-		case slices.Contains(codeExts, ext):
-			code = append(code, f)
-		case slices.Contains(pickleExts, ext):
-			pickle = append(pickle, f)
 		case ext == ".safetensors":
 			safetensors = true
+			if f.format != formatSafetensors {
+				disguised = append(disguised, f.name)
+			}
+		case slices.Contains(codeExts, ext):
+			code = append(code, f.name)
+		case slices.Contains(pickleExts, ext), f.format == formatPickle:
+			pickle = append(pickle, f.name)
 		}
 	}
 	var problems []string
 	if len(code) > 0 && !allowCode {
 		problems = append(problems, fmt.Sprintf("%d Python files (%s), which a server with remote code on would run",
 			len(code), listed(code)))
+	}
+	if len(disguised) > 0 {
+		problems = append(problems, fmt.Sprintf("%d files named .safetensors that are not safetensors files (%s)",
+			len(disguised), listed(disguised)))
 	}
 	if len(pickle) > 0 && safetensors {
 		problems = append(problems, fmt.Sprintf("%d pickle-format weight files beside safetensors ones (%s); "+

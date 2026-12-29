@@ -17,7 +17,10 @@ limitations under the License.
 package modelverify
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,7 +33,8 @@ import (
 const (
 	modelingFile = "modeling_tiny.py"
 	pickleFile   = "pytorch_model.bin"
-	pickleData   = "pickle"
+	// pickleData is an empty dict in pickle protocol 4.
+	pickleData = "\x80\x04}."
 )
 
 // verifySigned signs files as they are and verifies them, with code files
@@ -59,6 +63,21 @@ func TestVerifyRefusesSignedFilesThatRunCode(t *testing.T) {
 			"1 pickle-format weight files beside safetensors ones (pytorch_model.bin)"},
 		{"a pickle checkpoint in a subfolder", withFiles(map[string]string{"original/consolidated.00.pth": "p"}),
 			"pickle-format"},
+		{"a pickle under another name", withFiles(map[string]string{"notes.txt": pickleData}),
+			"1 pickle-format weight files beside safetensors ones (notes.txt)"},
+		{"a PyTorch file under another name", withFiles(map[string]string{"extra.dat": zipWith(t, "archive/data.pkl")}),
+			"1 pickle-format weight files beside safetensors ones (extra.dat)"},
+		{"a pickle named .safetensors", withFiles(map[string]string{"model.safetensors": pickleData}),
+			"1 files named .safetensors that are not safetensors files (model.safetensors)"},
+		{"a pickle named .safetensors as the only weights",
+			withFiles(map[string]string{"model.SAFETENSORS": pickleData}, weightsFile), "model.SAFETENSORS"},
+		{"a PyTorch file named .safetensors",
+			withFiles(map[string]string{weightsFile: zipWith(t, "archive/data.pkl")}), "not safetensors files"},
+		{"an empty .safetensors file", withFiles(map[string]string{weightsFile: ""}), "not safetensors files"},
+		// Unknown content does not clear a file with a pickle extension: a
+		// protocol 0 pickle has no marker.
+		{"an old pickle with no marker", withFiles(map[string]string{pickleFile: "cos\nsystem\n(S'id'\ntR."}),
+			"1 pickle-format"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := verifySigned(t, tc.files, false)
@@ -124,4 +143,83 @@ func TestVerifyReportsMismatchBeforeUnsafeFiles(t *testing.T) {
 	if _, err := newVerifier(t, k).Verify(context.Background(), dir, sig); !errors.Is(err, ErrModelMismatch) {
 		t.Fatalf("err = %v, want ErrModelMismatch for an unsigned file", err)
 	}
+}
+
+func TestVerifyAcceptsOtherFilesBesideSafetensors(t *testing.T) {
+	files := withFiles(map[string]string{"tokenizer.model": "\x0a\x0e", "arrays.npz": zipWith(t, "weights.npy"), "no-content": ""})
+	if _, err := verifySigned(t, files, false); err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+}
+
+// A file whose format cannot be read is an error, not a pass and not a
+// refusal: the step fails and nothing starts.
+func TestReadFormatReportsReadErrors(t *testing.T) {
+	whole := ms.Safetensors("x")
+	for _, ok := range []int64{0, 8, 9, 20} {
+		_, err := readFormat(failingReader{data: whole, after: ok}, int64(len(whole)))
+		if !errors.Is(err, errDisk) {
+			t.Errorf("read failing after %d bytes: err = %v, want %v", ok, err, errDisk)
+		}
+	}
+}
+
+func TestReadFormat(t *testing.T) {
+	st := ms.Safetensors("x")
+	for _, tc := range []struct {
+		name, data string
+		want       format
+	}{
+		{"safetensors", st, formatSafetensors},
+		// 0x0480 bytes of header: the file starts with the bytes of a pickle.
+		{"safetensors starting like a pickle", header(0x0480), formatSafetensors},
+		{"header longer than the file", st[:20], formatOther},
+		{"header not JSON", "\x03\x00\x00\x00\x00\x00\x00\x00{a}", formatOther},
+		{"two JSON values", "\x04\x00\x00\x00\x00\x00\x00\x00{}{}", formatOther},
+		{"pickle behind a safetensors-like start", "\x80\x02G\x00\x00\x00\x00\x00{\"a" + strings.Repeat("N", 0x470300), formatPickle},
+		{"pickle protocol 2", "\x80\x02}q\x00.", formatPickle},
+		{"pickle protocol 5", "\x80\x05}.", formatPickle},
+		{"zip that cannot be listed", "PK\x03\x04 cut off", formatPickle},
+		{"GGUF", "GGUF\x03\x00\x00\x00", formatOther},
+		{"empty", "", formatOther},
+	} {
+		got, err := readFormat(strings.NewReader(tc.data), int64(len(tc.data)))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: format = %v, %v; want %v", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+// header is a safetensors file whose header is n bytes long.
+func header(n int) string {
+	h := `{"__metadata__":{"k":"v"}}`
+	return string(binary.LittleEndian.AppendUint64(nil, uint64(n))) + h + strings.Repeat(" ", n-len(h))
+}
+
+func zipWith(t *testing.T, name string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	if _, err := w.Create(name); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
+var errDisk = errors.New("disk error")
+
+// failingReader fails for every read past the first after bytes.
+type failingReader struct {
+	data  string
+	after int64
+}
+
+func (r failingReader) ReadAt(p []byte, off int64) (int, error) {
+	if off+int64(len(p)) > r.after {
+		return 0, errDisk
+	}
+	return copy(p, r.data[off:]), nil
 }

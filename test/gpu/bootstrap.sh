@@ -241,7 +241,12 @@ model_files() {
     else
       mkdir -p "$stage/qwen"
       echo '{"model_type": "stub"}' >"$stage/qwen/config.json"
-      head -c 1048576 /dev/urandom >"$stage/qwen/model.safetensors"
+      # A valid safetensors file: header length (65), header, one 1 MiB tensor.
+      {
+        printf '\x41\0\0\0\0\0\0\0'
+        printf '{"t":{"dtype":"U8","shape":[1048576],"data_offsets":[0,1048576]}}'
+        head -c 1048576 /dev/urandom
+      } >"$stage/qwen/model.safetensors"
     fi
   fi
   if [ ! -f "$key" ]; then

@@ -34,8 +34,9 @@ const (
 	flagSig      = "-signature"
 	flagKey      = "-public-key"
 	flagKeyEnv   = "-public-key-env"
-	tensorBytes  = "tensor bytes"
 )
+
+var tensorBytes = ms.Safetensors("tensor bytes")
 
 func TestRun(t *testing.T) {
 	key := ms.NewKey(t)

@@ -248,7 +248,7 @@ func (ca testCA) issue(t *testing.T, edit func(*x509.Certificate)) (ms.Key, []by
 // TestCertificateSignatures covers what the reference fixtures cannot: the
 // signing certificate's purpose and dates, the chain, and the policy mix.
 func TestCertificateSignatures(t *testing.T) {
-	files := map[string]string{configFile: `{"a":1}`, weightsFile: "weights"}
+	files := map[string]string{configFile: `{"a":1}`, weightsFile: ms.Safetensors("weights")}
 	dir := writeModel(t, files)
 	st := payload(modelName, []resource{ms.File(configFile, files[configFile]),
 		ms.File(weightsFile, files[weightsFile])}, defaultSerialization())

@@ -157,10 +157,12 @@ What Amphora does not do, or does only partly, today.
   policies (`model-pod-egress.yaml`, `gated-namespace-egress.yaml`) block those connections when a
   CNI enforces them; opening egress for model pods opens this path too. Point the server at the
   verified mount path (`spec.modelFiles.mountPath`).
-- **Code in model files is recognised by name.** The model file check refuses Python files and pickle
-  weights beside safetensors by file extension; it does not read file contents, so code under another
-  name, or a file whose parser can be made to run code, is not caught: only signing protects those
-  files. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
+- **Not every file that can run code is recognised.** The model file check knows Python files by their
+  extension, and pickle files by extension or by content (pickle protocol 2 to 5, and PyTorch's zip
+  format). A pickle of protocol 0 or 1 or inside a tar archive, under a name that does not suggest
+  pickle, is not caught, nor are other formats whose parser can be made to run code (Keras, for example):
+  only signing protects those files. A harmless file with a pickle extension (an OpenVINO `.bin`, for
+  example) is refused beside safetensors, because its content cannot prove that it is not a pickle. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
   command, args and inline env, not in values read from a ConfigMap, a Secret or a file; without Python
   files in the folder such a setting finds no local code to run, and the egress policies block fetching
   it. `--allow-model-remote-code` applies to the whole cluster, not to one deployment.

@@ -27,8 +27,9 @@ limitations under the License.
 // container's result is readable from the pod's status.
 //
 // A folder holding Python files is refused unless -allow-remote-code is
-// given, and one holding pickle-format weights beside safetensors ones is
-// always refused: a model server would run them as code.
+// given: a model server would run them. One holding pickle files beside
+// safetensors ones, or a file named .safetensors that is not one, is always
+// refused.
 //
 // It is meant to run before a model server starts, for example as an init
 // container. Exit status: 0 the files are exactly what a trusted signer
