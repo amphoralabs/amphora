@@ -220,11 +220,11 @@ var _ = BeforeSuite(func() {
 	kubectl(verbApply, "-f", "testdata/deploy.yaml")
 	// kind nodes advertise no GPU; declare capacity via the placeholder labels.
 	// The region label is the standard topology label the scheduler enforces
-	// allowedRegions against. Only the worker is a GPU node by default
+	// allowedRegions against. Only the first worker is a GPU node by default
 	// (specs that pin a pool or pod use it); the multi-node specs label the
-	// control-plane node for their own duration.
+	// other nodes for their own duration.
 	Expect(strings.Fields(kubectl(verbGet, "nodes", "-o", "jsonpath={.items[*].metadata.name}"))).
-		To(HaveLen(2), "the e2e cluster must have two nodes (test/e2e/kind-config.yaml)")
+		To(HaveLen(3), "the e2e cluster must have three nodes (test/e2e/kind-config.yaml)")
 	kubectl("label", "node", gpuNode(), "--overwrite", nodeVRAMLabel+"=80000", regionLabel+"="+regionPrimary)
 
 	// The manager pod waits in ContainerCreating until its webhook serving
@@ -266,18 +266,22 @@ const (
 	nodeVRAMLabel = "amphora.amphora.sh/gpu-vram-mb"
 	regionLabel   = "topology.kubernetes.io/region"
 	regionPrimary = "eu-west-1"
+	regionSecond  = "eu-central-1"
+	// thirdNodeLabel marks the third node (test/e2e/kind-config.yaml).
+	thirdNodeLabel = "amphora.test/third"
 )
 
 // controlPlaneRole marks kind's control-plane node, which kind taints when
 // the cluster has workers.
 const controlPlaneRole = "node-role.kubernetes.io/control-plane"
 
-// gpuNode is the GPU node for the whole suite: the worker, so ordinary pods
+// gpuNode is the GPU node for the whole suite: the untainted worker, so ordinary pods
 // (manager, proxy, curl probes, pods the pod gate keeps to its region) can
 // run there too.
 func gpuNode() string {
 	GinkgoHelper()
-	return kubectl(verbGet, "nodes", "-l", "!"+controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+	return kubectl(verbGet, "nodes", "-l", "!"+controlPlaneRole+",!"+thirdNodeLabel,
+		"-o", "jsonpath={.items[0].metadata.name}")
 }
 
 // secondNode is the control-plane node, a GPU node only while the multi-node
@@ -286,6 +290,12 @@ func gpuNode() string {
 func secondNode() string {
 	GinkgoHelper()
 	return kubectl(verbGet, "nodes", "-l", controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+}
+
+// thirdNode is the tainted worker, a GPU node only while the three-node specs run.
+func thirdNode() string {
+	GinkgoHelper()
+	return kubectl(verbGet, "nodes", "-l", thirdNodeLabel, "-o", "jsonpath={.items[0].metadata.name}")
 }
 
 func modelDeployment(name string) string {
