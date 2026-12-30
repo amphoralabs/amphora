@@ -495,6 +495,7 @@ func placementRequestFor(md *amphorav1beta1.ModelDeployment) (scheduler.Placemen
 		MaxColocatedModels: md.Spec.MaxColocatedModels,
 		AllowedRegions:     md.Spec.AllowedRegions,
 		MIGSlices:          migSlices(resourcesOrEmpty(md.Spec.Resources).Limits),
+		GPUDevices:         gpuDevices(resourcesOrEmpty(md.Spec.Resources).Limits),
 	}, nil
 }
 

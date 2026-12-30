@@ -27,8 +27,10 @@ import (
 )
 
 const (
-	flagAuditDir = "-audit-dir"
-	flagAuditKey = "-audit-signing-key"
+	flagAuditDir    = "-audit-dir"
+	flagAuditAzure  = "-audit-azure-container-url"
+	flagAuditBucket = "-audit-s3-bucket"
+	flagAuditKey    = "-audit-signing-key"
 )
 
 func TestChainID(t *testing.T) {
@@ -70,9 +72,13 @@ func TestFlagsOpen(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{flagAuditDir, records},
-		{"-audit-s3-bucket", "b"},
+		{flagAuditBucket, "b"},
 		{flagAuditKey, keyFile},
-		{flagAuditKey, keyFile, flagAuditDir, records, "-audit-s3-bucket", "b"},
+		{flagAuditKey, keyFile, flagAuditDir, records, flagAuditBucket, "b"},
+		{flagAuditAzure, testAzureURL},
+		{flagAuditKey, keyFile, flagAuditDir, records, flagAuditAzure, testAzureURL},
+		{flagAuditKey, keyFile, flagAuditBucket, "b", flagAuditAzure, testAzureURL},
+		{flagAuditKey, keyFile, flagAuditAzure, testAzureURL + "?sig=secret"},
 		{flagAuditKey, filepath.Join(dir, "missing.key"), flagAuditDir, records},
 	} {
 		if rec, err := parse(args...).Open(context.Background(), "controller"); rec != nil || err == nil {

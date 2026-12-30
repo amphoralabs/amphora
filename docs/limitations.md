@@ -20,8 +20,17 @@ What Amphora does not do, or does only partly, today.
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
   For MIG slices (`nvidia.com/mig-*`) the scheduler counts what each node offers and what running pods
   hold, so a model waits as `Pending`, or goes to another node, when a node has none left.
-  `nvidia.com/gpu` (whole GPUs or time-sliced shares) is not counted: for capacity, only GPU memory is
-  checked.
+  On a node with one GPU, `nvidia.com/gpu` (the whole GPU or time-sliced shares) is not counted: for
+  capacity, only GPU memory is checked. On a node with several it is counted.
+- **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU, and
+  only for a model that asks for one in `spec.resources`: do so on these nodes. MIG slices are counted by
+  name. For every model Amphora counts 8 GiB of GPU memory, whatever its real size (or the size of the MIG
+  profile, if `gpuFraction` names one). It does not place a model that asks for no MIG slice on a node where
+  no single GPU has that much left, nor one that asks for more `nvidia.com/gpu` than are free there. But
+  time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
+  a model's memory. For the same reason the tenant sharing rules apply to the whole node: no other model that
+  Amphora places shares a node with a `SingleTenant` model, on any of its GPUs. The GPUs of a node are taken
+  to be of equal size. This is tested without real GPUs only.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them
@@ -59,9 +68,9 @@ What Amphora does not do, or does only partly, today.
   replaces it, requests that it is answering, or that reach it while traffic moves, may fail. A release itself
   always creates a new pod, never one from a PausePool. Deleting a
   deployment whose pod was newly created takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
-  another tenant's model may wait as `Pending`. A model that is allowed to share the node may be placed
-  before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted): the node then
-  rejects its pod, and Amphora retries.
+  another tenant's model may wait as `Pending`. On a node with one GPU, a model that is allowed to share the node may
+  be placed before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted there): the
+  node then rejects its pod, and Amphora retries.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to
@@ -168,7 +177,7 @@ What Amphora does not do, or does only partly, today.
   files in the folder such a setting finds no local code to run, and the egress policies block fetching
   it. `--allow-model-remote-code` applies to the whole cluster, not to one deployment.
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
-  holding it can sign new segments, though not change ones already locked in the bucket. A chain that
+  holding it can sign new segments, though not change ones already locked in the bucket or container. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
   missing its last entries, and verification says so. The proxy records its decision to forward a
   request, not the model's response or its status code. Queued entries are held in memory: size

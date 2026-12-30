@@ -41,13 +41,13 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 | **Release** | A bad version reaching users | A new version starts beside the serving one and must pass a health probe, canary prompts with expected answers and, optionally, your own test service. It can take traffic step by step and is rolled back automatically if its requests start failing. |
 
 **Proof:** every request allowed or refused and every decision above is written to a signed,
-hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report and a
+hash-chained record in S3 Object Lock or Azure Blob immutable storage. `amphora-audit` verifies it and turns it into a report and a
 CycloneDX inventory of what ran (models, model file signers, images, regions, tenants), independently of the components that wrote it.
 
 Some checks are switched on by configuration: signatures need the signers you trust (public keys, a
 CA such as NVIDIA's, or a Sigstore identity), caller identity
 needs a client CA or your OpenID Connect provider, the network policies are applied per tenant namespace, and the record needs a signing
-key and a bucket. Until you set one up, that check does not run (a deployment that declares model files is
+key and a bucket or an Azure Blob container. Until you set one up, that check does not run (a deployment that declares model files is
 refused until you add a model signer): without caller identity, for example, the
 proxy does not check who is calling, and any caller can reach any model. Placement, tenancy and the release checks work out of the box.
 

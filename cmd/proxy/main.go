@@ -172,7 +172,8 @@ func main() {
 				logger.Error("writing the audit record", "error", err)
 			})
 		}()
-		logger.Info("audit record enabled", "bucket", auditFlags.S3.Bucket, "dir", auditFlags.Dir,
+		logger.Info("audit record enabled", "bucket", auditFlags.S3.Bucket,
+			"container", auditFlags.Azure.ContainerURL, "dir", auditFlags.Dir,
 			"failOpen", auditFailOpen, "maxUnwritten", auditMaxUnwritten)
 	} else {
 		close(auditDone)

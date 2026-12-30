@@ -243,7 +243,7 @@ func main() {
 			os.Exit(1)
 		}
 		setupLog.Info("audit record enabled: promotions are withheld while they cannot be recorded",
-			"bucket", auditFlags.S3.Bucket, "dir", auditFlags.Dir)
+			"bucket", auditFlags.S3.Bucket, "container", auditFlags.Azure.ContainerURL, "dir", auditFlags.Dir)
 	} else {
 		setupLog.Info("audit record disabled (set --audit-signing-key to enable)")
 	}
