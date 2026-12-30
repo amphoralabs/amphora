@@ -191,7 +191,7 @@ func (r *PausePoolReconciler) validateSpec(ctx context.Context, pool *amphorav1b
 }
 
 // GPUSliceToPackingMode derives the explicit packing mode a gpuSlice value
-// requests: "full" means the whole physical GPU (PackingModeDedicated),
+// requests: "full" means the whole node (PackingModeDedicated),
 // "timeslice" means a logical time-sliced share (PackingModeTimeSlice, no
 // guaranteed VRAM/fault isolation), and anything matching the MIG-profile
 // pattern (reusing the same convention ModelDeployment.Spec.GPUFraction
