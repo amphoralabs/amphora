@@ -44,6 +44,25 @@ func servingOn(md, node, probe string) {
 	Expect(out).To(ContainSubstring("model=" + md))
 }
 
+// servingOnAnyPod is servingOn for a model whose pod may have another name than
+// usual, because the usual one is still taken on the node it left.
+func servingOnAnyPod(md, node, probe string) {
+	GinkgoHelper()
+	Eventually(func() string {
+		return phaseOf(md)() + "@" + field(kindPod, field(kindMD, md, "{.status.activePod}"), "{.spec.nodeName}")
+	}, 4*time.Minute, 3*time.Second).Should(Equal("Serving@" + node))
+	out, err := viaProxy(probe, modelKeyPrefix+md, 30)
+	Expect(err).NotTo(HaveOccurred(), out)
+	Expect(out).To(ContainSubstring("model=" + md))
+}
+
+// signalKubelet freezes (SIGSTOP) or resumes (SIGCONT) the kubelet of a kind node.
+func signalKubelet(node, signal string) {
+	GinkgoHelper()
+	out, err := run("docker", "exec", node, "systemctl", "kill", "--signal="+signal, "kubelet")
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
 func printMultiNodeState() {
 	logs, _ := kubectlTry("logs", "deploy/manager", "-n", systemNS, "--tail=80")
 	objs, _ := kubectlTry(verbGet, "modeldeployments,pods", "-n", nsDefault, "-o", "wide")
@@ -125,6 +144,8 @@ var _ = Describe("three GPU nodes", Ordered, func() {
 	const (
 		mdWaiting  = "e2e-tn-waiting"
 		mdResident = "e2e-tn-resident"
+		mdLeaving  = "e2e-tn-leaving"
+		mdLost     = "e2e-tn-lost"
 	)
 	mds := []string{"e2e-tn-a", "e2e-tn-b", "e2e-tn-c"}
 	var first, second, third string
@@ -135,7 +156,7 @@ var _ = Describe("three GPU nodes", Ordered, func() {
 	})
 
 	AfterAll(func() {
-		for _, md := range append(mds, mdWaiting, mdResident) {
+		for _, md := range append(mds, mdWaiting, mdResident, mdLeaving, mdLost) {
 			_, _ = deleteNow(kindMD, md)
 		}
 		// Back to one GPU node for every other spec.
@@ -180,5 +201,47 @@ var _ = Describe("three GPU nodes", Ordered, func() {
 		}
 		kubectl("label", "node", from, nodeVRAMLabel+"-")
 		servingOn(mdResident, to, "curl-tn-resident")
+	})
+
+	It("starts a model elsewhere when its node is drained, not on the cordoned node again", func() {
+		_, _ = deleteNow(kindMD, mdResident)
+		// The second node is the control plane; the model must run on a node the specs may lose.
+		kubectl("label", "node", second, nodeVRAMLabel+"-")
+		kubectl("label", "node", third, "--overwrite", nodeVRAMLabel+"=80000")
+		apply(modelDeploymentInRegions(mdLeaving, regionSecond))
+		servingOn(mdLeaving, third, "curl-tn-leaving")
+
+		kubectl("label", "node", second, "--overwrite", nodeVRAMLabel+"=80000")
+		defer func() { _, _ = kubectlTry("uncordon", third) }()
+		kubectl("drain", third, "--ignore-daemonsets", "--force", "--delete-emptydir-data", "--timeout=120s",
+			"--pod-selector=amphora.amphora.sh/hijacked-by="+mdLeaving)
+		servingOnAnyPod(mdLeaving, second, "curl-tn-drained")
+	})
+
+	It("starts a model elsewhere when its node stops answering", func() {
+		_, _ = deleteNow(kindMD, mdLeaving)
+		kubectl("label", "node", second, nodeVRAMLabel+"-")
+		apply(modelDeploymentInRegions(mdLost, regionSecond))
+		servingOn(mdLost, third, "curl-tn-lost")
+		kubectl("label", "node", second, "--overwrite", nodeVRAMLabel+"=80000")
+
+		By("freezing the kubelet, so that nothing on the node can confirm that a pod has stopped")
+		signalKubelet(third, "SIGSTOP")
+		defer func() { _, _ = run("docker", "exec", third, "systemctl", "kill", "--signal=SIGCONT", "kubelet") }()
+		Eventually(func() string {
+			return kubectl(verbGet, "node", third, "-o", `jsonpath={.status.conditions[?(@.type=="Ready")].status}`)
+		}, 3*time.Minute, 3*time.Second).Should(Equal("Unknown"))
+
+		By("giving the pod up, as Kubernetes does by itself after five minutes")
+		kubectl(verbDelete, kindPod, mdLost+"-serve", "-n", nsDefault, "--wait=false")
+		servingOnAnyPod(mdLost, second, "curl-tn-relocated")
+		Expect(podNodeOf(mdLost)()).To(Equal(third), "the old pod cannot be confirmed as stopped, so it stays on record")
+
+		By("the node coming back, which removes the old pod")
+		signalKubelet(third, "SIGCONT")
+		Eventually(func() string {
+			return kubectl(verbGet, kindPod, mdLost+"-serve", "-n", nsDefault, "--ignore-not-found", "-o", "name")
+		}, 3*time.Minute, 3*time.Second).Should(BeEmpty())
+		servingOnAnyPod(mdLost, second, "curl-tn-still-there")
 	})
 })

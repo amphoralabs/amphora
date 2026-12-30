@@ -53,6 +53,19 @@ func TestNodeCapacityChangedPredicate(t *testing.T) {
 	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: withGPUs}) {
 		t.Error("a change in the GPUs the node offers must trigger")
 	}
+	lost := node("a")
+	lost.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionUnknown}}
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: heartbeat, ObjectNew: lost}) {
+		t.Error("a node that stops answering must trigger")
+	}
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: lost, ObjectNew: heartbeat}) {
+		t.Error("a node that is back must trigger")
+	}
+	cordoned := node("a")
+	cordoned.Spec.Unschedulable = true
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: cordoned}) {
+		t.Error("cordoning a node must trigger")
+	}
 }
 
 func TestModelPodGonePredicate(t *testing.T) {

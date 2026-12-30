@@ -422,6 +422,28 @@ whose model files do not match their signature stays in `Init:Error`, and
 
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
 
+## When a machine stops
+
+**Planned (maintenance, a restart): run `kubectl drain` first.** The proxy on that machine finishes its
+requests while new connections go to the other one: in a test in kind, 0 of 3,480 requests failed. A model
+on the machine starts again on another node that fits it and does not answer until it is ready there; if no
+node fits, it waits as `Pending`. Run `kubectl uncordon` afterwards.
+
+**Unplanned (a crash, a lost network):** Kubernetes needs about 50 seconds to notice.
+
+- *A proxy ran there.* Until then, about half of the new connections still go to it and get no answer, and a
+  connection that hangs does not recover by itself. Give clients a short connection timeout (for example 2
+  seconds) and let them retry. In a test in kind, 20 clients without either were all waiting within 4 seconds;
+  20 that did both had 4 failures in 1,147 requests.
+- *A model ran there.* Requests to it fail with 502, within 25 seconds in the test below. Once Kubernetes
+  has noticed, new requests wait for the model for the proxy's `-deferral-timeout` and then get 503. Kubernetes gives
+  the pod up after five more minutes, and the model then starts on another node that fits it: in a test in
+  kind it answered again after 6 minutes, with a stand-in model that starts in seconds. To move it sooner,
+  once the node is `NotReady`, delete its pod yourself: `kubectl delete pod <pod> -n <namespace> --wait=false`.
+
+These times were measured with one proxy on the machine that failed and one elsewhere, or one model there and
+the proxy elsewhere, without a cloud load balancer in front, and depend on the cluster's settings.
+
 ## Verifying a release
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image. The
 `amphora-audit` binaries come with a keyless-signed checksums file ([checking them](audit.md#setting-it-up)).

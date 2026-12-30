@@ -149,6 +149,8 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 		MIGCapable: n.Labels[NodeMIGCapableLabel] == nodeMIGCapableTrue,
 		Region:     n.Labels[RegionLabel],
 		MIGSlices:  migSlices(n.Status.Allocatable),
+
+		Unavailable: nodeUnavailable(&n),
 	}, nil
 }
 

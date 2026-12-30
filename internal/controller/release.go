@@ -290,7 +290,10 @@ func (r *ModelDeploymentReconciler) reconcileRelease(ctx context.Context, md *am
 		}
 		return r.holdRelease(ctx, md, model, reasonReleaseFailed, err.Error(), 0)
 	}
-	name := fmt.Sprintf("%s-serve-%d", md.Name, md.Generation)
+	name, err := r.candidatePodName(ctx, md)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.removeCandidates(ctx, md, model, name); err != nil {
 		return ctrl.Result{}, err
 	}

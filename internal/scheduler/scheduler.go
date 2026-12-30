@@ -128,6 +128,9 @@ type NodeSpec struct {
 	// pod has stopped; until then the pod may still be answering, so the
 	// sharing rules hold for it like for a placement.
 	Occupants map[string]amphorav1beta1.TenancyClass
+	// Unavailable means the node takes nothing new: it does not answer, or it is
+	// cordoned. What is placed there stays placed.
+	Unavailable bool
 }
 
 // PlacementRequest is a placement ask derived from a ModelDeployment's spec.
@@ -563,7 +566,7 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*nodeState, error) {
 	var best *nodeState
 	for _, n := range s.nodes {
-		if !s.compatibleLocked(n, req, mode) || !occupantsAllow(n, req) {
+		if n.spec.Unavailable || !s.compatibleLocked(n, req, mode) || !occupantsAllow(n, req) {
 			continue
 		}
 		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) || !n.hasGPUsFor(req) {
@@ -597,7 +600,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if len(s.nodes) == 0 {
 		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
 	}
-	var outside, noMIG, shared, stopping, full, noSlice, noGPU int
+	var outside, unavailable, noMIG, shared, stopping, full, noSlice, noGPU int
 	seen := map[string]struct{}{}
 	for _, n := range s.nodes {
 		switch {
@@ -608,6 +611,8 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 				region = "unlabelled"
 			}
 			seen[region] = struct{}{}
+		case n.spec.Unavailable:
+			unavailable++
 		case mode == PackingModeMIG && !n.spec.MIGCapable:
 			noMIG++
 		case !s.compatibleLocked(n, req, mode):
@@ -631,6 +636,9 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 		sort.Strings(regions)
 		reasons = append(reasons, fmt.Sprintf("%d outside the allowed regions %v (node regions: %s)",
 			outside, req.AllowedRegions, strings.Join(regions, ", ")))
+	}
+	if unavailable > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d not ready or cordoned", unavailable))
 	}
 	if noMIG > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d without MIG, which %s requires", noMIG, req.TenancyClass))

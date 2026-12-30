@@ -40,11 +40,30 @@ const (
 	upstreamIdleTimeout    = 90 * time.Second
 )
 
+// upstreamSilenceLimit is how long the machine at the other end of an upstream
+// connection may leave data or keep-alive probes unacknowledged before the
+// connection is closed and its request fails. When a machine disappears,
+// nothing closes its connections, and requests on them would wait for the
+// operating system to give up (about 15 minutes on Linux). The other machine's
+// kernel acknowledges, not the model server, so a slow answer is never cut off.
+const upstreamSilenceLimit = 15 * time.Second
+
+// upstreamDialer opens upstream connections that fail after upstreamSilenceLimit.
+func upstreamDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout: 10 * time.Second,
+		KeepAliveConfig: net.KeepAliveConfig{
+			Enable: true, Idle: upstreamSilenceLimit / 3, Interval: upstreamSilenceLimit / 3, Count: 2,
+		},
+		Control: limitUnacknowledged(upstreamSilenceLimit),
+	}
+}
+
 // newUpstreamTransport returns a transport tuned for a reverse proxy in front
 // of a handful of long-lived model servers. tlsCfg is nil for plaintext.
 func newUpstreamTransport(tlsCfg *tls.Config) *http.Transport {
 	return &http.Transport{
-		DialContext:         (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:         upstreamDialer().DialContext,
 		TLSClientConfig:     tlsCfg,
 		TLSHandshakeTimeout: 10 * time.Second,
 		MaxIdleConns:        upstreamMaxIdle,

@@ -82,6 +82,13 @@ What Amphora does not do, or does only partly, today.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
+- **A machine that disappears costs minutes for the models on it.** There is one pod per deployment, so
+  nothing else answers meanwhile. Kubernetes takes about 50 seconds to notice and, by default, five more minutes to
+  give the pod up; Amphora waits for that, because Kubernetes holds back when many nodes stop reporting at
+  once and the models may still be running. The model then has to load on another node. The old pod stays listed as
+  `Terminating` until the machine is back or its Node is deleted, and counts for the sharing rules on that node
+  until then. If the machine only lost its network, the old pod may keep running there, without traffic. If a proxy
+  ran on the machine, clients need a connection timeout and retries ([details](install.md#when-a-machine-stops)).
 - **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
   network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there. The
   attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause
