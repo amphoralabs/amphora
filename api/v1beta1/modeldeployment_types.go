@@ -162,7 +162,7 @@ type ModelDeploymentSpec struct {
 	PriorityClass string `json:"priorityClass,omitempty"`
 
 	// MaxColocatedModels caps how many models the Packing Scheduler may place on the
-	// same physical GPU alongside this one.
+	// same node alongside this one.
 	// +kubebuilder:validation:Minimum=1
 	MaxColocatedModels int32 `json:"maxColocatedModels,omitempty"`
 
