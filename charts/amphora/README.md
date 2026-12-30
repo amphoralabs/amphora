@@ -21,7 +21,7 @@ Placement, tenancy and the release checks work out of the box. Signature checks,
 network policies and the audit record need setting up after the install. Until caller identity is on, the
 proxy does not check who is calling, and any caller can reach any model.
 
-> **Beta:** not yet independently security-reviewed; try it on a non-critical cluster first. See the
+> **Beta:** try it on a non-critical cluster first. See the
 > [known limitations](https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md) and
 > [what has been validated on GPUs](https://github.com/amphoralabs/amphora/blob/main/docs/gpu-validation.md).
 
