@@ -176,3 +176,55 @@ func TestFlushGivesUpWhileAnotherFlushIsStuck(t *testing.T) {
 		t.Fatalf("report = %+v, want 3 intact entries", cr)
 	}
 }
+
+// busyStore records another entry during every Put, like a proxy whose
+// requests come faster than the store takes a segment.
+type busyStore struct {
+	DirStore
+	during func()
+	puts   int
+}
+
+func (s *busyStore) Put(ctx context.Context, name string, data []byte) error {
+	s.puts++
+	if s.puts > 100 {
+		return errors.New("the flush does not end")
+	}
+	s.during()
+	return s.DirStore.Put(ctx, name, data)
+}
+
+func TestFlushEndsWhileEntriesKeepComing(t *testing.T) {
+	priv, pub := newKey(t)
+	store := &busyStore{DirStore: DirStore{Root: t.TempDir()}}
+	r, err := NewRecorder(Config{Chain: testChain, Key: priv, Store: store, MaxSegmentEntries: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func() {
+		if err := r.Record(Event{Kind: "test.event"}); err != nil {
+			t.Error(err)
+		}
+	}
+	store.during = record
+	for range 4 {
+		record()
+	}
+	queued := r.Pending()
+	if err := r.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if want := (queued + 1) / 2; store.puts != want {
+		t.Fatalf("%d segments for the %d entries queued at the start, want %d", store.puts, queued, want)
+	}
+	if r.Pending() == 0 {
+		t.Fatal("the entries recorded meanwhile should wait for the next flush")
+	}
+	store.during = func() {}
+	if err := r.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if cr := verifyOne(t, store.DirStore, pub); len(cr.Problems) > 0 || !cr.Stopped {
+		t.Fatalf("report = %+v, want a complete chain", cr)
+	}
+}
