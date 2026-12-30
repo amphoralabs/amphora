@@ -88,6 +88,8 @@ gets fresh attempts. A newer spec during a release replaces the candidate. A new
 created, never taken from a pause pool, and both pods need room at once: without it the release
 waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an
 out-of-region pod is still removed at once.
+If the serving pod itself restarts during an update, the current spec replaces it
+([details](install.md#when-a-machine-stops)).
 
 ## Gradual rollout
 
