@@ -41,7 +41,7 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 | **Release** | A bad version reaching users | A new version starts beside the serving one and must pass a health probe, canary prompts with expected answers and, optionally, your own test service. It can take traffic step by step and is rolled back automatically if its requests start failing. |
 
 **Proof:** every request allowed or refused and every decision above is written to a signed,
-hash-chained record in S3 Object Lock storage. `amphora-audit` verifies it and turns it into a report and a
+hash-chained record in S3 Object Lock or Azure Blob immutable storage. `amphora-audit` verifies it and turns it into a report and a
 CycloneDX inventory of what ran (models, model file signers, images, regions, tenants), independently of the components that wrote it.
 
 Some checks are switched on by configuration: signatures need the signers you trust (public keys, a

@@ -8,10 +8,11 @@ Turned on with `--audit-signing-key` on the manager and the proxy. Each process 
 its decisions to its own hash-chained record. Entries are sealed into numbered segments, each signed
 with an Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold
 metadata only, never request or response content. Segments go to an S3-compatible bucket with Object
-Lock (`--audit-s3-bucket`), each locked in compliance mode for `--audit-retention` (default one
-year); a component refuses to start against a bucket without Object Lock. Nobody can delete locked
-entries, or the bucket, before their retention ends: for a trial, set a short one (for example
-`--audit-retention=24h`).
+Lock (`--audit-s3-bucket`, compliance mode) or to an Azure Blob Storage container with version-level
+immutability (`--audit-azure-container-url`, locked policy), each locked for `--audit-retention` (default one
+year); a component refuses to start against a bucket or container without that protection. Nobody can delete
+locked entries, or the bucket or container, before their retention ends: for a trial, set a short one (for
+example `--audit-retention=24h`).
 - **Proxy:** one entry per request, allowed or refused: model, tenant (and whether it came from a
   verified certificate), method, path without the query string, client address, outcome and reason.
   A request is forwarded only once its entry is queued. Entries are written every 2s; if they have
@@ -139,6 +140,34 @@ for a trial. `--audit-s3-insecure` (`-s3-insecure` for `amphora-audit`) uses pla
 store such as an in-cluster MinIO only. Instead of the credentials Secret, the pods' cloud identity
 works too. The manager and the proxy need `s3:PutObject`, `s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions` and
 `s3:GetBucketObjectLockConfiguration` on the bucket; a verifier needs the read ones plus `s3:GetObjectRetention`.
+
+### Azure Blob Storage instead of S3
+
+Create a storage account with blob versioning, and in it a container with version-level immutability (it cannot be
+added to an account with a hierarchical namespace):
+
+```bash
+az storage account create -g <group> -n <account> --kind StorageV2 --min-tls-version TLS1_2 \
+  --allow-blob-public-access false --allow-shared-key-access false
+az storage account blob-service-properties update -g <group> -n <account> --enable-versioning true
+az storage container-rm create -g <group> --storage-account <account> -n <container> --enable-vlw true
+```
+
+In the patches above, replace the bucket flag with
+`--audit-azure-container-url=https://<account>.blob.core.windows.net/<container>` (and `--audit-azure-prefix` if you
+want one), and leave out the credentials Secret when the pods have an Azure identity. Amphora signs in the way Azure's
+SDK does: the `AZURE_*` environment variables, workload identity or managed identity. It takes no account key, and
+refuses a URL with a SAS token.
+
+The built-in role "Storage Blob Data Contributor" is **not** enough, because it may not lock what it writes. The
+manager and the proxy need a custom role with the action `containers/read` and the data actions `blobs/read`,
+`blobs/write`, `blobs/add/action` and `blobs/immutableStorage/runAsSuperUser/action`
+(`Microsoft.Storage/storageAccounts/blobServices/containers` and below). Despite its name the last one cannot remove
+or shorten a locked policy. A verifier needs "Storage Blob Data Reader" only:
+
+```bash
+amphora-audit verify -azure-container-url https://<account>.blob.core.windows.net/<container> -public-key audit.pub
+```
 
 Anyone with `audit.pub` and read access can check the record:
 

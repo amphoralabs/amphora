@@ -73,6 +73,10 @@ func TestFlagsOpen(t *testing.T) {
 		{"-audit-s3-bucket", "b"},
 		{flagAuditKey, keyFile},
 		{flagAuditKey, keyFile, flagAuditDir, records, "-audit-s3-bucket", "b"},
+		{"-audit-azure-container-url", testAzureURL},
+		{flagAuditKey, keyFile, flagAuditDir, records, "-audit-azure-container-url", testAzureURL},
+		{flagAuditKey, keyFile, "-audit-s3-bucket", "b", "-audit-azure-container-url", testAzureURL},
+		{flagAuditKey, keyFile, "-audit-azure-container-url", testAzureURL + "?sig=secret"},
 		{flagAuditKey, filepath.Join(dir, "missing.key"), flagAuditDir, records},
 	} {
 		if rec, err := parse(args...).Open(context.Background(), "controller"); rec != nil || err == nil {
