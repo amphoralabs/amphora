@@ -230,6 +230,7 @@ run() {
     if [ "$NODES" -ge 2 ]; then multi="AMPHORA_GPU_NODES=$NODES AMPHORA_GPU_AGENT=$(ip second private)"; fi
     remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION $multi \
       ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
+      ${AMPHORA_GPU_SHARES:+AMPHORA_GPU_SHARES=$AMPHORA_GPU_SHARES} \
       ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
   else
     log "the suite was already started; following it"
