@@ -289,7 +289,7 @@ marked * ran `main` at `ac83b3f`, on a cluster set up anew:
 | One of the two machines restarted under load* | Its model answered again 5.5 minutes after the restart began, with no manual step; the machine itself took 5 of them. One client sent requests to the model on the other machine: one request got no answer and ran into its two-minute limit, the other 336 were answered. |
 | Audit record in Azure Blob Storage* | The manager and the proxies wrote to a container with version-level immutability, signed in with the machines' managed identity; the record verified. |
 | SGLang v1.0.1 as the model server* | On a MIG slice, with signed model files and `evalGate.timeoutMillis: 5000`, it passed the eval gate and answered through the proxy. It needed the longer readiness limit of [#216](https://github.com/amphoralabs/amphora/pull/216), and the manager ran with that change. With 32 clients at once for a minute, all 322 requests were answered and the pod stayed Ready. |
-| A larger model* | `Qwen/Qwen2.5-14B-Instruct` (28 GB, signed) on a whole A100 with MIG off, with vLLM and the same manager: its files were verified in 24 s, and it was `Serving` after 124 s and answered. |
+| A larger model* | `Qwen/Qwen2.5-14B-Instruct` (28 GB, signed) on a whole A100 with MIG off, with vLLM and the manager with that same change: its files were verified in 24 s, and it was `Serving` after 124 s and answered. |
 
 The run led to these fixes:
 
