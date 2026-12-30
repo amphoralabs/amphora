@@ -111,7 +111,7 @@ and refuses other tenants' models ([install, step 4](install.md)).
   [install, step 2](install.md) and [security controls](security-controls.md).
 - Keep models in a region, release a new version, roll out gradually: the [walk-through](try-it-locally.md)
   shows each on a laptop; the same specs work here.
-- Record every decision in S3 Object Lock and verify it: [audit](audit.md).
+- Record every decision in S3 Object Lock or Azure Blob immutable storage and verify it: [audit](audit.md).
 - What is not validated yet: [limitations](limitations.md).
 
 ## Remove it

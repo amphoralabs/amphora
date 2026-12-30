@@ -97,7 +97,7 @@ text(735, 562, "no outbound connections", cls="s", size=12)
 # proof column
 add('<rect x="995" y="120" width="210" height="430" rx="16" class="band-p"/>')
 text(1015, 147, "PROOF", cls="cap", size=12, weight=700)
-card(1010, 160, 180, 150, "Audit record", ["signed, hash-chained,", "locked against edits", "(S3 Object Lock)"])
+card(1010, 160, 180, 150, "Audit record", ["signed, hash-chained,", "locked against edits", "(S3 or Azure Blob)"])
 card(1010, 435, 180, 95, "amphora-audit", ["verifies the chain,", "writes a report and", "an inventory"], top=48, step=17)
 
 # edges

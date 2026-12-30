@@ -22,19 +22,22 @@ limitations under the License.
 //	amphora-audit keygen -out audit           # writes audit.key and audit.pub
 //	amphora-audit verify -dir <path> -public-key audit.pub [-public-key old.pub]
 //	amphora-audit verify -s3-endpoint <host> -s3-bucket <bucket> [-s3-prefix audit] -public-key audit.pub
-//	amphora-audit report <-dir or -s3-* as for verify> -public-key audit.pub [-namespace ns |
+//	amphora-audit verify -azure-container-url <url> [-azure-prefix audit] -public-key audit.pub
+//	amphora-audit report <store flags as for verify> -public-key audit.pub [-namespace ns |
 //	    -deployment ns/name] [-since 2026-01-01] [-until 2026-04-01] [-format markdown|json] [-o file]
-//	amphora-audit inventory <-dir or -s3-* as for verify> -public-key audit.pub [-namespace, -deployment,
+//	amphora-audit inventory <store flags as for verify> -public-key audit.pub [-namespace, -deployment,
 //	    -since, -until as for report] [-o file]
 //
 // inventory writes what ran as a CycloneDX 1.6 ML-BOM: every period a version
 // of a deployment served (model, model file digest and signer, image, node,
 // region, tenants), and every model server pod the pod gate let in.
 //
-// verify exits 0 only if every chain is intact and, for a bucket, no segment
-// was overwritten, marked deleted or written without compliance retention.
+// verify exits 0 only if every chain is intact and, for a bucket or
+// container, no segment was overwritten, marked deleted or left unlocked.
 // Bucket credentials come from the standard AWS_* or MINIO_* environment
-// variables, the AWS credentials file, or the instance identity.
+// variables, the AWS credentials file, or the instance identity;
+// Azure credentials from the AZURE_* variables, the workload or managed identity,
+// or the Azure CLI login.
 package main
 
 import (

@@ -98,11 +98,12 @@ No output means Amphora is gone (apart from names of your own that happen to con
 
 ## The audit record
 
-The audit bucket is not touched. Its entries are locked in compliance mode: nobody, including the
-account's administrators, can delete them until their retention ends (`--audit-retention`, one year
-by default), and the bucket cannot be deleted before that. Keep `audit.pub` to verify or report on
+The audit bucket or container is not touched. Its entries are locked (S3 compliance mode, or a locked
+Azure Blob immutability policy): nobody, including the account's administrators, can delete them until
+their retention ends (`--audit-retention`, one year by default), and the bucket or container cannot be
+deleted before that. Keep `audit.pub` to verify or report on
 the record later. For a trial, set a short retention when you install (for example
-`--audit-retention=24h`) so the bucket can be removed soon after.
+`--audit-retention=24h`) so it can be removed soon after.
 
 ## If something is stuck
 

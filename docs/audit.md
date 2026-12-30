@@ -54,7 +54,7 @@ record only.
 marked deleted or not locked. Failures to queue an entry are counted in
 `amphora_controller_audit_record_failures_total` and `amphora_proxy_audit_record_failures_total`.
 
-`amphora-audit report` (same `-dir` or `-s3-*` flags and `-public-key` as `verify`) verifies the
+`amphora-audit report` (same `-dir`, `-s3-*` or `-azure-*` flags and `-public-key` as `verify`) verifies the
 record and then reports what it shows, for everything or one `-namespace` or `-deployment`, over an
 optional `-since`/`-until` period: whether the record verified (chain by chain), every decision
 about each deployment in time order (versions promoted, with the checks they passed and the model

@@ -78,7 +78,7 @@
 <text x="1026" y="188" class="t" font-size="15" font-weight="700" text-anchor="start">Audit record</text>
 <text x="1026" y="210" class="s" font-size="13" font-weight="400" text-anchor="start">signed, hash-chained,</text>
 <text x="1026" y="229" class="s" font-size="13" font-weight="400" text-anchor="start">locked against edits</text>
-<text x="1026" y="248" class="s" font-size="13" font-weight="400" text-anchor="start">(S3 Object Lock)</text>
+<text x="1026" y="248" class="s" font-size="13" font-weight="400" text-anchor="start">(S3 or Azure Blob)</text>
 <rect x="1010" y="435" width="180" height="95" rx="10" class="card"/>
 <text x="1026" y="463" class="t" font-size="15" font-weight="700" text-anchor="start">amphora-audit</text>
 <text x="1026" y="483" class="s" font-size="13" font-weight="400" text-anchor="start">verifies the chain,</text>

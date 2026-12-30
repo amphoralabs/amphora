@@ -168,7 +168,7 @@ What Amphora does not do, or does only partly, today.
   files in the folder such a setting finds no local code to run, and the egress policies block fetching
   it. `--allow-model-remote-code` applies to the whole cluster, not to one deployment.
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
-  holding it can sign new segments, though not change ones already locked in the bucket. A chain that
+  holding it can sign new segments, though not change ones already locked in the bucket or container. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
   missing its last entries, and verification says so. The proxy records its decision to forward a
   request, not the model's response or its status code. Queued entries are held in memory: size

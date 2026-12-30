@@ -186,7 +186,8 @@ make demo-down
 
 - **Signed images and model files** need your signing keys: [install](install.md)
   and [security controls](security-controls.md).
-- **The audit record** needs a signing key and an S3 bucket with Object Lock: [audit record](audit.md).
+- **The audit record** needs a signing key and an S3 bucket with Object Lock or an Azure Blob container with
+  version-level immutability: [audit record](audit.md).
 - **Caller certificates, network policies and the pod gate** for model servers Amphora does not run:
   [security controls](security-controls.md).
 - **A real GPU and model server:** [validation on a real GPU](gpu-validation.md) and
