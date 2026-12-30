@@ -106,7 +106,15 @@ mig_node() {
     kubectl patch node "$1" --subresource=status --type=merge -p \
       "{\"status\": {\"capacity\": {\"$(gpu_resource)\": \"$KIND_MIG_SLICES\"}}}" >/dev/null
   fi
-  wait_for 900 mig_slices_ready "$1"
+  wait_for 300 mig_slices_ready "$1" && return
+  gpu_mode || return 1
+  # A layout change that was interrupted stays "pending" and is not tried
+  # again: ask for it anew.
+  log "$1 has no $(gpu_resource) slices yet: asking for them again"
+  kubectl label node "$1" nvidia.com/mig.config- >/dev/null
+  sleep 5
+  kubectl label node "$1" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" >/dev/null
+  wait_for 600 mig_slices_ready "$1"
 }
 
 # The context must be the one this suite created, never an ambient cluster.
