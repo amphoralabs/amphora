@@ -3,7 +3,7 @@
 > Beta: not yet independently security-reviewed; try it on a non-critical cluster first. This is the path `make test-deploy` exercises on a
 > single-node kind cluster with a stub model, and that `test/gpu/` installs on a k3s cluster with vLLM:
 > one node with one NVIDIA L4 (time-sliced), one NVIDIA RTX PRO 6000 (MIG) or one NVIDIA A100 (MIG), or two
-> nodes with one L4 each. It has not been run on larger clusters.
+> nodes with one L4 or one A100 (MIG) each. It has not been run on larger clusters.
 
 To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). For the shortest install on a
 test cluster with one GPU: [quick start](quickstart.md). To remove it again:
