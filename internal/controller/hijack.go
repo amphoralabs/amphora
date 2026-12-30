@@ -318,7 +318,11 @@ func (r *ModelDeploymentReconciler) patchHijackedPod(ctx context.Context, md *am
 // status write after a previous create failed) adopts the existing pod
 // instead of creating a duplicate.
 func (r *ModelDeploymentReconciler) coldCreatePod(ctx context.Context, md *amphorav1beta1.ModelDeployment, placement scheduler.Placement) (string, error) {
-	return r.coldCreatePodAs(ctx, md, placement, md.Name+"-serve", false)
+	name, err := r.freePodName(ctx, md.Namespace, md.Name+"-serve")
+	if err != nil {
+		return "", err
+	}
+	return r.coldCreatePodAs(ctx, md, placement, name, false)
 }
 
 // coldCreatePodAs creates md's pod named name; a candidate is the pod of a

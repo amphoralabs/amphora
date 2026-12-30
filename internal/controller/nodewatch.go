@@ -33,7 +33,8 @@ import (
 
 // nodeCapacityChanged lets through only the Node events that can change a
 // placement decision: a node appearing or disappearing, or a change in its
-// labels (region, GPU capacity, MIG capability) or in the GPUs or MIG slices it offers.
+// labels (region, GPU capacity, MIG capability), in the GPUs or MIG slices it offers, or in
+// whether it takes new pods (nodeUnavailable).
 // Kubelet heartbeats update a Node's status every few seconds and are filtered out.
 var nodeCapacityChanged = predicate.Funcs{
 	CreateFunc: func(event.CreateEvent) bool { return true },
@@ -49,7 +50,8 @@ var nodeCapacityChanged = predicate.Funcs{
 		after, okAfter := e.ObjectNew.(*corev1.Node)
 		return okBefore && okAfter &&
 			(!maps.Equal(migSlices(before.Status.Allocatable), migSlices(after.Status.Allocatable)) ||
-				gpuDevices(before.Status.Allocatable) != gpuDevices(after.Status.Allocatable))
+				gpuDevices(before.Status.Allocatable) != gpuDevices(after.Status.Allocatable) ||
+				nodeUnavailable(before) != nodeUnavailable(after))
 	},
 	GenericFunc: func(event.GenericEvent) bool { return false },
 }

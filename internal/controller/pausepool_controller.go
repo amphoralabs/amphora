@@ -116,6 +116,10 @@ func (r *PausePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	switch diff := int(pool.Spec.TargetSize) - len(active); {
+	case diff > 0 && r.poolNodeUnavailable(ctx, &pool):
+		// Kubernetes would only remove the new pods again, every few minutes.
+		return r.recordOutcomeAfter(ctx, &pool, active, reasonCapacityUnavailable,
+			fmt.Sprintf("node %q is not ready or cordoned", pool.Spec.NodeName), pendingRequeueInterval)
 	case diff > 0:
 		if err := r.growPool(ctx, &pool, diff); err != nil {
 			logger.Error(err, "creating pause pods", "pool", req.NamespacedName, "shortfall", diff)

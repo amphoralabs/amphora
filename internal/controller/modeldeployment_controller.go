@@ -221,20 +221,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return res, err
 	}
 
-	// The scheduler is in memory: after a controller restart it has no record
-	// of deployments whose pods are still running. Re-adopt them where they
-	// actually are rather than re-placing, which could choose another node and
-	// let a second workload share a node with a live SingleTenant pod.
-	if _, placed := r.Scheduler.Placement(model); !placed {
-		observed, obsErr := r.observedNode(ctx, &md)
-		if obsErr != nil {
-			return ctrl.Result{}, obsErr
-		}
-		if observed != "" {
-			if _, restoreErr := r.Scheduler.Restore(placementReq, observed); restoreErr != nil {
-				return r.evictAndReplace(ctx, &md, model, restoreErr)
-			}
-		}
+	if res, stop, err := r.settlePlacement(ctx, &md, model, placementReq); stop || err != nil {
+		return res, err
 	}
 
 	// After a failed eval gate, the next pod waits out the backoff (the
@@ -406,6 +394,34 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.pendingDeployments),
 			builder.WithPredicates(modelPodGone)).
 		Complete(r)
+}
+
+// settlePlacement brings the scheduler's record of md in line with where its pod
+// is, before md is placed. stop is true when md left its node; the next
+// reconcile then places it again.
+func (r *ModelDeploymentReconciler) settlePlacement(ctx context.Context, md *amphorav1beta1.ModelDeployment,
+	model string, req scheduler.PlacementRequest) (res ctrl.Result, stop bool, err error) {
+	// A pod that a lost or drained node took with it is not waited for.
+	if res, stop, err := r.moveOffUnavailableNode(ctx, md, model); stop || err != nil {
+		return res, stop, err
+	}
+
+	// The scheduler is in memory: after a controller restart it has no record
+	// of deployments whose pods are still running. Re-adopt them where they
+	// actually are rather than re-placing, which could choose another node and
+	// let a second workload share a node with a live SingleTenant pod.
+	if _, placed := r.Scheduler.Placement(model); placed {
+		return ctrl.Result{}, false, nil
+	}
+	observed, err := r.observedNode(ctx, md)
+	if err != nil || observed == "" {
+		return ctrl.Result{}, false, err
+	}
+	if _, restoreErr := r.Scheduler.Restore(req, observed); restoreErr != nil {
+		res, err := r.evictAndReplace(ctx, md, model, restoreErr)
+		return res, true, err
+	}
+	return ctrl.Result{}, false, nil
 }
 
 // observedNode returns the node of md's live pod (hijacked or cold-created),
