@@ -156,7 +156,7 @@ test/gpu/azure.sh status   # anything still left
 ```
 
 The cluster's datastore goes on the VM's local NVMe disk (`AMPHORA_GPU_FAST_DISK`, default `/dev/nvme0n1`): on
-the system disk etcd timed out while images were pulled.
+the system disk etcd's writes took seconds in one run, and k3s restarted.
 
 A shutdown from inside an Azure VM does not stop its billing, so instead Azure's auto-shutdown
 deallocates the VM `AMPHORA_AZURE_HOURS` (default 4) after `up`; only the disk is left until `down`.

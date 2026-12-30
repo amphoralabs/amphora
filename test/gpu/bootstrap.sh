@@ -55,8 +55,7 @@ install_helm() {
 }
 
 # fast_disk: puts the cluster's datastore on AMPHORA_GPU_FAST_DISK, a local disk of the
-# machine. On a slow system disk etcd times out while images are pulled, and k3s
-# restarts. Only an empty disk is formatted; fstab mounts it again after a restart.
+# machine. On a slow system disk etcd's writes can take seconds, and k3s restarts. Only an empty disk is formatted; fstab mounts it again after a restart.
 K3S_DB=/var/lib/rancher/k3s/server/db
 fast_disk() {
   local disk="${AMPHORA_GPU_FAST_DISK:-}" uuid
