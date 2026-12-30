@@ -139,6 +139,8 @@ the version that passed the release checks. The label comes off before `status.e
 if it cannot be removed, the endpoint is still cleared and the removal is retried. During a gradual
 rollout the new version, which passed the same checks, carries `amphora.amphora.sh/serving: "next"`
 until it takes all traffic; it loses the label only after `status.rollout` is cleared.
+A pod that restarts together with the managers keeps its label until a manager has seen the restart
+([details](install.md#when-a-machine-stops)).
 
 The check also splits a rollout's traffic: on every `200` it returns `X-Amphora-Version`, `next` for
 the rollout's share of requests (picked at random, as the proxy splits) and `current` otherwise, and
