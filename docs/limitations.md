@@ -2,6 +2,8 @@
 
 What Amphora does not do, or does only partly, today.
 
+- **No independent security review yet.** Nobody outside the project has reviewed its design or code for security.
+  Amphora is in beta: try it on a non-critical cluster first.
 - **Validated on single-GPU nodes only, with at most two nodes.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
   on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
