@@ -8,7 +8,8 @@ What Amphora does not do, or does only partly, today.
   PRO 6000 split into four `1g.24gb-me` MIG slices; the general, pod gate and three two-node
   checks on a two-node cluster with one time-sliced L4 per node; and all twenty checks
   (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices. It has not
-  run with MIG on an H100, on three or more nodes, with several GPUs per node, or with other GPUs. Other model
+  run on three or more nodes, with several GPUs per node, or with other GPUs. The H100 is split into slices
+  the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
