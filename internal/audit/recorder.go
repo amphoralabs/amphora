@@ -201,10 +201,11 @@ func (r *Recorder) Unwritten() (int, time.Time) {
 	return len(r.pending), oldest
 }
 
-// Flush seals the entries that are pending when it starts into segments and
-// writes them, oldest first. Entries recorded meanwhile wait for the next
-// Flush: otherwise, when they come faster than the store takes a segment, it
-// would never end and would write a tiny segment for every few of them.
+// Flush seals pending entries into segments and writes them, oldest first,
+// until those that were pending when it started are written. Newer ones may
+// fill the last segment; the rest wait for the next Flush. Otherwise, when they
+// come faster than the store takes a segment, it would never end and would
+// write a tiny segment for every few of them.
 // On error the unwritten entries stay pending and the next Flush retries.
 // It returns when ctx ends, also while another flush holds the slot.
 func (r *Recorder) Flush(ctx context.Context) error {
