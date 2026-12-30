@@ -47,7 +47,7 @@ CycloneDX inventory of what ran (models, model file signers, images, regions, te
 Some checks are switched on by configuration: signatures need the signers you trust (public keys, a
 CA such as NVIDIA's, or a Sigstore identity), caller identity
 needs a client CA or your OpenID Connect provider, the network policies are applied per tenant namespace, and the record needs a signing
-key and a bucket. Until you set one up, that check does not run (a deployment that declares model files is
+key and a bucket or an Azure Blob container. Until you set one up, that check does not run (a deployment that declares model files is
 refused until you add a model signer): without caller identity, for example, the
 proxy does not check who is calling, and any caller can reach any model. Placement, tenancy and the release checks work out of the box.
 

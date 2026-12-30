@@ -141,6 +141,18 @@ store such as an in-cluster MinIO only. Instead of the credentials Secret, the p
 works too. The manager and the proxy need `s3:PutObject`, `s3:PutObjectRetention`, `s3:GetObject`, `s3:GetObjectVersion`, `s3:ListBucket`, `s3:ListBucketVersions` and
 `s3:GetBucketObjectLockConfiguration` on the bucket; a verifier needs the read ones plus `s3:GetObjectRetention`.
 
+Anyone with `audit.pub` and read access can check the record:
+
+```bash
+amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub
+# what the record shows for one namespace over a quarter, after verifying it
+amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
+  -namespace team-a -since 2026-01-01 -until 2026-04-01 -o team-a-q1.md
+# what ran in that quarter, as a CycloneDX ML-BOM
+amphora-audit inventory -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
+  -since 2026-01-01 -until 2026-04-01 -o q1-inventory.cdx.json
+```
+
 ### Azure Blob Storage instead of S3
 
 Create a storage account with blob versioning, and in it a container with version-level immutability (it cannot be
@@ -167,16 +179,4 @@ or shorten a locked policy. A verifier needs "Storage Blob Data Reader" only:
 
 ```bash
 amphora-audit verify -azure-container-url https://<account>.blob.core.windows.net/<container> -public-key audit.pub
-```
-
-Anyone with `audit.pub` and read access can check the record:
-
-```bash
-amphora-audit verify -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub
-# what the record shows for one namespace over a quarter, after verifying it
-amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
-  -namespace team-a -since 2026-01-01 -until 2026-04-01 -o team-a-q1.md
-# what ran in that quarter, as a CycloneDX ML-BOM
-amphora-audit inventory -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
-  -since 2026-01-01 -until 2026-04-01 -o q1-inventory.cdx.json
 ```

@@ -69,7 +69,8 @@ One 10-minute run (`make bench-audit AUDIT_BENCH_DURATION=10m`), both components
 | Proxy access entries | 119998 | 100% | 0.97s | 1.96s | 2.01s |
 
 The same measurement against a real Azure Blob Storage container with version-level immutability (account in
-`germanywestcentral`, the recorder on a development machine outside Azure), one 65-second run:
+`germanywestcentral`, the recorder on a development machine outside Azure), one 65-second run
+of the same test with `AMPHORA_TEST_AZURE_CONTAINER_URL` set to the container:
 
 | Entries | Count | Within 5s | p50 | p99 | Slowest |
 |---|---|---|---|---|---|
