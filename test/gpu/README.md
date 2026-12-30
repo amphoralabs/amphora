@@ -10,7 +10,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `run.sh` | The checks below. Each prints PASS, FAIL or SKIP; results go to `results.tsv`, timings to `timings.tsv`. `run.sh c04_release` runs one check. |
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine (or two) on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
-| `azure.sh` | The same on Azure, for an A100 with MIG (below). |
+| `azure.sh` | The same on Azure, for A100 machines, with or without MIG (below). |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, on every GPU, restarting the VM as needed. `azure.sh up` runs it without MIG too, for the driver only. |
 
 | Check | What it shows |
@@ -138,7 +138,7 @@ export AMPHORA_AWS_REGION=eu-central-1 AMPHORA_AWS_INSTANCE_TYPE=g6.xlarge AMPHO
 test/gpu/aws.sh up && test/gpu/aws.sh run; test/gpu/aws.sh down
 ```
 
-## On Azure (MIG)
+## On Azure (A100)
 
 `azure.sh` creates one `Standard_NC24ads_A100_v4` (one A100 80 GB) with Ubuntu 24.04 in its own resource
 group (`AMPHORA_AZURE_GROUP`, default `amphora-gpu-test`). `up` installs Ubuntu's NVIDIA
