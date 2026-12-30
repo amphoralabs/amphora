@@ -23,7 +23,8 @@ What Amphora does not do, or does only partly, today.
   On a node with one GPU, `nvidia.com/gpu` (the whole GPU or time-sliced shares) is not counted: for
   capacity, only GPU memory is checked. On a node with several it is counted.
 - **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU. Amphora
-  refuses a model that fits on no single GPU of the node, or that asks for more whole GPUs than are free, but
+  counts 8 GiB of GPU memory for a model that does not ask for a MIG slice, whatever its real size. It refuses the
+  model when no single GPU of the node has that much left, or when it asks for more whole GPUs than are free. But
   time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
   a model's memory. For the same reason the tenant sharing rules apply to the whole node: a `SingleTenant` model
   keeps every GPU of its node to itself. The GPUs of a node are taken to be of equal size. This is tested
