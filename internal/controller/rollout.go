@@ -88,6 +88,10 @@ func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amph
 		return r.failRelease(ctx, md, model, pod, reasonRolloutPodNotReady,
 			errors.New("the new version stopped being ready during the rollout"))
 	}
+	if !publishedAt(pod, ro.Endpoint) {
+		return r.failRelease(ctx, md, model, pod, reasonRolloutPodNotReady,
+			errors.New("the new version restarted at another address during the rollout"))
+	}
 	if spec == nil || len(spec.Steps) == 0 {
 		// The rollout belongs to this generation's spec, so this cannot
 		// happen; never leave traffic split without a plan.

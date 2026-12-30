@@ -815,6 +815,42 @@ subjects:
 		deleteAndWait(kindMD, first)
 	})
 
+	It("follows a model to its new address when its pod restarted while no manager was running", func() {
+		const md = "e2e-moved"
+		apply(modelDeployment(md))
+		servingOn(md, gpuNode(), "curl-moved-before")
+		podIP := func() string { return field(kindPod, md+"-serve", "{.status.podIP}") }
+		oldIP, podUID := podIP(), field(kindPod, md+"-serve", "{.metadata.uid}")
+
+		By("restarting the pod's sandbox, as a restart of the machine does, without a manager to see it unready")
+		kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=0")
+		DeferCleanup(func() {
+			kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=1")
+			waitForManagerRestart(modelDeployment("admission-warmup"))
+			deleteAndWait(kindMD, md)
+		})
+		Eventually(func() string {
+			return kubectl(verbGet, kindPod, "-n", systemNS, "-l", "app=manager", "-o", "name")
+		}, 2*time.Minute, 2*time.Second).Should(BeEmpty())
+		out, err := run("docker", "exec", gpuNode(), "sh", "-c",
+			"crictl stopp $(crictl pods -q --state Ready --name "+md+"-serve)")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Eventually(func() string {
+			if ip := podIP(); ip == oldIP {
+				return ""
+			}
+			return field(kindPod, md+"-serve", `{.status.conditions[?(@.type=="Ready")].status}`)
+		}, 3*time.Minute, 2*time.Second).Should(Equal("True"))
+		Expect(field(kindPod, md+"-serve", "{.metadata.uid}")).To(Equal(podUID))
+		Expect(field(kindMD, md, "{.status.endpoint}")).To(ContainSubstring(oldIP))
+
+		By("the manager coming back: the model answers at its new address")
+		kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=1")
+		Eventually(func() string { return field(kindMD, md, "{.status.endpoint}") }, 2*time.Minute, 2*time.Second).
+			Should(ContainSubstring("//" + podIP() + ":"))
+		servingOn(md, gpuNode(), "curl-moved-after")
+	})
+
 	Context("client identity: mTLS at the proxy, tenant taken from the certificate", func() {
 		const (
 			mtlsHost = "https://proxy-mtls.amphora-system.svc:8443/"

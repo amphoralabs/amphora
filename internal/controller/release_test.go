@@ -316,6 +316,29 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			&corev1.Pod{}))).To(BeTrue())
 	})
 
+	It("replaces an old version that restarted at another address by the current spec, never passing it off as it",
+		func() {
+			serve("rel-moved", 80000)
+			old := mdKey.Name + "-serve"
+			var before, after corev1.Pod
+			Expect(k8sClient.Get(ctx, podKey(old), &before)).To(Succeed())
+			gen := changeSpec(newImageSpec)
+			reconcileOnce() // starts the candidate
+			movePod(ctx, podKey(old), "10.0.0.8")
+			prober.lastURL = ""
+			reconcileOnce()
+			Expect(get().Status.Endpoint).To(BeEmpty())
+			Expect(prober.lastURL).To(BeEmpty(), "the old version is not gated as if it were the new one")
+			reconcileOnce()
+			reconcileOnce()
+			err := k8sClient.Get(ctx, podKey(get().Status.ActivePod), &after)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(after.UID).NotTo(Equal(before.UID))
+			Expect(after.Spec.Containers[0].Image).To(Equal(newImage))
+			Expect(after.Annotations[generationAnnotation]).To(Equal(fmt.Sprint(gen)))
+			Expect(get().Status.Phase).NotTo(Equal(PhaseServing), "the new version has not passed the gate yet")
+		})
+
 	It("replaces an unfinished candidate when the spec changes again", func() {
 		serve("rel-supersede", 80000)
 		first := changeSpec(newImageSpec)
@@ -538,6 +561,15 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			reconcileOnce()
 			Expect(get().Status.Rollout).To(BeNil())
 			Expect(released().Message).To(ContainSubstring(reasonRolloutPodNotReady))
+		})
+
+		It("rolls back when the new version restarts at another address", func() {
+			candidate := startRollout("roll-moved", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
+			movePod(ctx, podKey(candidate), "10.0.0.99")
+			reconcileOnce()
+			Expect(get().Status.Rollout).To(BeNil())
+			Expect(get().Status.Endpoint).To(Equal(servingURL))
+			Expect(released().Message).To(ContainSubstring("another address"))
 		})
 
 		It("refuses to start a rollout it could not measure", func() {
