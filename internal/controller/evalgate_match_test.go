@@ -169,3 +169,11 @@ func TestHTTPCanaryRunnerMinPassing(t *testing.T) {
 		t.Fatalf("a canary that could not be asked: err=%v, want the run to fail closed whatever min_passing allows", err)
 	}
 }
+
+// SGLang answers /health after just over a second; the kubelet's default limit
+// is one second, so its pods never became Ready.
+func TestReadinessProbeWaitsForASlowHealthAnswer(t *testing.T) {
+	if got := readinessProbe(8000).TimeoutSeconds; got < 2 {
+		t.Fatalf("readiness probe limit = %ds, too short for a server that generates a token per health request", got)
+	}
+}

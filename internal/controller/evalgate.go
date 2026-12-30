@@ -110,15 +110,20 @@ func init() {
 	ctrlmetrics.Registry.MustRegister(evalGateResults)
 }
 
+const readinessTimeoutSeconds = 5
+
 // readinessProbe is declared on every serving-capable pod at creation (spec
 // probes are immutable afterwards). Without it a pause pod reports Ready
 // immediately, and the eval gate would probe it in the window right after a
 // hijack's image swap while the container is still restarting. With it, a
 // pod is Ready only once the container actually answers on the probe path;
-// the kubelet resets readiness when a container restarts.
+// the kubelet resets readiness when a container restarts. The answer may take
+// readinessTimeoutSeconds: SGLang generates a token for each health request and
+// needs just over a second, the kubelet's default limit.
 func readinessProbe(port int32) *corev1.Probe {
 	return &corev1.Probe{
 		ProbeHandler:     corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: probePath, Port: intstr.FromInt32(port)}},
+		TimeoutSeconds:   readinessTimeoutSeconds,
 		PeriodSeconds:    2,
 		FailureThreshold: 1,
 	}
