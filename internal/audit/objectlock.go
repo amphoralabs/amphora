@@ -91,14 +91,9 @@ func NewObjectLockStore(ctx context.Context, cfg ObjectLockConfig) (*ObjectLockS
 	if cfg.Endpoint == "" || cfg.Bucket == "" {
 		return nil, errors.New("object lock store needs an endpoint and a bucket")
 	}
-	if cfg.Retention < 0 {
-		return nil, fmt.Errorf("retention %s is negative", cfg.Retention)
-	}
-	if cfg.Retention == 0 {
-		cfg.Retention = DefaultRetention
-	}
-	if cfg.Retention < 24*time.Hour {
-		return nil, fmt.Errorf("retention %s is shorter than one day", cfg.Retention)
+	retention, err := checkedRetention(cfg.Retention)
+	if err != nil {
+		return nil, err
 	}
 	creds := credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, "")
 	if cfg.AccessKey == "" && cfg.SecretKey == "" {
@@ -123,11 +118,29 @@ func NewObjectLockStore(ctx context.Context, cfg ObjectLockConfig) (*ObjectLockS
 	if lock != "Enabled" {
 		return nil, fmt.Errorf("%s: %w", cfg.Bucket, ErrNoObjectLock)
 	}
-	prefix := strings.Trim(cfg.Prefix, "/")
-	if prefix != "" {
+	return &ObjectLockStore{client: client, bucket: cfg.Bucket, prefix: keyPrefix(cfg.Prefix), retention: retention,
+		now: time.Now}, nil
+}
+
+// checkedRetention applies the default and refuses less than one day.
+func checkedRetention(d time.Duration) (time.Duration, error) {
+	switch {
+	case d == 0:
+		return DefaultRetention, nil
+	case d < 0:
+		return 0, fmt.Errorf("retention %s is negative", d)
+	case d < 24*time.Hour:
+		return 0, fmt.Errorf("retention %s is shorter than one day", d)
+	}
+	return d, nil
+}
+
+// keyPrefix returns prefix with exactly one slash at its end, or "".
+func keyPrefix(prefix string) string {
+	if prefix = strings.Trim(prefix, "/"); prefix != "" {
 		prefix += "/"
 	}
-	return &ObjectLockStore{client: client, bucket: cfg.Bucket, prefix: prefix, retention: cfg.Retention, now: time.Now}, nil
+	return prefix
 }
 
 func (s *ObjectLockStore) key(name string) (string, error) {

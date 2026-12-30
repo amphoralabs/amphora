@@ -8,10 +8,11 @@ Turned on with `--audit-signing-key` on the manager and the proxy. Each process 
 its decisions to its own hash-chained record. Entries are sealed into numbered segments, each signed
 with an Ed25519 key, so a changed, removed or reordered entry breaks verification. Entries hold
 metadata only, never request or response content. Segments go to an S3-compatible bucket with Object
-Lock (`--audit-s3-bucket`), each locked in compliance mode for `--audit-retention` (default one
-year); a component refuses to start against a bucket without Object Lock. Nobody can delete locked
-entries, or the bucket, before their retention ends: for a trial, set a short one (for example
-`--audit-retention=24h`).
+Lock (`--audit-s3-bucket`, compliance mode) or to an Azure Blob Storage container with version-level
+immutability (`--audit-azure-container-url`, locked policy), each locked for `--audit-retention` (default one
+year); a component refuses to start against a bucket or container without that protection. Nobody can delete
+locked entries, or the bucket or container, before their retention ends: for a trial, set a short one (for
+example `--audit-retention=24h`).
 - **Proxy:** one entry per request, allowed or refused: model, tenant (and whether it came from a
   verified certificate), method, path without the query string, client address, outcome and reason.
   A request is forwarded only once its entry is queued. Entries are written every 2s; if they have
@@ -53,7 +54,7 @@ record only.
 marked deleted or not locked. Failures to queue an entry are counted in
 `amphora_controller_audit_record_failures_total` and `amphora_proxy_audit_record_failures_total`.
 
-`amphora-audit report` (same `-dir` or `-s3-*` flags and `-public-key` as `verify`) verifies the
+`amphora-audit report` (same `-dir`, `-s3-*` or `-azure-*` flags and `-public-key` as `verify`) verifies the
 record and then reports what it shows, for everything or one `-namespace` or `-deployment`, over an
 optional `-since`/`-until` period: whether the record verified (chain by chain), every decision
 about each deployment in time order (versions promoted, with the checks they passed and the model
@@ -150,4 +151,32 @@ amphora-audit report -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-k
 # what ran in that quarter, as a CycloneDX ML-BOM
 amphora-audit inventory -s3-bucket <bucket> -s3-endpoint s3.amazonaws.com -public-key audit.pub \
   -since 2026-01-01 -until 2026-04-01 -o q1-inventory.cdx.json
+```
+
+### Azure Blob Storage instead of S3
+
+Create a storage account with blob versioning, and in it a container with version-level immutability (it cannot be
+added to an account with a hierarchical namespace):
+
+```bash
+az storage account create -g <group> -n <account> --kind StorageV2 --min-tls-version TLS1_2 \
+  --allow-blob-public-access false --allow-shared-key-access false
+az storage account blob-service-properties update -g <group> -n <account> --enable-versioning true
+az storage container-rm create -g <group> --storage-account <account> -n <container> --enable-vlw true
+```
+
+In the patches above, replace the bucket flag with
+`--audit-azure-container-url=https://<account>.blob.core.windows.net/<container>` (and `--audit-azure-prefix` if you
+want one), and leave out the credentials Secret when the pods have an Azure identity. Amphora signs in the way Azure's
+SDK does: the `AZURE_*` environment variables, workload identity or managed identity. It takes no account key, and
+refuses a URL with a SAS token.
+
+The built-in role "Storage Blob Data Contributor" is **not** enough, because it may not lock what it writes. The
+manager and the proxy need a custom role with the action `containers/read` and the data actions `blobs/read`,
+`blobs/write`, `blobs/add/action` and `blobs/immutableStorage/runAsSuperUser/action`
+(`Microsoft.Storage/storageAccounts/blobServices/containers` and below). Despite its name the last one cannot remove
+or shorten a locked policy. A verifier needs "Storage Blob Data Reader" only:
+
+```bash
+amphora-audit verify -azure-container-url https://<account>.blob.core.windows.net/<container> -public-key audit.pub
 ```

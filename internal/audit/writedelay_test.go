@@ -81,12 +81,17 @@ func TestObjectLockWriteDelay(t *testing.T) {
 			t.Fatalf("%s: %v", envAuditBenchDuration, err)
 		}
 	}
-	f := newS3Fixture(t, true)
+	var store Store
+	if os.Getenv(envAzureURL) != "" {
+		store = newAzureFixture(t).store()
+	} else {
+		store = newS3Fixture(t, true).store()
+	}
 	log := &delayLog{delays: map[string][]time.Duration{}}
 	priv, _ := newKey(t)
 
 	newRecorder := func(chain string) *Recorder {
-		r, err := NewRecorder(Config{Chain: chain, Key: priv, Store: f.store(), OnWritten: log.onWritten})
+		r, err := NewRecorder(Config{Chain: chain, Key: priv, Store: store, OnWritten: log.onWritten})
 		if err != nil {
 			t.Fatal(err)
 		}
