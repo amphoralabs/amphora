@@ -23,7 +23,14 @@ REGION="${AMPHORA_GPU_REGION:-gpu-test-1}"
 MIG="${AMPHORA_GPU_MIG:-false}"
 MIG_PROFILE="${AMPHORA_GPU_MIG_PROFILE:-1g.10gb}"
 NS_B="${AMPHORA_GPU_NAMESPACE_B:-team-b}"
-KIND_MIG_SLICES=7 # what an 80 GB A100 or H100 offers with 1g.10gb
+KIND_MIG_SLICES=7 # per GPU: what an 80 GB A100 or H100 offers with 1g.10gb
+# How many times each GPU is offered as nvidia.com/gpu (time-slicing). 1: each model gets a
+# GPU of its own, which needs a machine with several GPUs. Not used in MIG mode.
+GPU_SHARES="${AMPHORA_GPU_SHARES:-4}"
+# kind mode only: the GPUs each node stands in for. From 2 on, the nodes also advertise
+# nvidia.com/gpu, which the kubelet counts, and checks c21-c25 run. In gpu mode the
+# machine's own GPUs are counted.
+KIND_GPUS="${AMPHORA_GPU_KIND_GPUS:-1}"
 # 2: a second GPU node joins (gpu mode: the k3s agent at AMPHORA_GPU_AGENT, a private
 # address the first machine reaches over SSH with ~/.ssh/amphora-node; kind mode: a
 # worker node), and checks c16-c18 run; with MIG, c19 and c20 too.
@@ -55,6 +62,28 @@ gpu_allocatable() {
   local r; r="$(gpu_resource)"
   kubectl get node "${1:-$(node_name)}" -o jsonpath="{.status.allocatable.${r//./\\.}}"
 }
+
+# gpu_count [node]: its GPUs, from the label NVIDIA's feature discovery sets (Amphora reads the same one).
+gpu_count() {
+  local n; n="$(kubectl get node "${1:-$(node_name)}" -o jsonpath='{.metadata.labels.nvidia\.com/gpu\.count}')"
+  echo "${n:-1}"
+}
+# whole_gpus: each nvidia.com/gpu is a GPU of its own, not a time-sliced share.
+whole_gpus() { ! mig_mode && [ "$(gpu_allocatable)" = "$(gpu_count)" ]; }
+
+# kind_gpus <node>: labels a kind node as NVIDIA's discovery would and, without MIG, has it
+# advertise its GPUs or their shares.
+kind_gpus() {
+  [ "$KIND_GPUS" -ge 2 ] || return 0
+  kubectl label node "$1" --overwrite "nvidia.com/gpu.count=$KIND_GPUS" >/dev/null
+  if mig_mode; then return; fi
+  kubectl patch node "$1" --subresource=status --type=merge -p \
+    "{\"status\": {\"capacity\": {\"nvidia.com/gpu\": \"$((KIND_GPUS * GPU_SHARES))\"}}}" >/dev/null
+  wait_for 60 gpu_shares_offered "$1"
+}
+
+# gpu_shares_offered <node>: every GPU is offered GPU_SHARES times.
+gpu_shares_offered() { [ "$(gpu_allocatable "$1")" = $(($(gpu_count "$1") * GPU_SHARES)) ]; }
 
 image() { # image <component>: the Amphora image reference for this mode
   if gpu_mode && [ -n "$TAG" ]; then
@@ -104,7 +133,7 @@ mig_node() {
     kubectl label node "$1" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" >/dev/null
   else
     kubectl patch node "$1" --subresource=status --type=merge -p \
-      "{\"status\": {\"capacity\": {\"$(gpu_resource)\": \"$KIND_MIG_SLICES\"}}}" >/dev/null
+      "{\"status\": {\"capacity\": {\"$(gpu_resource)\": \"$((KIND_MIG_SLICES * KIND_GPUS))\"}}}" >/dev/null
   fi
   wait_for 300 mig_slices_ready "$1" && return
   gpu_mode || return 1

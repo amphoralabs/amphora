@@ -4,6 +4,7 @@
 #
 #   test/gpu/azure.sh up        checks, then creates the VM; with AMPHORA_GPU_MIG=true also turns MIG on
 #   test/gpu/azure.sh run       bootstrap.sh, run.sh and collect.sh on it; evidence copied back
+#   test/gpu/azure.sh again [check...]  once more on the same VM, with other AMPHORA_GPU_* settings
 #   test/gpu/azure.sh ssh [cmd] a shell on it, or runs cmd there
 #   test/gpu/azure.sh down      deletes the resource group, and with it everything created
 #   test/gpu/azure.sh status    what still exists
@@ -15,6 +16,7 @@
 # the disk remains until `down`. A shutdown from inside an Azure VM does not
 # stop billing, so nothing relies on one.
 #
+# AMPHORA_AZURE_VM_SIZE=Standard_NC48ads_A100_v4 is one VM with two GPUs.
 # With AMPHORA_GPU_NODES=2 it rents two VMs in one network; the second joins the
 # first's cluster as a k3s agent.
 set -euo pipefail
@@ -97,22 +99,22 @@ preflight() {
   fi
 }
 
-# Installs the driver and turns MIG mode on, restarting the VM when needed.
+# Installs the driver and, with MIG, turns MIG mode on, restarting the VM when needed.
 mig_host() { # mig_host <vm>
   local vm="$1" ip i step
   ip="$(public_ip "$vm")"
   scp -q "${SSH_OPTS[@]}" "$GPU_DIR/mig-host.sh" "$ADMIN@$ip:"
   for i in 1 2 3; do
     # shellcheck disable=SC2029 # the driver name is meant to expand here
-    step="$(ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" "AMPHORA_NVIDIA_DRIVER=${AMPHORA_NVIDIA_DRIVER:-} bash mig-host.sh" | tail -1)" ||
-      die "MIG cannot be enabled on this VM (see above); remove it: test/gpu/azure.sh down"
+    step="$(ssh "${SSH_OPTS[@]}" "$ADMIN@$ip" "AMPHORA_GPU_MIG=$MIG AMPHORA_NVIDIA_DRIVER=${AMPHORA_NVIDIA_DRIVER:-} bash mig-host.sh" | tail -1)" ||
+      die "$vm could not be prepared (see above); remove it: test/gpu/azure.sh down"
     case "$step" in
-      ready) log "MIG mode is on ($vm)"; return ;;
+      ready) log "driver ready, MIG: $MIG ($vm)"; return ;;
       reboot) log "restarting $vm ($i)"; az vm restart -g "$GROUP" -n "$vm" -o none; wait_ssh "$vm" ;;
       *) die "unexpected answer from mig-host.sh: $step" ;;
     esac
   done
-  die "MIG mode is still not on after 3 restarts (test/gpu/azure.sh down)"
+  die "$vm is still not ready after 3 restarts (test/gpu/azure.sh down)"
 }
 
 up() {
@@ -139,7 +141,7 @@ up() {
   local vms=("$VM"); if [ "$NODES" -ge 2 ]; then vms+=("$VM2"); fi
   for vm in "${vms[@]}"; do
     wait_ssh "$vm"
-    if [ "$MIG" = true ]; then mig_host "$vm"; fi
+    mig_host "$vm"
   done
   log "ready: $ADMIN@$(public_ip). Next: test/gpu/azure.sh run; afterwards: test/gpu/azure.sh down"
 }
@@ -165,7 +167,7 @@ create_vm() {
 
 # --- run -----------------------------------------------------------------------
 
-run() {
+run() { # run [check...]
   local ip; ip="$(public_ip)" || true
   [ -n "$ip" ] || die "no VM (test/gpu/azure.sh up)"
   if ! remote test -f suite.log; then
@@ -180,10 +182,12 @@ run() {
     fi
     log "starting the suite on $ip at $ref"
     # Detached, so a dropped SSH connection does not stop it; `run` again only
-    # reattaches. With MIG, mig-host.sh installed the driver on the host.
-    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=$MIG AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION $multi \
+    # reattaches. mig-host.sh installed the driver on the host.
+    remote "nohup env AMPHORA_DRIVER_PREINSTALLED=true AMPHORA_GPU_MIG=$MIG AMPHORA_GPU_REGION=$REGION $multi \
+      AMPHORA_GPU_FAST_DISK=${AMPHORA_GPU_FAST_DISK:-/dev/nvme0n1} \
       ${AMPHORA_GPU_MIG_PROFILE:+AMPHORA_GPU_MIG_PROFILE=$AMPHORA_GPU_MIG_PROFILE} \
-      ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh >suite.log 2>&1 </dev/null &"
+      ${AMPHORA_GPU_SHARES:+AMPHORA_GPU_SHARES=$AMPHORA_GPU_SHARES} \
+      ${AMPHORA_TAG:+AMPHORA_TAG=$AMPHORA_TAG} bash remote.sh $* >suite.log 2>&1 </dev/null &"
   else
     log "the suite was already started; following it"
   fi
@@ -195,6 +199,17 @@ run() {
   log "evidence in $STATE/evidence; the VM is still running: test/gpu/azure.sh down"
   local rc; rc="$(remote cat suite.done)"
   [ "$rc" = 0 ] || die "the suite failed (exit $rc)"
+}
+
+# The finished suite's log is kept under another name; MIG can be turned on, not off.
+again() { # again [check...]
+  remote test -f suite.done || die "no finished suite on the VM (test/gpu/azure.sh run)"
+  if [ "$MIG" = true ]; then
+    mig_host "$VM"
+    if [ "$NODES" -ge 2 ]; then mig_host "$VM2"; fi
+  fi
+  remote "mv suite.log suite-$(date -u +%Y%m%dT%H%M%SZ).log && rm suite.done"
+  run "$@"
 }
 
 # A key of the test's own, made here, with which the first VM reaches the second
@@ -231,9 +246,10 @@ status() {
 
 case "${1:-}" in
   up) up ;;
-  run) run ;;
+  run) run "${@:2}" ;;
+  again) again "${@:2}" ;;
   ssh) remote "${@:2}" ;;
   down) down ;;
   status) status ;;
-  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

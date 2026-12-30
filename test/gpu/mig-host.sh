@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Runs on a fresh Ubuntu VM with one MIG-capable GPU (A100, H100, RTX PRO 6000) before
+# Runs on a fresh Ubuntu VM with one or more MIG-capable GPUs (A100, H100, RTX PRO 6000) before
 # bootstrap.sh: installs the NVIDIA server driver from Ubuntu's archive if there
-# is none, then turns MIG mode on. Its last line is "reboot" when the VM must
-# restart before running this again, or "ready" when MIG mode is on. Exits
+# is none, then turns MIG mode on, on every GPU (AMPHORA_GPU_MIG=false: only the driver). Its last line is "reboot" when the VM must
+# restart before running this again, or "ready" when all is done. Exits
 # non-zero when MIG cannot be enabled on this machine.
 #
 # Enabling MIG mode resets the GPU, which a cloud VM can only do by restarting,
 # so this happens here, before the cluster exists, and not in the GPU Operator.
 set -euo pipefail
 
+MIG="${AMPHORA_GPU_MIG:-true}"
 DRIVER="${AMPHORA_NVIDIA_DRIVER:-}" # e.g. nvidia:580-server; empty: ubuntu-drivers' choice
 MIN_DRIVER=580                      # vLLM v0.34.0 is built on CUDA 13.0
 
@@ -35,9 +36,12 @@ version="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -1
 [ "${version%%.*}" -ge "$MIN_DRIVER" ] || { echo "driver $version is older than $MIN_DRIVER" >&2; exit 1; }
 nvidia-smi -L >&2
 
-mig() { nvidia-smi --query-gpu="mig.mode.$1" --format=csv,noheader | head -1 | tr -d ' '; }
+if [ "$MIG" != true ]; then echo ready; exit 0; fi
+
+# mig <current|pending>: the MIG mode of the GPUs; Enabled only when it is on for all of them
+mig() { nvidia-smi --query-gpu="mig.mode.$1" --format=csv,noheader | tr -d ' ' | sort -u | paste -sd ,; }
 if [ "$(mig current)" = Enabled ]; then echo ready; exit 0; fi
-sudo nvidia-smi -i 0 -mig 1 >&2 || { echo "nvidia-smi -mig 1 failed: MIG cannot be enabled here" >&2; exit 1; }
+sudo nvidia-smi -mig 1 >&2 || true # what counts is the state it leaves
 if [ "$(mig current)" = Enabled ]; then echo ready; elif [ "$(mig pending)" = Enabled ]; then echo reboot; else
   echo "MIG mode is neither on nor pending after nvidia-smi -mig 1" >&2; exit 1
 fi
