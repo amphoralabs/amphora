@@ -94,8 +94,10 @@ EOF
   # mig-host.sh does that before this runs, the reboot here is a fallback. No
   # default layout: the MIG manager's own (all-disabled) would turn MIG off again,
   # with a reboot, on a node that mig_node has not labelled yet.
-  local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
+  local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any --wait)
   if mig_mode; then
+    # No --wait: with MIG mode on and no slices yet, the device plugin finds no
+    # device and never gets Ready. mig_node creates the slices below.
     sharing=(--set mig.strategy=mixed --set migManager.config.default= --set 'migManager.env[0].name=WITH_REBOOT'
       --set-string 'migManager.env[0].value=true')
   fi
@@ -105,9 +107,10 @@ EOF
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
     --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" "${sharing[@]}" \
     --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
-    --wait --timeout 20m
+    --timeout 20m
   local node
   if mig_mode; then
+    wait_for 900 mig_managers_ready || die "the GPU Operator's MIG manager is not Ready on every GPU node"
     for node in $(gpu_nodes); do mig_node "$node" || die "$node does not offer at least two $(gpu_resource) slices"; done
   else
     for node in $(gpu_nodes); do gpu_shares_ready "$node" || die "$node does not offer $GPU_SHARES nvidia.com/gpu shares"; done
@@ -118,6 +121,13 @@ EOF
     build_images "sudo k3s ctr -n k8s.io images import -"
     if multinode; then build_images "agent_ssh sudo k3s ctr -n k8s.io images import -"; fi
   fi
+}
+
+# Before the MIG manager runs, setting up the container toolkit restarts k3s,
+# which can break off a layout change that has already begun.
+mig_managers_ready() {
+  [ "$(kubectl get daemonset -n gpu-operator nvidia-mig-manager -o jsonpath='{.status.numberReady}')" = \
+    "$(gpu_nodes | wc -w)" ]
 }
 
 gpu_shares_ready() { # gpu_shares_ready <node>
