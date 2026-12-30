@@ -39,11 +39,13 @@ func TestNodeSpecGPUs(t *testing.T) {
 		shared  bool
 		invalid bool
 	}{
-		"no count means one":                   {devices: "1", gpus: 1},
-		"one GPU, time-sliced":                 {devices: "4", gpus: 1, shared: true},
-		"NVIDIA's label":                       {labels: map[string]string{gpuCountDiscoveryLabel: "2"}, devices: "2", gpus: 2},
-		"two GPUs, time-sliced":                {labels: map[string]string{gpuCountDiscoveryLabel: "2"}, devices: "8", gpus: 2, shared: true},
-		"Amphora's label wins over NVIDIA's":   {labels: map[string]string{NodeGPUCountLabel: "4", gpuCountDiscoveryLabel: "2"}, devices: "4", gpus: 4},
+		"no count means one":                 {devices: "1", gpus: 1},
+		"one GPU, time-sliced":               {devices: "4", gpus: 1, shared: true},
+		"NVIDIA's label":                     {labels: map[string]string{gpuCountDiscoveryLabel: "2"}, devices: "2", gpus: 2},
+		"two GPUs, time-sliced":              {labels: map[string]string{gpuCountDiscoveryLabel: "2"}, devices: "8", gpus: 2, shared: true},
+		"Amphora's label wins over NVIDIA's": {labels: map[string]string{NodeGPUCountLabel: "4", gpuCountDiscoveryLabel: "2"}, devices: "4", gpus: 4},
+		"NVIDIA's label counts slices": {labels: map[string]string{gpuCountDiscoveryLabel: "7", migStrategyLabel: "single"},
+			devices: "7", gpus: 1, shared: true},
 		"zero GPUs is refused":                 {labels: map[string]string{NodeGPUCountLabel: "0"}, devices: "1", invalid: true},
 		"a count that is no number is refused": {labels: map[string]string{NodeGPUCountLabel: "two"}, devices: "1", invalid: true},
 		"an absurd count is refused":           {labels: map[string]string{NodeGPUCountLabel: "1000000000"}, devices: "1", invalid: true},

@@ -46,6 +46,9 @@ const (
 	// gpuCountDiscoveryLabel is set by NVIDIA's GPU feature discovery, which the
 	// GPU Operator installs.
 	gpuCountDiscoveryLabel = "nvidia.com/gpu.count"
+	// migStrategyLabel is set by the same discovery. With the strategy "single"
+	// gpuCountDiscoveryLabel counts MIG slices instead of GPUs.
+	migStrategyLabel = "nvidia.com/mig.strategy"
 	// NodeMIGCapableLabel declares whether the node's GPU supports MIG
 	// (Hopper/Blackwell), required for RegulatedMultiTenant placements.
 	// Defaults to false if absent.
@@ -151,7 +154,7 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 func gpuCount(labels map[string]string) (int, error) {
 	for _, label := range []string{NodeGPUCountLabel, gpuCountDiscoveryLabel} {
 		value, ok := labels[label]
-		if !ok {
+		if !ok || (label == gpuCountDiscoveryLabel && labels[migStrategyLabel] == "single") {
 			continue
 		}
 		count, err := strconv.Atoi(value)
