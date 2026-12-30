@@ -1,6 +1,6 @@
 # Install
 
-> Beta: not yet independently security-reviewed; try it on a non-critical cluster first. This is the path `make test-deploy` exercises on a
+> Beta: try it on a non-critical cluster first ([known limitations](limitations.md)). This is the path `make test-deploy` exercises on a
 > single-node kind cluster with a stub model, and that `test/gpu/` installs on a k3s cluster with vLLM:
 > one node with one NVIDIA L4 (time-sliced), one NVIDIA RTX PRO 6000 (MIG) or one NVIDIA A100 (MIG), or two
 > nodes with one L4 or one A100 (MIG) each. It has not been run on larger clusters.

@@ -4,7 +4,7 @@ Install Amphora on a test cluster with one NVIDIA GPU, put a small vLLM model be
 request. This uses the defaults: no signing keys, no audit bucket, no client certificates. That is fine
 for a test and not for production; [the install guide](install.md) adds each of them.
 
-> Beta: not yet independently security-reviewed. Use a cluster you can throw away. To try it on a laptop
+> Beta ([known limitations](limitations.md)). Use a cluster you can throw away. To try it on a laptop
 > with no GPU instead: [try it locally](try-it-locally.md).
 
 **You need:** a Kubernetes 1.34 or newer cluster you can admin, with a node that has an NVIDIA GPU and
