@@ -124,12 +124,12 @@ gpu_shares_ready() { # gpu_shares_ready <node>
   wait_for 600 sh -c "kubectl get node $1 -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'"
 }
 
-# Amphora's labels on every GPU node: its GPU memory (both machines are the
+# Amphora's labels on every GPU node: the memory of its GPUs together (both machines are the
 # same type, so the first one's) and the region. run.sh calls it again after a
 # node it removed has joined again.
 label_gpu_nodes() {
   local mib node
-  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
+  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | awk '{s += $1} END {print s}')"
   for node in $(gpu_nodes); do
     kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
       "topology.kubernetes.io/region=$REGION" >/dev/null

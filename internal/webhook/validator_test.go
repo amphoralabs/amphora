@@ -62,7 +62,7 @@ func TestModelDeploymentValidation(t *testing.T) {
 		{"single tenant minimal is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant}), ""},
 		{"trusted with MIG profile is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "3g.40gb"}), ""},
 		{"trusted with timeslice is admitted", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: gpuTimeSlice}), ""},
-		{"single tenant with timeslice is admitted (always a whole GPU)", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
+		{"single tenant with timeslice is admitted (always a node of its own)", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancySingleTenant, GPUFraction: gpuTimeSlice}), ""},
 		{"regulated with timeslice violates the matrix", regulated(func(s *amphorav1beta1.ModelDeploymentSpec) { s.GPUFraction = gpuTimeSlice }), errMatrix},
 		{"MIG profile too large to size is refused", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "1g.9007199254740993gb"}), errGPUFraction},
 		{"timeslice is case-sensitive", md(amphorav1beta1.ModelDeploymentSpec{Image: testImage, TenancyClass: amphorav1beta1.TenancyTrustedMultiTenant, GPUFraction: "TimeSlice"}), errGPUFraction},

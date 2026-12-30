@@ -266,7 +266,7 @@ spec:
               maxColocatedModels:
                 description: 'MaxColocatedModels caps how many models the Packing Scheduler may place on the
 
-                  same physical GPU alongside this one.'
+                  same node alongside this one.'
                 format: int32
                 minimum: 1
                 type: integer
@@ -994,7 +994,7 @@ spec:
               maxColocatedModels:
                 description: 'MaxColocatedModels caps how many models the Packing Scheduler may place on the
 
-                  same physical GPU alongside this one.'
+                  same node alongside this one.'
                 format: int32
                 minimum: 1
                 type: integer
@@ -1545,7 +1545,7 @@ spec:
               when it places a matching deployment on that node.'
             properties:
               gpuSlice:
-                description: "GPUSlice declares the packing mode this pool's pods reserve: \"full\"\nfor a dedicated whole GPU, \"timeslice\" for a logical time-sliced share\n(no guaranteed VRAM/fault isolation), or a MIG profile (e.g.\n\"1g.10gb\", same naming convention as ModelDeployment.Spec.GPUFraction)\nfor a hardware-isolated slice. Validated against the isolation\nmatrix for the declared tenancyClass \u2014 e.g. RegulatedMultiTenant\nrequires a MIG profile; \"full\"/\"timeslice\" are rejected."
+                description: "GPUSlice declares the packing mode this pool's pods reserve: \"full\"\nfor SingleTenant (no other model that Amphora places shares the node),\n\"timeslice\" for a logical time-sliced share\n(no guaranteed VRAM/fault isolation), or a MIG profile (e.g.\n\"1g.10gb\", same naming convention as ModelDeployment.Spec.GPUFraction)\nfor a hardware-isolated slice. Validated against the isolation\nmatrix for the declared tenancyClass \u2014 e.g. RegulatedMultiTenant\nrequires a MIG profile; \"full\"/\"timeslice\" are rejected."
                 minLength: 1
                 type: string
               nodeName:
@@ -1819,7 +1819,7 @@ spec:
               when it places a matching deployment on that node.'
             properties:
               gpuSlice:
-                description: "GPUSlice declares the packing mode this pool's pods reserve: \"full\"\nfor a dedicated whole GPU, \"timeslice\" for a logical time-sliced share\n(no guaranteed VRAM/fault isolation), or a MIG profile (e.g.\n\"1g.10gb\", same naming convention as ModelDeployment.Spec.GPUFraction)\nfor a hardware-isolated slice. Validated against the isolation\nmatrix for the declared tenancyClass \u2014 e.g. RegulatedMultiTenant\nrequires a MIG profile; \"full\"/\"timeslice\" are rejected."
+                description: "GPUSlice declares the packing mode this pool's pods reserve: \"full\"\nfor SingleTenant (no other model that Amphora places shares the node),\n\"timeslice\" for a logical time-sliced share\n(no guaranteed VRAM/fault isolation), or a MIG profile (e.g.\n\"1g.10gb\", same naming convention as ModelDeployment.Spec.GPUFraction)\nfor a hardware-isolated slice. Validated against the isolation\nmatrix for the declared tenancyClass \u2014 e.g. RegulatedMultiTenant\nrequires a MIG profile; \"full\"/\"timeslice\" are rejected."
                 minLength: 1
                 type: string
               nodeName:

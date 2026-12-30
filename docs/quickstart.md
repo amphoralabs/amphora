@@ -31,7 +31,8 @@ NODE=<your GPU node>
 kubectl label node "$NODE" amphora.amphora.sh/gpu-vram-mb=<MiB>
 ```
 
-`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints that number.
+`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints that
+number for each GPU; with several GPUs, use the sum.
 
 ## 3. Prepare a tenant namespace
 
