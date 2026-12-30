@@ -424,10 +424,12 @@ whose model files do not match their signature stays in `Init:Error`, and
 
 ## When a machine stops
 
-**Planned (maintenance, a restart): run `kubectl drain` first.** The proxy on that machine finishes its
+**Planned (maintenance, a restart): run
+`kubectl drain <node> --ignore-daemonsets --delete-emptydir-data` first.** The proxy on that machine finishes its
 requests while new connections go to the other one: in a test in kind, 0 of 3,480 requests failed. A model
 on the machine starts again on another node that fits it and does not answer until it is ready there; if no
-node fits, it waits as `Pending`. Run `kubectl uncordon` afterwards.
+node fits, it waits as `Pending`. Draining also cordons the node: until `kubectl uncordon <node>` it gets no new
+model, release or PausePool pods, while what already runs on a node that is only cordoned keeps running.
 
 **Unplanned (a crash, a lost network):** Kubernetes needs about 50 seconds to notice.
 
@@ -435,7 +437,7 @@ node fits, it waits as `Pending`. Run `kubectl uncordon` afterwards.
   connection that hangs does not recover by itself. Give clients a short connection timeout (for example 2
   seconds) and let them retry. In a test in kind, 20 clients without either were all waiting within 4 seconds;
   20 that did both had 4 failures in 1,147 requests.
-- *A model ran there.* Requests to it fail with 502, within 25 seconds in the test below. Once Kubernetes
+- *A model ran there.* Requests to it fail with 502, within 25 seconds in a test in kind. Once Kubernetes
   has noticed, new requests wait for the model for the proxy's `-deferral-timeout` and then get 503. Kubernetes gives
   the pod up after five more minutes, and the model then starts on another node that fits it: in a test in
   kind it answered again after 6 minutes, with a stand-in model that starts in seconds. To move it sooner,
