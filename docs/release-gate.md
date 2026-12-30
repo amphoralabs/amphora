@@ -10,6 +10,8 @@ Before a version takes traffic, its pod must be Ready and pass a health probe wi
 `servedModelName` if the server registers the model under a name other than the deployment's).
 Prompts are sent as they are, without the model's chat template, so the gate does not test the template
 ([limits](limitations.md)).
+The health probe's default limit is 150 ms, enough for vLLM. SGLang generates a token for each health request and
+takes about a second: set `timeoutMillis` higher for it, for example `5000`.
 The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
 `{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
 `match` (answers are whitespace-trimmed first):
