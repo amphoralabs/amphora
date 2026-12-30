@@ -158,7 +158,7 @@ type PlacementRequest struct {
 	// MIGSlices are the MIG slices the model's pod asks Kubernetes for, by
 	// extended resource name. A node must have that many left, besides the
 	// memory: the kubelet refuses a pod it has no slice for. Empty means the
-	// pod asks for none, and only memory is counted.
+	// pod asks for none.
 	MIGSlices map[string]int64
 	// GPUDevices is how many nvidia.com/gpu the model's pod asks Kubernetes for.
 	GPUDevices int64

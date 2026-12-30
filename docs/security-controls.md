@@ -235,7 +235,7 @@ only use it between tenants that trust each other. With `gpuFraction: timeslice`
 
 The scheduler places each model by best-fit GPU memory, only on a node with a free slice when
 `spec.resources` asks for a MIG one (`nvidia.com/mig-*`). On a node with several GPUs, the
-memory counted for the model (above) must be free on a single one; a model that asks for whole GPUs (for
+memory counted for a model that asks for no MIG slice (above) must be free on a single one; a model that asks for whole GPUs (for
 example `nvidia.com/gpu: 2`) needs that many unused ones. The scheduler enforces the same tenancy rules again at placement time, for the whole node, so a model never lands
 beside a tenant it may not share hardware with. A node with an idle pool pod the model can take (below) is
 chosen before other nodes that fit, under the same rules.

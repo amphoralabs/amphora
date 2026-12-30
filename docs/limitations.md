@@ -22,10 +22,9 @@ What Amphora does not do, or does only partly, today.
   hold, so a model waits as `Pending`, or goes to another node, when a node has none left.
   On a node with one GPU, `nvidia.com/gpu` (the whole GPU or time-sliced shares) is not counted: for
   capacity, only GPU memory is checked. On a node with several it is counted.
-- **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU. Amphora
-  counts 8 GiB of GPU memory for a model whose `gpuFraction` names no MIG profile (otherwise the size of the
-  profile), whatever its real size. It refuses the
-  model when no single GPU of the node has that much left, or when it asks for more whole GPUs than are free. But
+- **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU. MIG
+  slices are counted by name. For a model that asks for none, Amphora counts 8 GiB of GPU memory, whatever its real
+  size (or the size of the MIG profile, if `gpuFraction` names one). It refuses such a model when no single GPU of the node has that much left, or when it asks for more whole GPUs than are free. But
   time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
   a model's memory. For the same reason the tenant sharing rules apply to the whole node: a `SingleTenant` model
   keeps every GPU of its node to itself. The GPUs of a node are taken to be of equal size. This is tested
@@ -67,9 +66,9 @@ What Amphora does not do, or does only partly, today.
   replaces it, requests that it is answering, or that reach it while traffic moves, may fail. A release itself
   always creates a new pod, never one from a PausePool. Deleting a
   deployment whose pod was newly created takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
-  another tenant's model may wait as `Pending`. A model that is allowed to share the node may be placed
-  before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted): the node then
-  rejects its pod, and Amphora retries.
+  another tenant's model may wait as `Pending`. On a node with one GPU, a model that is allowed to share the node may
+  be placed before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted there): the
+  node then rejects its pod, and Amphora retries.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to
