@@ -28,7 +28,7 @@ import (
 type TenancyClass string
 
 const (
-	// TenancySingleTenant dedicates a full physical GPU; any packing mode is allowed.
+	// TenancySingleTenant shares its node with no other model; any packing mode is allowed.
 	TenancySingleTenant TenancyClass = "SingleTenant"
 	// TenancyTrustedMultiTenant allows MIG or time-slicing; co-tenants must share a trust boundary.
 	TenancyTrustedMultiTenant TenancyClass = "TrustedMultiTenant"
