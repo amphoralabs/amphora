@@ -436,12 +436,15 @@ model, release or PausePool pods, while what already runs on a node that is only
 **A restart without draining:** if the machine is back before Kubernetes gives its pods up (see below), the
 models start again on it, but their pods get new addresses. Amphora withdraws a model's old address, runs the
 eval gate again and publishes the new one when it passes, so the model answers again after it has loaded and
-been checked. Until a manager runs again and has seen the restart, the old address stays published. If an update
-was waiting, under way or had failed, the restarted model is still the old version: it is replaced by the
-current spec, which must pass the gate and then takes all traffic at once. Earlier failures still count: after
-three in a row the model is `PromotionPaused` and does not answer until you [approve it](release-gate.md).
-Releases up to v0.1.0-beta.1 could keep the old address when the managers restarted together with the model (a
-cluster of one machine), and the model did not answer until its pod was deleted.
+been checked. Until a manager runs again and has seen the restart, the old address stays published, even if
+another pod has been given it since. Behind an [inference
+gateway](security-controls.md#behind-an-inference-gateway-opt-in), the pod also keeps its serving label until
+then, so the gateway can send it requests before it has been checked again. If an update was waiting, under way
+or had failed, the restarted model is still the old version: it is replaced by the current spec, which must pass
+the gate and then takes all traffic at once. Earlier failures still count: after three in a row the model is
+`PromotionPaused` and does not answer until you [approve it](release-gate.md). Releases up to v0.1.0-beta.1
+could keep the old address when the managers restarted together with the model (a cluster of one machine), even
+if another pod had been given it since, and the model did not answer until its pod was deleted.
 
 **Unplanned (a crash, a lost network):** Kubernetes needs about 50 seconds to notice.
 
