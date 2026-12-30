@@ -58,7 +58,10 @@ On two AWS `g6.xlarge` machines (one NVIDIA L4 each, a k3s server and an agent) 
 
 On one NVIDIA A100 80 GB (Azure `Standard_NC24ads_A100_v4`), MIG mode with seven `1g.10gb` slices, host
 driver 595.112.13 and otherwise the same versions: `c01`-`c15` all PASS in one run (2026-12-29, `main` at
-`0930a08`). `c19` and `c20` have only run in the dry run on kind.
+`0930a08`).
+
+On two of these A100 machines (a k3s server and an agent) with the same versions: `c01`-`c20` PASS (2026-12-30, `main` at
+`af99769`), `c03` after the cluster's datastore was moved to a faster disk.
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
