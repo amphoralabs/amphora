@@ -173,7 +173,8 @@ func (r *ModelDeploymentReconciler) servingOlderGeneration(ctx context.Context,
 	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &pod); err != nil {
 		return false, client.IgnoreNotFound(err)
 	}
-	if !pod.DeletionTimestamp.IsZero() || isTerminal(&pod) || !podReady(&pod) {
+	if !pod.DeletionTimestamp.IsZero() || isTerminal(&pod) || !podReady(&pod) ||
+		!publishedAt(&pod, md.Status.Endpoint) {
 		return false, nil
 	}
 	gen, err := r.servingGeneration(ctx, md, &pod)

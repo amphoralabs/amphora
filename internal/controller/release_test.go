@@ -540,6 +540,15 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(released().Message).To(ContainSubstring(reasonRolloutPodNotReady))
 		})
 
+		It("rolls back when the new version restarts at another address", func() {
+			candidate := startRollout("roll-moved", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
+			movePod(ctx, podKey(candidate), "10.0.0.99")
+			reconcileOnce()
+			Expect(get().Status.Rollout).To(BeNil())
+			Expect(get().Status.Endpoint).To(Equal(servingURL))
+			Expect(released().Message).To(ContainSubstring("another address"))
+		})
+
 		It("refuses to start a rollout it could not measure", func() {
 			serve("roll-unconfigured", 80000)
 			gen := changeSpec(func(md *amphorav1beta1.ModelDeployment) {

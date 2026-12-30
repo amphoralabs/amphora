@@ -433,6 +433,12 @@ on the machine starts again on another node that fits it and does not answer unt
 node fits, it waits as `Pending`. Draining also cordons the node: until `kubectl uncordon <node>` it gets no new
 model, release or PausePool pods, while what already runs on a node that is only cordoned keeps running.
 
+**A restart without draining:** the models come back on the same machine once it is up, but Kubernetes gives
+their pods new addresses. Amphora withdraws a model's old address, runs the eval gate again and publishes the new
+one when it passes, so the model answers again after it has loaded and been checked. Releases up to v0.1.0-beta.1 could
+keep the old address when the managers restarted together with the model (a cluster of one machine), and the model did not
+answer until its pod was deleted.
+
 **Unplanned (a crash, a lost network):** Kubernetes needs about 50 seconds to notice.
 
 - *A proxy ran there.* Until then, about half of the new connections still go to it and get no answer, and a

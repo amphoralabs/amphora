@@ -70,12 +70,16 @@ func (f *fakeCanary) Run(ctx context.Context, base PodTarget, model string, set 
 
 type fakeProber struct {
 	err     error
+	onProbe func()
 	block   bool // wait for the gate deadline, simulating a hung pod
 	lastURL string
 }
 
 func (f *fakeProber) Probe(ctx context.Context, target PodTarget) error {
 	f.lastURL = target.URL
+	if f.onProbe != nil {
+		f.onProbe()
+	}
 	if f.block {
 		<-ctx.Done()
 		return ctx.Err()
@@ -89,6 +93,16 @@ func markPodReady(ctx context.Context, key types.NamespacedName) {
 	pod.Status.PodIP = "10.0.0.7"
 	pod.Status.PodIPs = []corev1.PodIP{{IP: "10.0.0.7"}}
 	pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	Expect(k8sClient.Status().Update(ctx, &pod)).To(Succeed())
+}
+
+// movePod gives a pod another address and leaves it Ready, as after a restart of
+// its machine.
+func movePod(ctx context.Context, key types.NamespacedName, ip string) {
+	var pod corev1.Pod
+	Expect(k8sClient.Get(ctx, key, &pod)).To(Succeed())
+	pod.Status.PodIP = ip
+	pod.Status.PodIPs = []corev1.PodIP{{IP: ip}}
 	Expect(k8sClient.Status().Update(ctx, &pod)).To(Succeed())
 }
 
@@ -221,6 +235,50 @@ var _ = Describe("ModelDeployment eval gate", func() {
 		Expect(md.Status.Phase).To(Equal(PhaseServing))
 		Expect(md.Status.Endpoint).To(Equal("http://10.0.0.7:8000"))
 	})
+
+	It("withdraws the address of a Serving pod that restarted at another one, and publishes the new one only "+
+		"after the gate", func() {
+		warm("eval-moved", 150)
+		markPodReady(ctx, podKey())
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(get().Status.Endpoint).To(Equal("http://10.0.0.7:8000"))
+
+		By("the pod is Ready at a new address: the old one is withdrawn before the gate runs")
+		movePod(ctx, podKey(), "10.0.0.8")
+		during := "not probed"
+		prober.onProbe = func() { during = get().Status.Endpoint }
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(during).To(BeEmpty(), "another pod may have the old address by now")
+		Expect(prober.lastURL).To(Equal("http://10.0.0.8:8000/health"))
+		md := get()
+		Expect(md.Status.Phase).To(Equal(PhaseServing))
+		Expect(md.Status.Endpoint).To(Equal("http://10.0.0.8:8000"))
+		Expect(md.Status.ActivePod).To(Equal(podKey().Name))
+
+		By("a pod that fails the gate at its new address gets no traffic")
+		movePod(ctx, podKey(), "10.0.0.9")
+		prober.onProbe, prober.err = nil, errors.New("unhealthy")
+		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		md = get()
+		Expect(md.Status.Phase).To(Equal(PhaseRolledBack))
+		Expect(md.Status.Endpoint).To(BeEmpty())
+	})
+
+	DescribeTable("compares only the host of a published address",
+		func(endpoint, podIP string, want bool) {
+			Expect(publishedAt(&corev1.Pod{Status: corev1.PodStatus{PodIP: podIP}}, endpoint)).To(Equal(want))
+		},
+		Entry("same", "http://10.0.0.7:8000", "10.0.0.7", true),
+		Entry("other scheme and port", "https://10.0.0.7:8443", "10.0.0.7", true),
+		Entry("other address", "http://10.0.0.70:8000", "10.0.0.7", false),
+		Entry("IPv6", "http://fd00::1:8000", "fd00::1", true),
+		Entry("IPv6 in brackets", "http://[fd00::1]:8000", "fd00::1", true),
+		Entry("other IPv6", "http://fd00::1:2:8000", "fd00::1", false),
+		Entry("nothing published", "", "", false),
+	)
 
 	It("stops routing to a Serving pod that terminates", func() {
 		warm("eval-demote-failed", 150)

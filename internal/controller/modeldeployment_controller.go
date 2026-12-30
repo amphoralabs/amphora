@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -291,7 +292,7 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 	error) {
 	logger := log.FromContext(ctx)
 	if md.Status.Phase == PhaseServing && md.Status.ActivePod == podName {
-		healthy, err := r.servingPodHealthy(ctx, md.Namespace, podName)
+		healthy, moved, err := r.servingPodHealthy(ctx, md)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -308,8 +309,16 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 		// The pod crashed, stopped passing readiness, finished, or is being
 		// deleted. Fall through to the gate: it clears status.endpoint (the
 		// proxy stops routing) and requires a fresh pass before traffic returns.
-		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
+		logger.Info("serving pod is no longer ready at its published address; demoting", "model", model, "pod",
+			podName, "endpoint", md.Status.Endpoint)
 		md.Status.Rollout = nil // nothing is served while the gate runs again
+		if moved {
+			// The pod is ready, so the gate runs now. Withdraw the old address
+			// before it does: another pod may already have it.
+			if res, err := r.recordOutcome(ctx, md, PhaseWarming, string(placement.Mode), nil); err != nil {
+				return res, err
+			}
+		}
 	}
 	if md.Status.Phase != PhaseServing {
 		// Nothing is serving yet: a pod built for an earlier spec is
@@ -322,17 +331,30 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 	return r.runEvalGate(ctx, md, placement)
 }
 
-// servingPodHealthy reports whether a promoted pod may keep receiving
-// traffic: it still exists, is not finished or being deleted, and is Ready.
-func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context, namespace, name string) (bool, error) {
+// servingPodHealthy reports whether md's promoted pod may keep receiving
+// traffic: it still exists, is not finished or being deleted, is Ready, and is
+// at the address that was published. moved is true when only the address is
+// wrong: a machine that restarts keeps its pods, but gives them new addresses.
+func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context,
+	md *amphorav1beta1.ModelDeployment) (healthy, moved bool, err error) {
 	var pod corev1.Pod
-	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &pod); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
+	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &pod); err != nil {
+		return false, false, client.IgnoreNotFound(err)
 	}
-	return pod.DeletionTimestamp.IsZero() && !isTerminal(&pod) && podReady(&pod), nil
+	if !pod.DeletionTimestamp.IsZero() || isTerminal(&pod) || !podReady(&pod) {
+		return false, false, nil
+	}
+	at := publishedAt(&pod, md.Status.Endpoint)
+	return at, !at, nil
+}
+
+// publishedAt reports whether endpoint is an address of pod. Only the host is
+// compared: the scheme and port depend on the manager's settings, and a manager
+// upgrade must not take a running model out of service.
+func publishedAt(pod *corev1.Pod, endpoint string) bool {
+	_, hostPort, _ := strings.Cut(endpoint, "://")
+	host := hostPort[:max(strings.LastIndex(hostPort, ":"), 0)]
+	return host != "" && strings.Trim(host, "[]") == pod.Status.PodIP
 }
 
 // recordOutcome persists phase/effectivePackingMode/observedGeneration onto
