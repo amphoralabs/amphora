@@ -51,8 +51,8 @@ const (
 	// guaranteed VRAM/fault isolation; only permitted for SingleTenant/
 	// TrustedMultiTenant.
 	PackingModeTimeSlice PackingMode = "TimeSlice"
-	// PackingModeDedicated reserves the entire physical GPU; only valid for
-	// SingleTenant, which requires exclusive node ownership.
+	// PackingModeDedicated keeps the whole node, every GPU of it, from other
+	// models; only valid for SingleTenant.
 	PackingModeDedicated PackingMode = "Dedicated"
 
 	metricsNamespace = "amphora"
@@ -525,16 +525,13 @@ func validateRequest(req PlacementRequest) error {
 
 // resolveMode maps a PlacementRequest to a concrete PackingMode, enforcing
 // the tenancy matrix: RegulatedMultiTenant is MIG-only; SingleTenant is always Dedicated
-// (full-GPU exclusivity, packing mode is moot); TrustedMultiTenant may use
+// (its whole node, so the packing mode is moot); TrustedMultiTenant may use
 // either MIG or TimeSlice.
 func resolveMode(req PlacementRequest) (PackingMode, error) {
 	switch req.TenancyClass {
 	case amphorav1beta1.TenancySingleTenant:
-		// SingleTenant may request MIG/time-slice per the matrix's "Either,
-		// or no packing" column, but this PoC's single-node scheduler always
-		// grants full exclusivity for SingleTenant rather than modeling
-		// intra-tenant sub-slicing, which the matrix's isolation guarantee
-		// ("full physical GPU, no sharing") doesn't require anyway.
+		// SingleTenant may ask for any packing mode, but always gets its node
+		// to itself: sharing within one tenant is not modeled.
 		return PackingModeDedicated, nil
 
 	case amphorav1beta1.TenancyRegulatedMultiTenant:

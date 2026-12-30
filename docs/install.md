@@ -17,10 +17,11 @@ test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
   where MIG is available). The number of slices needs no label: the scheduler reads how many
   `nvidia.com/mig-*` resources the node offers. On a node with several GPUs the memory is that of all of them
-  together, and their number is read from `nvidia.com/gpu.count`, which the NVIDIA GPU Operator sets, or
-  from `amphora.amphora.sh/gpu-count=<number>`, which wins. With neither, a node counts as having one GPU. With the MIG
-  strategy `single` only Amphora's label is read, because NVIDIA's then counts slices. Add the standard `topology.kubernetes.io/region` label if you use
-  `allowedRegions`: nodes without it never match a region-constrained deployment.
+  together, and their number is read from `nvidia.com/gpu.count`, which the NVIDIA GPU Operator sets, or from
+  `amphora.amphora.sh/gpu-count=<number>`, which wins. With neither, a node counts as having one GPU. Where
+  MIG is on with the MIG strategy `single`, only Amphora's label is read, because NVIDIA's then counts slices.
+  Add the standard `topology.kubernetes.io/region` label if you use `allowedRegions`: nodes without it never
+  match a region-constrained deployment.
 - A `RuntimeClass` named `nvidia` (for example from the NVIDIA GPU Operator). Pods the controller
   creates request it.
 - Optional but recommended: a CNI that enforces `NetworkPolicy`.
