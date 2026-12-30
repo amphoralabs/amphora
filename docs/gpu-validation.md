@@ -301,5 +301,5 @@ The run led to these fixes:
 ## Rerunning it
 
 See [test/gpu/README.md](../test/gpu/README.md): `bootstrap.sh`, `run.sh` and `collect.sh` on any
-Ubuntu machine with one NVIDIA GPU, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
+Ubuntu machine with one or more NVIDIA GPUs, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
 same evidence this page is based on (results, timings, versions, logs, `nvidia-smi`, the audit report).
