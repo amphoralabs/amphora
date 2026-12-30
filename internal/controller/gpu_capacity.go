@@ -39,6 +39,13 @@ const (
 	// fleet would populate node capacity via a device-plugin/node-feature-
 	// discovery integration, which doesn't exist yet.
 	NodeVRAMLabel = "amphora.amphora.sh/gpu-vram-mb"
+	// NodeGPUCountLabel declares how many GPUs of equal size the memory in
+	// NodeVRAMLabel is spread over. Without it the count comes from
+	// gpuCountDiscoveryLabel, and without that it is one.
+	NodeGPUCountLabel = "amphora.amphora.sh/gpu-count"
+	// gpuCountDiscoveryLabel is set by NVIDIA's GPU feature discovery, which the
+	// GPU Operator installs.
+	gpuCountDiscoveryLabel = "nvidia.com/gpu.count"
 	// NodeMIGCapableLabel declares whether the node's GPU supports MIG
 	// (Hopper/Blackwell), required for RegulatedMultiTenant placements.
 	// Defaults to false if absent.
@@ -97,6 +104,10 @@ func (r *ModelDeploymentReconciler) syncSchedulerNodes(ctx context.Context) erro
 			continue
 		}
 		for name, count := range held[n.Name] {
+			if name == nvidiaGPU {
+				spec.GPUDevices -= count
+				continue
+			}
 			spec.MIGSlices[name] -= count
 		}
 		spec.Occupants = occupants[n.Name]
@@ -119,13 +130,50 @@ func nodeSpecFromLabels(n corev1.Node) (scheduler.NodeSpec, error) {
 	if err != nil || vramMB <= 0 {
 		return scheduler.NodeSpec{}, fmt.Errorf("node %s: invalid %s label %q", n.Name, NodeVRAMLabel, vramStr)
 	}
+	gpus, err := gpuCount(n.Labels)
+	if err != nil {
+		return scheduler.NodeSpec{}, fmt.Errorf("node %s: %w", n.Name, err)
+	}
 	return scheduler.NodeSpec{
 		ID:          n.Name,
 		TotalVRAMMB: vramMB,
-		MIGCapable:  n.Labels[NodeMIGCapableLabel] == nodeMIGCapableTrue,
-		Region:      n.Labels[RegionLabel],
-		MIGSlices:   migSlices(n.Status.Allocatable),
+		GPUs:        gpus,
+		GPUDevices:  gpuDevices(n.Status.Allocatable),
+		// With time-slicing the device plugin offers each GPU several times.
+		GPUsShared: gpuDevices(n.Status.Capacity) > int64(gpus),
+		MIGCapable: n.Labels[NodeMIGCapableLabel] == nodeMIGCapableTrue,
+		Region:     n.Labels[RegionLabel],
+		MIGSlices:  migSlices(n.Status.Allocatable),
 	}, nil
+}
+
+// gpuCount is how many GPUs a node's labels declare: one unless they say more.
+func gpuCount(labels map[string]string) (int, error) {
+	for _, label := range []string{NodeGPUCountLabel, gpuCountDiscoveryLabel} {
+		value, ok := labels[label]
+		if !ok {
+			continue
+		}
+		count, err := strconv.Atoi(value)
+		if err != nil || count < 1 || count > maxGPUsPerNode {
+			return 0, fmt.Errorf("invalid %s label %q", label, value)
+		}
+		return count, nil
+	}
+	return 1, nil
+}
+
+// maxGPUsPerNode bounds the count a label can declare, far above any machine.
+const maxGPUsPerNode = 1024
+
+// nvidiaGPU is the extended resource the NVIDIA device plugin offers GPUs, or
+// time-sliced shares of them, as.
+const nvidiaGPU = "nvidia.com/gpu"
+
+// gpuDevices returns how many nvidia.com/gpu are in list.
+func gpuDevices(list corev1.ResourceList) int64 {
+	quantity := list[nvidiaGPU]
+	return quantity.Value()
 }
 
 // migResourcePrefix starts the extended resources the NVIDIA device plugin
@@ -143,7 +191,7 @@ func migSlices(list corev1.ResourceList) map[string]int64 {
 	return out
 }
 
-// podsOnNodes reads what is on each node. held counts the MIG slices held by
+// podsOnNodes reads what is on each node. held counts the MIG slices and nvidia.com/gpu held by
 // pods that are not a placement in the scheduler: idle PausePool pods, pods
 // Amphora did not create, and deployments' pods that are still shutting down.
 // occupants are the deployments with a pod there, shutting down or not.
@@ -182,6 +230,7 @@ func (r *ModelDeploymentReconciler) podsOnNodes(ctx context.Context, nodes []cor
 			for name, count := range migSlices(c.Resources.Limits) {
 				onNode[name] += count
 			}
+			onNode[nvidiaGPU] += gpuDevices(c.Resources.Limits)
 		}
 	}
 	return held, occupants, nil

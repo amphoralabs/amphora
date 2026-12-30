@@ -234,9 +234,11 @@ only use it between tenants that trust each other. With `gpuFraction: timeslice`
 `spec.resources` (for example `nvidia.com/gpu: 1` with the GPU Operator's time-slicing).
 
 The scheduler places each model by best-fit GPU memory, only on a node with a free slice when
-`spec.resources` asks for a MIG one (`nvidia.com/mig-*`), and enforces the same tenancy rules again at
-placement time, so a model never lands beside a tenant it may not share hardware with. A node with an
-idle pool pod the model can take (below) is chosen before other nodes that fit, under the same rules.
+`spec.resources` asks for a MIG one (`nvidia.com/mig-*`). On a node with several GPUs the model
+must fit on one of them, or find as many unused ones as it asks for (for example `nvidia.com/gpu: 2`). The
+scheduler enforces the same tenancy rules again at placement time, for the whole node, so a model never lands
+beside a tenant it may not share hardware with. A node with an idle pool pod the model can take (below) is
+chosen before other nodes that fit, under the same rules.
 
 For faster starts, a `PausePool` keeps a fixed number of idle, node-pre-bound pods warm per
 node/tenancy/slice. A scheduled deployment **hijacks** an idle pod in place (image swap plus a

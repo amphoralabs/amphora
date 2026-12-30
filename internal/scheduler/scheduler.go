@@ -99,8 +99,18 @@ var (
 type NodeSpec struct {
 	// ID uniquely identifies the node (e.g. Kubernetes node name).
 	ID string
-	// TotalVRAMMB is the GPU's total VRAM capacity in MiB.
+	// TotalVRAMMB is the VRAM capacity of all the node's GPUs together, in MiB.
 	TotalVRAMMB int64
+	// GPUs is how many GPUs the node has, taken to be of equal size. Zero means
+	// one. With more than one, a model must fit on a single GPU, or take whole
+	// ones (see gpus.go).
+	GPUs int
+	// GPUDevices is how many nvidia.com/gpu the node has for placements: what it
+	// offers minus what pods that are not placements hold. GPUsShared means each
+	// of them is a time-sliced share, not a whole GPU. Both count only on a node
+	// with more than one GPU.
+	GPUDevices int64
+	GPUsShared bool
 	// MIGCapable indicates the GPU supports MIG (Hopper/Blackwell). Required
 	// for any RegulatedMultiTenant placement.
 	MIGCapable bool
@@ -150,6 +160,8 @@ type PlacementRequest struct {
 	// memory: the kubelet refuses a pod it has no slice for. Empty means the
 	// pod asks for none, and only memory is counted.
 	MIGSlices map[string]int64
+	// GPUDevices is how many nvidia.com/gpu the model's pod asks Kubernetes for.
+	GPUDevices int64
 	// PreferredNodes are chosen before any other node that fits, for
 	// example the nodes with an idle pause-pool pod this model could take
 	// instead of cold-creating one. Every placement rule still applies to
@@ -177,10 +189,12 @@ type nodeState struct {
 	usedVRAMMB int64
 	placements map[string]Placement        // model -> placement
 	heldSlices map[string]map[string]int64 // model -> MIG slices its placement holds
+	onGPUs     map[string]gpuBooking       // model -> its share of the GPUs, on a node with several
 }
 
 func newNodeState(spec NodeSpec) *nodeState {
-	return &nodeState{spec: spec, placements: map[string]Placement{}, heldSlices: map[string]map[string]int64{}}
+	return &nodeState{spec: spec, placements: map[string]Placement{}, heldSlices: map[string]map[string]int64{},
+		onGPUs: map[string]gpuBooking{}}
 }
 
 // hasSlicesFor reports whether the node has the MIG slices req's pod asks for.
@@ -357,6 +371,7 @@ func (s *Scheduler) Release(model string) {
 		if p, ok := n.placements[model]; ok {
 			n.usedVRAMMB -= p.VRAMMB
 			delete(n.heldSlices, model)
+			delete(n.onGPUs, model)
 			delete(n.placements, model)
 			delete(s.tenancyClass, model)
 			delete(s.group, model)
@@ -413,6 +428,7 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 	node.placements[req.Model] = p
 	node.usedVRAMMB += req.VRAMMB
 	node.heldSlices[req.Model] = req.MIGSlices
+	node.bookGPUs(req)
 	s.tenancyClass[req.Model] = req.TenancyClass
 	s.group[req.Model] = req.group()
 	s.updateNodeMetricsLocked(node)
@@ -427,9 +443,9 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 // the isolation guarantees. The observed node is validated against the same
 // tenancy, region, and capacity rules as Place; if it no longer satisfies them
 // the caller must evict and re-place. It is idempotent for a model that is
-// already placed (same checks as Place). MIG slices are booked but not checked:
-// the running pod already holds its slices, and a node offers none for a moment
-// when its device plugin restarts, which must not evict what runs there.
+// already placed (same checks as Place). MIG slices and single GPUs are booked but
+// not checked: the running pod already holds them, and a node offers none for a
+// moment when its device plugin restarts, which must not evict what runs there.
 func (s *Scheduler) Restore(req PlacementRequest, nodeID string) (Placement, error) {
 	if err := validateRequest(req); err != nil {
 		return Placement{}, err
@@ -553,7 +569,7 @@ func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*n
 		if !s.compatibleLocked(n, req, mode) || !occupantsAllow(n, req) {
 			continue
 		}
-		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) {
+		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) || !n.hasGPUsFor(req) {
 			continue
 		}
 		if best == nil || betterFit(n, best, req.PreferredNodes) {
@@ -584,7 +600,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if len(s.nodes) == 0 {
 		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
 	}
-	var outside, noMIG, shared, stopping, full, noSlice int
+	var outside, noMIG, shared, stopping, full, noSlice, noGPU int
 	seen := map[string]struct{}{}
 	for _, n := range s.nodes {
 		switch {
@@ -605,6 +621,8 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 			full++
 		case !n.hasSlicesFor(req):
 			noSlice++
+		case !n.hasGPUsFor(req):
+			noGPU++
 		}
 	}
 	var reasons []string
@@ -633,6 +651,9 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if noSlice > 0 {
 		names := slices.Sorted(maps.Keys(req.MIGSlices))
 		reasons = append(reasons, fmt.Sprintf("%d without a free MIG slice (%s)", noSlice, strings.Join(names, ", ")))
+	}
+	if noGPU > 0 {
+		reasons = append(reasons, noGPUReason(noGPU, req))
 	}
 	return fmt.Sprintf("no GPU node fits (%d known): %s", len(s.nodes), strings.Join(reasons, "; "))
 }

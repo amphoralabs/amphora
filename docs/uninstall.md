@@ -75,7 +75,7 @@ kubectl get certificate -A --field-selector metadata.name=amphora-model-tls \
 kubectl delete secret amphora-pod-ca -n cert-manager --ignore-not-found
 
 # the GPU labels you added for Amphora
-kubectl label node --all amphora.amphora.sh/gpu-vram-mb- amphora.amphora.sh/gpu-mig-capable-
+kubectl label node --all amphora.amphora.sh/gpu-vram-mb- amphora.amphora.sh/gpu-count- amphora.amphora.sh/gpu-mig-capable-
 ```
 
 The `gated-namespace-egress` policy blocks every outbound connection of every pod in its namespace, so

@@ -48,6 +48,11 @@ func TestNodeCapacityChangedPredicate(t *testing.T) {
 	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: sliced}) {
 		t.Error("a change in the MIG slices the node offers must trigger")
 	}
+	withGPUs := node("a")
+	withGPUs.Status.Allocatable = corev1.ResourceList{nvidiaGPU: resource.MustParse("2")}
+	if !nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: node("a"), ObjectNew: withGPUs}) {
+		t.Error("a change in the GPUs the node offers must trigger")
+	}
 }
 
 func TestModelPodGonePredicate(t *testing.T) {

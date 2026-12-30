@@ -20,8 +20,14 @@ What Amphora does not do, or does only partly, today.
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
   For MIG slices (`nvidia.com/mig-*`) the scheduler counts what each node offers and what running pods
   hold, so a model waits as `Pending`, or goes to another node, when a node has none left.
-  `nvidia.com/gpu` (whole GPUs or time-sliced shares) is not counted: for capacity, only GPU memory is
-  checked.
+  On a node with one GPU, `nvidia.com/gpu` (the whole GPU or time-sliced shares) is not counted: for
+  capacity, only GPU memory is checked. On a node with several it is counted.
+- **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU. Amphora
+  refuses a model that fits on no single GPU of the node, or that asks for more whole GPUs than are free, but
+  time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
+  a model's memory. For the same reason the tenant sharing rules apply to the whole node: a `SingleTenant` model
+  keeps every GPU of its node to itself. The GPUs of a node are taken to be of equal size. This is tested
+  without real GPUs only.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them
