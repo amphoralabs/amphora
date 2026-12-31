@@ -71,6 +71,9 @@ type PausePoolReconciler struct {
 
 //+kubebuilder:rbac:groups=amphora.amphora.sh,resources=pausepools,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups=amphora.amphora.sh,resources=pausepools/status,verbs=get;update;patch
+// Pool pods carry a blocking owner reference. Clusters that enforce permission for it (OpenShift) let only those who may update the
+// owner's finalizers set one.
+//+kubebuilder:rbac:groups=amphora.amphora.sh,resources=pausepools/finalizers,verbs=update
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create;update;patch;delete
 //+kubebuilder:rbac:groups="",resources=nodes,verbs=get;list;watch
 

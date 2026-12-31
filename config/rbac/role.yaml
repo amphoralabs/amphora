@@ -64,6 +64,7 @@ rules:
   - amphora.amphora.sh
   resources:
   - modeldeployments/finalizers
+  - pausepools/finalizers
   verbs:
   - update
 - apiGroups:

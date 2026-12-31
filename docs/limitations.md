@@ -69,7 +69,8 @@ What Amphora does not do, or does only partly, today.
   `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
   webhook: the two versions have identical fields. Downgrading to a release that
   only knows `v1alpha1` is not supported once objects are stored as `v1beta1`.
-- **Not tested on OpenShift.** CI and the GPU sessions use kind and k3s.
+- **OpenShift was tested by hand once**, on one node without a GPU ([what was tested](install.md#on-openshift)). CI and the
+  GPU sessions use kind and k3s.
 - **Installing without internet was tested by hand once**, without a GPU ([what was tested](offline-install.md#what-was-tested)).
 - **Long-running behaviour is checked in kind with a stub model server only.** `make test-soak` (weekly
   in CI, 2 hours) sends requests through the proxy every 200ms while the model is released again every

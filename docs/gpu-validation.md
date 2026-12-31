@@ -9,7 +9,7 @@ machine.
 | | Validated | Not validated |
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
-| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each) | three or more nodes, managed Kubernetes, OpenShift |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each) | three or more nodes, managed Kubernetes, OpenShift (tested [without a GPU](install.md#on-openshift) only) |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 

@@ -10,8 +10,8 @@ test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 [uninstall](uninstall.md).
 
 **Prerequisites**
-- Kubernetes 1.34 or newer (on OpenShift that is 4.21 or newer, but Amphora has not been tested on
-  OpenShift). CI runs the controller tests against 1.34 and the kind e2e and deploy tests against the
+- Kubernetes 1.34 or newer (on OpenShift that is 4.21 or newer; see [On OpenShift](#on-openshift) for
+  what was tested). CI runs the controller tests against 1.34 and the kind e2e and deploy tests against the
   newest version kind ships.
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
   certificates from it; tested with v1.21.2 and v1.21.3).
@@ -426,6 +426,40 @@ whose model files do not match their signature stays in `Init:Error`, and
 `kubectl logs <pod> -c amphora-modelverify` names the changed files.
 
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
+
+## On OpenShift
+
+Tested by hand on 2026-12-31 with v0.1.0-beta.2 on OpenShift 4.22.14 (OpenShift Local, one node, **no GPU**), installed with kustomize and with
+Helm as described above, without changes for OpenShift. Not tested: the NVIDIA GPU Operator on OpenShift, OpenShift AI, other OpenShift versions
+and several nodes.
+
+Everything ran under OpenShift's default `restricted-v2` security context constraint: the manager, the proxy and the model pods. These worked:
+releasing a new version while requests kept being answered, signed model files (a changed file was refused), regions, the network policies, the pod gate
+for a Deployment of its own, and uninstalling. Two things differ from other clusters:
+
+**`PausePool` needs one more permission with v0.1.0-beta.2 and earlier.** OpenShift refuses the pool's pods with `cannot set blockOwnerDeletion`, and the
+pool stays empty; deployments still start, without the faster start. Grant it:
+
+```bash
+kubectl create clusterrole amphora-pausepool-finalizers --verb=update --resource=pausepools.amphora.amphora.sh/finalizers
+kubectl create clusterrolebinding amphora-pausepool-finalizers --clusterrole=amphora-pausepool-finalizers \
+  --serviceaccount=amphora-system:amphora-controller-manager
+```
+
+Later releases include it.
+
+**vLLM needs a writable home folder.** OpenShift runs containers under a random user ID whose home is `/`, which it may not write to. The stock
+CPU image of vLLM v0.36.0 then starts and reports healthy, but stops at the first request (`Permission denied: '/.triton'`). Set `HOME`, and give it more shared
+memory as on any cluster:
+
+```yaml
+spec:
+  env: [{name: HOME, value: /tmp}]
+  volumes: [{name: shm, mountPath: /dev/shm, emptyDir: {medium: Memory, sizeLimit: 2Gi}}]
+```
+
+Turn on the [release gate](release-gate.md) with a canary prompt: without one, the server without `HOME` was put into service and failed at its first
+request; with one, it never received traffic.
 
 ## Going back to the previous release
 

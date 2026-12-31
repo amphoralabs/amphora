@@ -5,10 +5,20 @@
 # multi-node specs also label the other nodes as GPU nodes for their own
 # duration; model pods are bound to a node by the controller (nodeName) and
 # ignore the taints.
+#
+# The API server also runs OwnerReferencesPermissionEnforcement, as OpenShift's
+# does: creating an object with a blocking owner reference is refused unless the
+# creator may update the owner's finalizers.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: ClusterConfiguration
+        apiServer:
+          extraArgs:
+            enable-admission-plugins: NodeRestriction,OwnerReferencesPermissionEnforcement
   - role: worker
   - role: worker
     labels: {amphora.test/third: "true"}
