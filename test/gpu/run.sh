@@ -647,7 +647,7 @@ answers() {
 # Two SingleTenant models, each of which gets a GPU of its own: the scheduler
 # uses both nodes, and each model answers through the proxy.
 c16_nodes_spread() {
-  multinode || { result c16_nodes_spread SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  [ "$NODES" = 2 ] || { result c16_nodes_spread SKIP "for two GPU nodes (AMPHORA_GPU_NODES=2)"; return; }
   undeploy --all
   local m nodes="" placed=""
   for m in "${SPREAD[@]}"; do deploy_server "$m" 0.3; done
@@ -667,7 +667,7 @@ c16_nodes_spread() {
 # ran there is placed again on the first node and answers. The node then joins
 # again for the next checks.
 c17_node_loss() {
-  multinode || { result c17_node_loss SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  [ "$NODES" = 2 ] || { result c17_node_loss SKIP "for two GPU nodes (AMPHORA_GPU_NODES=2)"; return; }
   local first second m victim="" room=""
   first="$(node_name)"; second="$(second_node)"
   for m in "${SPREAD[@]}"; do
@@ -744,7 +744,7 @@ node_network_ready() {
 # A model allowed only in a second region runs on the node in that region and,
 # when the regions of the two nodes are swapped, moves to the other node.
 c18_nodes_residency() {
-  multinode || { result c18_nodes_residency SKIP "one GPU node (AMPHORA_GPU_NODES=2 runs it)"; return; }
+  [ "$NODES" = 2 ] || { result c18_nodes_residency SKIP "for two GPU nodes (AMPHORA_GPU_NODES=2)"; return; }
   undeploy --all
   local first second outcome
   first="$(node_name)"; second="$(second_node)"
@@ -766,6 +766,132 @@ c18_nodes_residency() {
   undeploy roam
   kubectl label node "$first" "$second" --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
   result c18_nodes_residency "${outcome%%:*}" "${outcome#*:}"
+}
+
+# --- three GPU nodes (AMPHORA_GPU_NODES=3) --------------------------------------
+
+THREE=(three-1 three-2 three-3)
+
+set_region() { kubectl label node "${@:2}" --overwrite "topology.kubernetes.io/region=$1" >/dev/null; } # set_region <region> <node...>
+
+# Three SingleTenant models each get a node of their own. A fourth waits, with the reason
+# in its status, and serves on the node of the one that is then deleted.
+c26_three_nodes_spread() {
+  three_nodes || { result c26_three_nodes_spread SKIP "for three GPU nodes (AMPHORA_GPU_NODES=3)"; return; }
+  undeploy --all
+  local m freed nodes="" placed=""
+  for m in "${THREE[@]}"; do deploy_server "$m" 0.3; done
+  for m in "${THREE[@]}"; do
+    serve_within "$m" "${m}_to_serving" ||
+      { result c26_three_nodes_spread FAIL "$m is not Serving ($(ready_message "$m"))"; return; }
+    answers "$m" || { result c26_three_nodes_spread FAIL "$m does not answer through the proxy (HTTP $LAST_CODE)"; return; }
+    nodes+="$(node_of "$m")"$'\n'; placed+="$m on $(node_of "$m"), "
+  done
+  [ "$(sort -u <<<"$nodes" | grep -c .)" = 3 ] ||
+    { result c26_three_nodes_spread FAIL "not one on each node: ${placed%, }"; return; }
+  deploy_server three-4 0.3
+  if ! wait_for 120 waiting_because three-4 "sharing rules for SingleTenant"; then
+    result c26_three_nodes_spread FAIL "with every node taken, a fourth is $(md_field three-4 .status.phase): $(ready_message three-4)"; return
+  fi
+  freed="$(node_of three-2)"
+  undeploy three-2
+  if wait_for "$START_TIMEOUT" serving_on three-4 "$freed" && answers three-4; then
+    result c26_three_nodes_spread PASS "${placed%, }; a fourth waited, then served on $freed once it was free"
+  else
+    result c26_three_nodes_spread FAIL "the fourth does not serve on $freed ($(ready_message three-4))"
+  fi
+  undeploy --all
+}
+
+# region_pair: puts the second and third node in a region of their own, starts "resident",
+# which may run only there, and sets HERE (its node) and THERE (the other of the two).
+region_pair() { # region_pair <check>
+  local first second third
+  first="$(node_name)"; second="$(second_node)"; third="$(third_node)"
+  undeploy --all
+  set_region "$REGION" "$first"; set_region "$REGION_B" "$second" "$third"
+  deploy_server resident 0.3
+  serve_within resident region_pair_to_serving || { result "$1" FAIL "resident is not Serving ($(ready_message resident))"; return 1; }
+  HERE="$(node_of resident)"
+  case "$HERE" in
+    "$second") THERE="$third" ;;
+    "$third") THERE="$second" ;;
+    *) result "$1" FAIL "resident (allowed only in $REGION_B) is on $HERE"; return 1 ;;
+  esac
+}
+
+# The node a model runs on is drained, as for an upgrade: the model starts on the other node
+# of its region, not on the free one outside it, and not on the drained node again.
+c27_three_nodes_drain() {
+  three_nodes || { result c27_three_nodes_drain SKIP "for three GPU nodes (AMPHORA_GPU_NODES=3)"; return; }
+  if ALLOWED="$REGION_B" region_pair c27_three_nodes_drain; then
+    log "draining $HERE, where resident runs"
+    local start=$SECONDS
+    if ! kubectl drain "$HERE" --ignore-daemonsets --delete-emptydir-data --force --timeout=300s >"$OUT/c27-drain.txt" 2>&1; then
+      result c27_three_nodes_drain FAIL "$HERE could not be drained (see c27-drain.txt)"
+    elif wait_for "$START_TIMEOUT" serving_on resident "$THERE" && answers resident; then
+      timing drained_to_serving_elsewhere $((SECONDS - start))
+      result c27_three_nodes_drain PASS "$HERE drained: resident serves on $THERE, the other node of its region, and answers"
+    else
+      result c27_three_nodes_drain FAIL "resident is $(md_field resident .status.phase) on '$(node_of resident)', not Serving on $THERE"
+    fi
+    kubectl uncordon "$HERE" >/dev/null
+  fi
+  undeploy --all
+  # shellcheck disable=SC2046 # one argument per node
+  set_region "$REGION" $(gpu_nodes)
+}
+
+node_is() { [ "$(kubectl get node "$1" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = "$2" ]; }
+no_pod() { [ -z "$(kubectl get pod "$1" -n "$NS" --ignore-not-found -o name)" ]; }
+
+# The machine a model runs on loses its power and nobody tells Kubernetes. Once Kubernetes
+# gives its pods up (after about six minutes by default), the model starts on the other node
+# of its region. The machine then comes back, its old pod goes, and it serves again.
+c28_three_nodes_power_loss() {
+  three_nodes || { result c28_three_nodes_power_loss SKIP "for three GPU nodes (AMPHORA_GPU_NODES=3)"; return; }
+  local outcome old
+  if ! ALLOWED="$REGION_B" region_pair c28_three_nodes_power_loss; then
+    # shellcheck disable=SC2046
+    set_region "$REGION" $(gpu_nodes); return
+  fi
+  old="$(md_field resident .status.activePod)"
+  log "switching off $HERE, where resident runs"
+  local start=$SECONDS
+  if ! node_power "$HERE" off; then
+    outcome="FAIL:$HERE could not be switched off"
+  elif wait_for $((START_TIMEOUT + 480)) serving_on resident "$THERE"; then
+    timing power_lost_to_serving_elsewhere $((SECONDS - start))
+    # The proxy pod a port-forward went to may have been on the lost node.
+    forwards || log "the proxy port-forwards are not answering"
+    if answers resident; then
+      outcome="PASS:$HERE lost its power: resident serves on $THERE, the other node of its region, and answers"
+    else
+      outcome="FAIL:resident is on $THERE but does not answer (HTTP $LAST_CODE)"
+    fi
+  else
+    outcome="FAIL:resident is $(md_field resident .status.phase) on '$(node_of resident)' after $HERE lost its power, not Serving on $THERE"
+  fi
+  log "switching $HERE on again"
+  start=$SECONDS
+  # On a GPU node the driver is set up again after a start.
+  if ! node_power "$HERE" on || ! wait_for 900 node_is "$HERE" True || ! wait_for 300 no_pod "$old" ||
+    { gpu_mode && ! wait_for 1200 gpu_shares_offered "$HERE"; }; then
+    outcome="FAIL:${outcome#*:}; and $HERE did not come back"
+  else
+    timing power_back_to_usable $((SECONDS - start))
+    set_region returned "$HERE"
+    ALLOWED=returned deploy_server back 0.3
+    if serve_within back returned_node_to_serving && serving_on back "$HERE" && answers back; then
+      outcome+="; $HERE came back and serves again"
+    else
+      outcome="FAIL:${outcome#*:}; and nothing serves on $HERE after it came back"
+    fi
+  fi
+  undeploy --all
+  # shellcheck disable=SC2046
+  set_region "$REGION" $(gpu_nodes)
+  result c28_three_nodes_power_loss "${outcome%%:*}" "${outcome#*:}"
 }
 
 # --- two GPU nodes with MIG ----------------------------------------------------
@@ -1071,6 +1197,7 @@ c25_gpus_mig_slices() {
 
 ALL=(c01_gpu c02_cold_create c03_hijack c04_release c05_rollout c06_identity_and_streaming c07_model_files
   c08_residency c09_failures c16_nodes_spread c17_node_loss c18_nodes_residency
+  c26_three_nodes_spread c27_three_nodes_drain c28_three_nodes_power_loss
   c21_gpus_apart c22_gpus_together c23_gpus_single_tenant c24_gpus_too_small c15_pod_gate c10_audit c11_mig_slices c12_mig_tenants c13_mig_tenancy_rules c14_mig_release
   c19_mig_nodes_full c20_mig_node_loss c25_gpus_mig_slices)
 

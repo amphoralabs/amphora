@@ -113,16 +113,19 @@ cluster_gpu() {
 cluster_aks() {
   check_context
   [ -n "$TAG" ] || die "set AMPHORA_TAG: on AKS the Amphora images are pulled from $REGISTRY"
-  if multinode || mig_mode; then die "aks mode has one GPU node and no MIG"; fi
+  if mig_mode; then die "aks mode has no MIG"; fi
   command -v helm >/dev/null || die "helm is needed"
-  local node; node="$(kubectl get nodes -l "$AKS_GPU_POOL" -o jsonpath='{.items[0].metadata.name}')"
-  [ -n "$node" ] || die "no node labelled $AKS_GPU_POOL"
-  kubectl label node "$node" --overwrite "$ROLE_LABEL=first" >/dev/null
-  loader_pod # the model server's image is large: it is pulled while the driver installs
+  # Oldest first, so the first node stays the first when others are added.
+  local nodes i roles=(first second third)
+  mapfile -t nodes < <(kubectl get nodes -l "$AKS_GPU_LABEL" --sort-by=.metadata.creationTimestamp \
+    -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}')
+  [ "${#nodes[@]}" = "$NODES" ] || die "${#nodes[@]} nodes are labelled $AKS_GPU_LABEL; AMPHORA_GPU_NODES is $NODES"
+  for i in "${!nodes[@]}"; do kubectl label node "${nodes[$i]}" --overwrite "$ROLE_LABEL=${roles[$i]}" >/dev/null; done
+  loader_pods # the model server's image is large: it is pulled while the driver installs
   gpu_operator --set driver.enabled=true
   label_gpu_nodes
 }
-AKS_GPU_POOL=kubernetes.azure.com/agentpool=gpu
+AKS_GPU_LABEL=amphora-gpu-test/gpu=true # set by aks.sh on its GPU node pools
 
 # gpu_operator [helm flags...]: installs it and waits until every GPU node offers its shares or slices.
 gpu_operator() {
@@ -226,13 +229,16 @@ cluster_kind() {
     kind="$(find "$REPO_ROOT/bin" -maxdepth 1 -name 'kind-*' | sort | tail -1)"
   fi
   if ! grep -qx "$KIND_CLUSTER" <<<"$("$kind" get clusters 2>/dev/null)"; then
-    local config=(); if multinode; then config=(--config "$GPU_DIR/kind-two-nodes.yaml"); fi
+    local config=()
+    if three_nodes; then config=(--config "$GPU_DIR/kind-three-nodes.yaml")
+    elif multinode; then config=(--config "$GPU_DIR/kind-two-nodes.yaml"); fi
     "$kind" create cluster --name "$KIND_CLUSTER" --kubeconfig "$KUBECONFIG" "${config[@]}" --wait 120s
   fi
   kubectl label node "$KIND_CLUSTER-control-plane" --overwrite "$ROLE_LABEL=first" >/dev/null
   if multinode; then
     kubectl label node "$KIND_CLUSTER-worker" --overwrite "$ROLE_LABEL=second" >/dev/null
-    # Like the two k3s machines, both nodes take ordinary pods.
+    if three_nodes; then kubectl label node "$KIND_CLUSTER-worker2" --overwrite "$ROLE_LABEL=third" >/dev/null; fi
+    # Like the k3s machines, every node takes ordinary pods.
     kubectl taint node "$KIND_CLUSTER-control-plane" node-role.kubernetes.io/control-plane:NoSchedule- \
       >/dev/null 2>&1 || true
   fi
@@ -328,9 +334,8 @@ place_models() {
         sudo tar -C $MODELS_DIR -xf - && sudo chmod -R a+rX $MODELS_DIR"
     fi
   else
-    local node nodes=("$KIND_CLUSTER-control-plane")
-    if multinode; then nodes+=("$KIND_CLUSTER-worker"); fi
-    for node in "${nodes[@]}"; do
+    local node
+    for node in $(gpu_nodes); do
       docker exec "$node" sh -c "rm -rf $MODELS_DIR && mkdir -p $MODELS_DIR"
       docker cp "$stage" "$node:$MODELS_DIR/models"
       docker exec "$node" chmod -R a+rX "$MODELS_DIR"
@@ -338,15 +343,16 @@ place_models() {
   fi
 }
 
-# loader_pod: a pod on the GPU node that can write its model directory. It uses the model
+# loader_pods: on every GPU node, a pod that can write its model directory. It uses the model
 # server's image, which the node needs anyway.
-loader_pod() {
+loader_pods() { local node; for node in $(gpu_nodes); do loader_pod "$node"; done; }
+loader_pod() { # loader_pod <node>
   kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: amphora-gpu-loader, namespace: default}
+metadata: {name: "loader-$1", namespace: default}
 spec:
-  nodeSelector: {$ROLE_LABEL: first}
+  nodeName: $1
   restartPolicy: Never
   containers:
   - name: loader
@@ -358,31 +364,43 @@ spec:
 EOF
 }
 
-# place_models_aks <stage dir>: puts the staged files on the GPU node through that pod. The
+# place_models_aks <stage dir>: puts the staged files on every GPU node through those pods. The
 # weights are not sent: the pod downloads them itself, faster than from where this runs, and they
 # must match the signatures.
 place_models_aks() {
-  local stage="$1"
-  loader_pod
-  log "waiting for the model server's image on the GPU node"
-  kubectl wait --for=condition=Ready pod/amphora-gpu-loader --timeout=1800s >/dev/null ||
-    die "the pod that loads the model files did not start"
-  local into=(kubectl exec -i amphora-gpu-loader --)
+  local stage="$1" node
+  loader_pods
+  log "waiting for the model server's image on every GPU node"
+  for node in $(gpu_nodes); do
+    kubectl wait --for=condition=Ready "pod/loader-$node" --timeout=1800s >/dev/null ||
+      die "the pod that loads the model files did not start on $node"
+    load_node "$stage" "$node"
+  done
+}
+
+load_node() { # load_node <stage dir> <node>
+  local stage="$1" into=(kubectl exec -i "loader-$2" --)
   "${into[@]}" sh -c 'rm -rf /files/models && mkdir /files/models'
   tar -C "$stage" --exclude='*.safetensors' -cf - . | "${into[@]}" tar -C /files/models --no-same-owner -xf -
   local weights; weights="$(cd "$stage/qwen" && find . -maxdepth 1 -name '*.safetensors' -printf '%f\n')"
   # shellcheck disable=SC2086 # one argument per file
   "${into[@]}" python3 - "$HF_MODEL" $weights <<'EOF'
-import shutil, sys, urllib.request
+import shutil, sys, time, urllib.request
 for name in sys.argv[2:]:
-    with urllib.request.urlopen(f"https://huggingface.co/{sys.argv[1]}/resolve/main/{name}") as r, \
-            open(f"/files/models/qwen/{name}", "wb") as f:
-        shutil.copyfileobj(r, f, 1 << 22)
+    for left in range(4, -1, -1):
+        try:
+            with urllib.request.urlopen(f"https://huggingface.co/{sys.argv[1]}/resolve/main/{name}", timeout=60) as r, \
+                    open(f"/files/models/qwen/{name}", "wb") as f:
+                shutil.copyfileobj(r, f, 1 << 22)
+            break
+        except OSError as e:
+            if not left: raise
+            print(f"{name}: {e}; trying again", file=sys.stderr); time.sleep(10)
     shutil.copy(f"/files/models/qwen/{name}", f"/files/models/tampered/{name}")
 EOF
   # The model server and the verifier run as non-root users.
   "${into[@]}" chmod -R a+rX /files
-  kubectl delete pod amphora-gpu-loader --grace-period=1 >/dev/null
+  kubectl delete pod "loader-$2" --grace-period=1 >/dev/null
 }
 
 # Signatures made with a certificate, as `model_signing sign certificate` writes
@@ -603,7 +621,7 @@ spec:
   nodeAffinity:
     required:
       nodeSelectorTerms:
-      - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [$(gpu_nodes | tr ' ' ',')]}]
+      - matchExpressions: [{key: $ROLE_LABEL, operator: Exists}] # also right when nodes are added
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

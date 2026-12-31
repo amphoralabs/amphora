@@ -5,6 +5,7 @@
 #   test/gpu/aks.sh up            checks, arms the timer that deletes everything, then creates the cluster
 #   test/gpu/aks.sh run [check..] bootstrap.sh, run.sh and collect.sh against it
 #   test/gpu/aks.sh again [check..] only run.sh and collect.sh
+#   test/gpu/aks.sh grow          adds two GPU nodes; then: AMPHORA_GPU_NODES=3 test/gpu/aks.sh run c26_three_nodes_spread ...
 #   test/gpu/aks.sh env           prints the settings for kubectl and the other scripts here (eval it)
 #   test/gpu/aks.sh down          deletes the resource group, and with it everything created
 #   test/gpu/aks.sh status        what still exists
@@ -43,7 +44,7 @@ group_exists() { [ "$(az group exists -n "$GROUP" -o tsv)" = true ]; }
 
 # --- up ------------------------------------------------------------------------
 
-# size_fits <size>: offered to this subscription in the region, with enough quota for one.
+# size_fits <size> [count]: offered to this subscription in the region, with enough quota for them.
 size_fits() {
   local sku family vcpus restricted q usage used limit
   sku="$(az vm list-skus -l "$REGION" --size "$1" --resource-type virtualMachines \
@@ -52,11 +53,12 @@ size_fits() {
   [ -n "$sku" ] || die "$1 is not offered in $REGION"
   read -r family vcpus restricted <<<"$sku"
   [ "$restricted" = 0 ] || die "$1 is restricted in $REGION for this subscription"
+  vcpus=$((vcpus * ${2:-1}))
   for q in "$family" cores; do
     usage="$(az vm list-usage -l "$REGION" --query "[?name.value=='$q'] | [0].[currentValue, limit]" -o tsv | paste -sd ' ')"
     read -r used limit <<<"$usage"
-    [ $((limit - used)) -ge "$vcpus" ] || die "the $q quota in $REGION has $((limit - used)) of $limit vCPUs free; $1 needs $vcpus"
-    log "$q quota: $used of $limit vCPUs in use; $1 needs $vcpus"
+    [ $((limit - used)) -ge "$vcpus" ] || die "the $q quota in $REGION has $((limit - used)) of $limit vCPUs free; ${2:-1} x $1 needs $vcpus"
+    log "$q quota: $used of $limit vCPUs in use; ${2:-1} x $1 needs $vcpus"
   done
 }
 
@@ -97,20 +99,29 @@ arm_timer() {
   done
 }
 
-# The size may have no capacity right now, in the region or in one zone.
+# gpu_pool <name> <count>: a node pool of GPU nodes. The size may have no capacity right now, in
+# the region or in one zone.
 gpu_pool() {
   local zone where
   for zone in $ZONES; do
     where=(); [ "$zone" = any ] || where=(--zones "$zone")
-    log "creating the GPU node: $SIZE, zone $zone"
-    if az aks nodepool add -g "$GROUP" --cluster-name "$CLUSTER" -n gpu --mode User --node-count 1 --node-vm-size "$SIZE" \
-      --gpu-driver None --node-osdisk-size 200 "${where[@]}" -o none 2>"$STATE/gpu-pool.err"; then
+    log "creating $2 GPU node(s): $SIZE, zone $zone"
+    if az aks nodepool add -g "$GROUP" --cluster-name "$CLUSTER" -n "$1" --mode User --node-count "$2" \
+      --node-vm-size "$SIZE" --labels amphora-gpu-test/gpu=true --gpu-driver None --node-osdisk-size 200 "${where[@]}" -o none 2>"$STATE/gpu-pool.err"; then
       return
     fi
-    log "no GPU node: $(grep -oE '\(?[A-Za-z]*(Allocation|Capacity|Quota|NotAvailable)[A-Za-z]*\)?' "$STATE/gpu-pool.err" | head -1 || true) (see $STATE/gpu-pool.err)"
-    az aks nodepool delete -g "$GROUP" --cluster-name "$CLUSTER" -n gpu -o none 2>/dev/null || true
+    log "not created: $(grep -oE '\(?[A-Za-z]*(Allocation|Capacity|Quota|NotAvailable)[A-Za-z]*\)?' "$STATE/gpu-pool.err" | head -1 || true) (see $STATE/gpu-pool.err)"
+    az aks nodepool delete -g "$GROUP" --cluster-name "$CLUSTER" -n "$1" -o none 2>/dev/null || true
   done
-  die "no GPU node in any of: $ZONES; the cluster still costs money (test/gpu/aks.sh down)"
+  return 1
+}
+
+# Two more GPU nodes: together, or one by one where Azure finds them.
+grow() {
+  size_fits "$SIZE" 2
+  gpu_pool gpu2 2 || { gpu_pool gpu2 1 && gpu_pool gpu3 1; } ||
+    die "Azure has no two more $SIZE now; the cluster still costs money (test/gpu/aks.sh down)"
+  kubectl get nodes -o wide
 }
 
 up() {
@@ -133,7 +144,7 @@ up() {
     --network-plugin azure --network-plugin-mode overlay --network-dataplane cilium --node-os-upgrade-channel None \
     --no-ssh-key --tags amphora-gpu-test=true -o none 2>"$STATE/create.err" ||
     die "the cluster was not created: $(tail -5 "$STATE/create.err") (remove the rest: test/gpu/aks.sh down)"
-  gpu_pool
+  gpu_pool gpu 1 || die "no GPU node in any of: $ZONES; the cluster still costs money (test/gpu/aks.sh down)"
   rm -f "$KUBECONFIG"
   az aks get-credentials -g "$GROUP" -n "$CLUSTER" --file "$KUBECONFIG" -o none 2>/dev/null
   chmod 600 "$KUBECONFIG"
@@ -198,7 +209,8 @@ case "${1:-}" in
   run) run "${@:2}" ;;
   again) again "${@:2}" ;;
   env) for v in AMPHORA_GPU_MODE AMPHORA_GPU_STATE AMPHORA_GPU_REGION KUBECONFIG; do printf 'export %s=%q\n' "$v" "${!v}"; done ;;
+  grow) grow ;;
   down) down ;;
   status) status ;;
-  *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

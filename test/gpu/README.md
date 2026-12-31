@@ -41,8 +41,11 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c23_gpus_single_tenant` | With several GPUs: a `SingleTenant` model on one GPU keeps the whole node; another model waits although a GPU is free, and serves once the first has gone. |
 | `c24_gpus_too_small` | With several GPUs: a model that fits their memory together but no single one is not placed (the node is relabelled to have small GPUs); with the real memory back it serves. |
 | `c25_gpus_mig_slices` | With MIG on several GPUs: one more `RegulatedMultiTenant` model than one GPU has slices, from two tenants. All serve, each on a slice of its own, on at least two GPUs together. |
+| `c26_three_nodes_spread` | With three GPU nodes: three `SingleTenant` models each get a node of their own and answer; a fourth waits, with the reason in its status, and serves on the node that is freed. |
+| `c27_three_nodes_drain` | With three GPU nodes, two of them in a second region: the node a model runs on is drained (`kubectl drain`); the model starts on the other node of its region, not on the free one outside it. |
+| `c28_three_nodes_power_loss` | The same two regions: the machine a model runs on is switched off without telling Kubernetes; once Kubernetes gives its pods up, the model serves on the other node of its region. The machine comes back and serves again. |
 
-`c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP).
+`c16`-`c18` run with `AMPHORA_GPU_NODES=2` and `c26`-`c28` with `AMPHORA_GPU_NODES=3` (on AKS or kind only, without MIG); otherwise SKIP.
 `c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP); `c19` and `c20` need both settings. In MIG mode the GPU is split into
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
 RTX PRO 6000) with the GPU Operator's
@@ -205,8 +208,16 @@ AKS has no auto-shutdown. Instead a small container in the same resource group d
 after `up`, even if your machine is off. `up` creates the cluster only after that container has signed in and seen the group.
 If the region has no A100 free, `up` tries the availability zones in turn (`AMPHORA_AKS_GPU_ZONES`).
 
-The Amphora images are always pulled, so `AMPHORA_TAG` is required; the manifests come from this checkout. AKS mode has one GPU
-node and no MIG: `c11`-`c14` and `c16`-`c25` are skipped.
+The Amphora images are always pulled, so `AMPHORA_TAG` is required; the manifests come from this checkout. AKS mode has no MIG.
+
+`grow` adds two more GPU nodes to the running cluster (quota: 72 vCPUs of the A100 family in all):
+
+```bash
+test/gpu/aks.sh grow
+AMPHORA_GPU_NODES=3 test/gpu/aks.sh run c26_three_nodes_spread c27_three_nodes_drain c28_three_nodes_power_loss c10_audit
+```
+
+`c28` powers a VM off with `az vmss stop --skip-shutdown` and starts it again; it stays allocated, and billed, in between.
 
 ## Dry run on kind
 
@@ -220,7 +231,7 @@ kind delete cluster --name amphora-gpu-dryrun
 ```
 
 With `AMPHORA_GPU_NODES=2` the kind cluster has a second node (`kind-two-nodes.yaml`), and `c17` stops
-its container. With `AMPHORA_GPU_MIG=true` each node is labelled MIG-capable and advertises 7 slices as a plain
+its container. With `AMPHORA_GPU_NODES=3` it has three (`kind-three-nodes.yaml`), and `c28` freezes one. With `AMPHORA_GPU_MIG=true` each node is labelled MIG-capable and advertises 7 slices as a plain
 Kubernetes resource, so `c12`-`c14`, `c19` and `c20` check placement, admission, a full node and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.
 
 `AMPHORA_GPU_KIND_GPUS=2` lets each node stand in for a machine with two GPUs: it gets the label NVIDIA's feature

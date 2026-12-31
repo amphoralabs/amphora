@@ -55,6 +55,11 @@ fi
 cp -R "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
 (cd "$REPO_ROOT" && git rev-parse HEAD) >"$dir/commit.txt"
 
+# An AKS node's address names the Azure subscription.
+if aks_mode; then
+  grep -rlE '/subscriptions/[0-9a-fA-F-]{36}' "$dir" | xargs -r sed -i -E 's#/subscriptions/[0-9a-fA-F-]{36}#/subscriptions/REMOVED#g'
+fi
+
 tarball="$STATE/amphora-gpu-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 tar -czf "$tarball" -C "$OUT" evidence
 log "evidence: $tarball (copy it off the machine before it stops)"

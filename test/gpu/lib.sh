@@ -36,6 +36,7 @@ KIND_GPUS="${AMPHORA_GPU_KIND_GPUS:-1}"
 # 2: a second GPU node joins (gpu mode: the k3s agent at AMPHORA_GPU_AGENT, a private
 # address the first machine reaches over SSH with ~/.ssh/amphora-node; kind mode: a
 # worker node), and checks c16-c18 run; with MIG, c19 and c20 too.
+# 3 (aks and kind mode, without MIG): three GPU nodes, and checks c26-c28 run instead.
 NODES="${AMPHORA_GPU_NODES:-1}"
 AGENT="${AMPHORA_GPU_AGENT:-}"
 REGION_B="$REGION-b" # the second node's region in c18
@@ -109,6 +110,12 @@ host_nvidia_smi() {
 }
 
 multinode() { [ "$NODES" -ge 2 ]; }
+three_nodes() { [ "$NODES" = 3 ]; }
+case "$NODES" in
+  1 | 2) ;;
+  3) if [ "$MODE" = gpu ] || mig_mode; then die "AMPHORA_GPU_NODES=3 is for the aks and kind modes, without MIG"; fi ;;
+  *) die "AMPHORA_GPU_NODES is 1, 2 or 3, not $NODES" ;;
+esac
 
 # The first GPU node (the k3s server, or kind's control plane) and, with two
 # nodes, the second one, by the role label bootstrap.sh gives them.
@@ -119,7 +126,30 @@ node_name() {
   echo "$n"
 }
 second_node() { kubectl get nodes -l "$ROLE_LABEL=second" -o jsonpath='{.items[0].metadata.name}'; }
-gpu_nodes() { if multinode; then echo "$(node_name) $(second_node)"; else node_name; fi; }
+third_node() { kubectl get nodes -l "$ROLE_LABEL=third" -o jsonpath='{.items[0].metadata.name}'; }
+gpu_nodes() {
+  if three_nodes; then echo "$(node_name) $(second_node) $(third_node)"
+  elif multinode; then echo "$(node_name) $(second_node)"
+  else node_name; fi
+}
+
+# node_power <node> off|on: takes a machine away without telling Kubernetes, and gives it back.
+# On AKS its VM is powered off at once, still allocated, so that it can be started again.
+node_power() {
+  if ! aks_mode; then
+    docker "$([ "$2" = off ] && echo pause || echo unpause)" "$1" >/dev/null; return
+  fi
+  # azure:///subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Compute/virtualMachineScaleSets/<set>/virtualMachines/<n>
+  local id group set
+  id="$(kubectl get node "$1" -o jsonpath='{.spec.providerID}')"
+  [[ "$id" =~ /resourceGroups/([^/]+)/.*/virtualMachineScaleSets/([^/]+)/virtualMachines/([0-9]+)$ ]] || return 1
+  group="${BASH_REMATCH[1]}"; set="${BASH_REMATCH[2]}"; id="${BASH_REMATCH[3]}"
+  if [ "$2" = off ]; then
+    az vmss stop -g "$group" -n "$set" --instance-ids "$id" --skip-shutdown -o none
+  else
+    az vmss start -g "$group" -n "$set" --instance-ids "$id" -o none
+  fi
+}
 
 # agent_ssh <command>: runs a command on the second machine (gpu mode), as the same user.
 agent_ssh() {
