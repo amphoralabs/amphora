@@ -4,13 +4,15 @@ What Amphora does not do, or does only partly, today.
 
 - **No independent security review yet.** Nobody outside the project has reviewed its design or code for security.
   Amphora is in beta: try it on a non-critical cluster first.
-- **Validated on single-GPU nodes only, with at most two nodes.** The [GPU validation suite](../test/gpu/README.md) has
+- **Validated on at most two nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
   on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
   PRO 6000 split into four `1g.24gb-me` MIG slices; the general, pod gate and three two-node
   checks on a two-node cluster with one time-sliced L4 per node; and all twenty checks
-  (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices. It has not
-  run on three or more nodes, with several GPUs per node, or with other GPUs. The H100 is split into slices
+  (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices; and the
+  five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks, on one node with two
+  A100. It has not run on three or more nodes, with more than two GPUs in a node, on several nodes with several
+  GPUs each, or with other GPUs. The H100 is split into slices
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
@@ -34,7 +36,7 @@ What Amphora does not do, or does only partly, today.
   time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
   a model's memory. For the same reason the tenant sharing rules apply to the whole node: no other model that
   Amphora places shares a node with a `SingleTenant` model, on any of its GPUs. The GPUs of a node are taken
-  to be of equal size. This is tested without real GPUs only.
+  to be of equal size.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them

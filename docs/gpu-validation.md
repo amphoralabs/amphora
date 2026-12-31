@@ -8,14 +8,15 @@ machine.
 
 | | Validated | Not validated |
 |---|---|---|
-| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices | other GPU models, several GPUs per node. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
+| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
 | Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each) | three or more nodes, managed Kubernetes, OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
-| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-72B-Instruct` on two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
 ([A100 run](#a100-mig-run-2026-12-29)). All checks, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100
-machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)).
+machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)). The checks for several GPUs in one node (`c21`-`c25`) ran on
+a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)).
 
 ## Environment
 
@@ -297,6 +298,45 @@ The run led to these fixes:
   ([#214](https://github.com/amphoralabs/amphora/pull/214)).
 - The readiness check gave a model server one second to answer. SGLang needs slightly more, so its pod never became
   Ready; the limit is now 5 seconds ([#216](https://github.com/amphoralabs/amphora/pull/216)).
+
+## Two-GPU A100 run (2026-12-31)
+
+| Component | Version |
+|---|---|
+| Machine | one Azure `Standard_NC48ads_A100_v4` (2x NVIDIA A100 80 GB), `southcentralus` |
+| OS, driver, GPU Operator, k3s, vLLM, model, cert-manager | as in the [A100 run](#a100-mig-run-2026-12-29) |
+| Amphora | `main` at `8fe9834`, images built from that commit |
+
+The suite ran three times on this machine, with the GPUs shared in a different way each time. Every check that was run passed:
+
+| GPUs | Checks |
+|---|---|
+| Whole GPUs | `c01`-`c10`, `c15`, `c21`-`c24` |
+| Time-sliced, 4 shares each | `c21`, `c23`, `c24` |
+| MIG, 7 `1g.10gb` slices each | `c02`, `c10`-`c14`, `c25` |
+
+New in this run:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c21_gpus_apart` | PASS | Two models ran on two different GPUs, each seeing one, and both answered. With whole GPUs a third model waited until a GPU was free. |
+| `c22_gpus_together` | PASS | One model spread over both GPUs held memory on both and answered; a model asking for three GPUs waited. |
+| `c23_gpus_single_tenant` | PASS | While a `SingleTenant` model ran on one GPU, another model waited although the other GPU was free; it served once the first had gone. |
+| `c24_gpus_too_small` | PASS | With the node labelled as having two GPUs of 6,000 MB, a model counted as 8,192 MB was not placed; with the real memory it served. |
+| `c25_gpus_mig_slices` | PASS | Eight `RegulatedMultiTenant` models of two tenants served, each on a MIG slice of its own, on two GPUs. |
+
+Timings (single runs, image already on the node): new serving pod to `Serving` 47-75 s on whole GPUs, one model on two GPUs 56 s,
+release switch 49 s, regulated release switch 81 s.
+
+More was tried on the same machine, with scripts written for that session (not part of the suite):
+
+| What | Result |
+|---|---|
+| A model too large for one GPU | `Qwen/Qwen2.5-72B-Instruct` (signed) ran on both GPUs. Its files were verified in 105 s, and it was `Serving` after 215 s and answered. An update for which there was no room waited (`ReleaseBlocked`) while the running version kept answering. |
+| Machine restarted with a model on each GPU | Both answered again 155 s after the machine started, with no manual step. |
+| A busy neighbour (`Qwen/Qwen2.5-1.5B-Instruct`; median time of a whole answer, neighbour idle and busy) | A GPU each: 276 and 276 ms. A MIG slice each: 1,110 and 1,110 ms. Sharing one GPU by time-slicing: 274 and 612-620 ms. No request failed. |
+| A program that takes all free memory of a time-sliced GPU | The model beside it answered all 436 requests and did not restart. |
+| Data left in GPU memory | One tenant's program filled the GPU memory with a marker and was killed; another tenant's program then took the memory without clearing it and searched it. It found no marker, and all of the memory it got was zero, with whole GPUs, time-slicing and MIG, and also with both programs on a time-sliced GPU at once. This is one test with one driver version, not a guarantee: time-slicing gives no memory isolation. |
 
 ## Rerunning it
 
