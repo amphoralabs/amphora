@@ -18,10 +18,12 @@ package controller
 
 import (
 	"context"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -38,6 +40,17 @@ func listPausePods(ctx context.Context, poolName string) []corev1.Pod {
 	var pods corev1.PodList
 	Expect(k8sClient.List(ctx, &pods, client.InNamespace(testNamespace), client.MatchingLabels{poolNameLabel: poolName})).To(Succeed())
 	return activePods(pods.Items)
+}
+
+// podRefusingClient refuses every pod, as an API server does that enforces
+// permission for blocking owner references when the manager lacks it.
+type podRefusingClient struct{ client.Client }
+
+func (c podRefusingClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	if _, isPod := obj.(*corev1.Pod); isPod {
+		return apierrors.NewForbidden(corev1.Resource("pods"), obj.GetName(), errors.New("cannot set blockOwnerDeletion"))
+	}
+	return c.Client.Create(ctx, obj, opts...)
 }
 
 var _ = Describe("PausePool Controller", func() {
@@ -105,6 +118,22 @@ var _ = Describe("PausePool Controller", func() {
 			Expect(readyCond).NotTo(BeNil())
 			Expect(readyCond.Status).To(Equal(metav1.ConditionTrue))
 			Expect(readyCond.Reason).To(Equal(reasonPoolFilled))
+		})
+
+		It("reports the pool not-Ready, with the reason, when its pods are refused", func() {
+			reconciler.Client = podRefusingClient{k8sClient}
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: key})
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(listPausePods(ctx, poolName)).To(BeEmpty())
+			var updated amphorav1beta1.PausePool
+			Expect(k8sClient.Get(ctx, key, &updated)).To(Succeed())
+			Expect(updated.Status.CurrentSize).To(BeZero())
+			readyCond := findReady(updated.Status.Conditions)
+			Expect(readyCond).NotTo(BeNil())
+			Expect(readyCond.Status).To(Equal(metav1.ConditionFalse))
+			Expect(readyCond.Reason).To(Equal(reasonCapacityUnavailable))
+			Expect(readyCond.Message).To(ContainSubstring("cannot set blockOwnerDeletion"))
 		})
 
 		It("scales down excess pods when targetSize shrinks", func() {
