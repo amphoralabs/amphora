@@ -5,13 +5,15 @@ A model version takes traffic only after it passes the eval gate, and a version 
 ## Eval gate
 
 Before a version takes traffic, its pod must be Ready and pass a health probe within
-`timeoutMillis`, and, if `canaryConfigMapRef` is set, answer its canary prompts
+`timeoutMillis`, and, if `enabled: true` and `canaryConfigMapRef` are set, answer its canary prompts
 (`/v1/completions`, temperature 0) within `canaryTimeoutMillis` (default 10s; set
 `servedModelName` if the server registers the model under a name other than the deployment's).
 Prompts are sent as they are, without the model's chat template, so the gate does not test the template
 ([limits](limitations.md)).
 The health probe's default limit is 150 ms, enough for vLLM. SGLang generates a token for each health request and
 takes about a second: set `timeoutMillis` higher for it, for example `5000`.
+Canaries and checkers run only with `evalGate.enabled: true`. Without it only the health probe runs: `kubectl apply` prints a warning, and
+`QualityVerified` stays `False`.
 The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
 `{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
 `match` (answers are whitespace-trimmed first):

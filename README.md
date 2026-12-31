@@ -54,7 +54,7 @@ refused until you add a model signer): without caller identity, for example, the
 proxy does not check who is calling, and any caller can reach any model. Placement, tenancy and the release checks work out of the box.
 
 The load, location and connect checks can also cover model servers Amphora does not run (a vLLM
-Deployment, KServe or OpenShift AI) through a pod gate that is turned on per namespace.
+Deployment or KServe) through a pod gate that is turned on per namespace.
 
 If you already route requests through an Envoy-based inference gateway, Amphora can work behind it
 instead of its own proxy: it answers the gateway's access check for every request, the gateway reaches

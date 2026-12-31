@@ -324,7 +324,7 @@ record). Pickle weights beside safetensors are refused either way.
 
 Admission webhooks on pods, limited by their `namespaceSelector`
 to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Amphora does not run
-(a vLLM Deployment, KServe or OpenShift AI predictors) get the same checks. Pods are checked when
+(a vLLM Deployment or KServe predictors) get the same checks. Pods are checked when
 they are created (and images again when they change), so pods already running when a namespace is
 labelled are not checked until they are re-created. Setting it up: [install](install.md).
 - **Since when:** the manager stamps each labelled namespace with the annotation

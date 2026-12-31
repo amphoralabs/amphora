@@ -370,8 +370,8 @@ which allows both for every deployment and notes in the audit record how many Py
 verified folder held. When upgrading, update the `amphora-modelverify` image together with the manager:
 an earlier verifier image does not know the flag the manager then passes to it.
 
-**Optional: put a model server you already run behind the gate.** For a vLLM Deployment, KServe or
-OpenShift AI predictor that Amphora does not create, the [pod gate](security-controls.md#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
+**Optional: put a model server you already run behind the gate.** For a vLLM Deployment or KServe
+predictor that Amphora does not create, the [pod gate](security-controls.md#pod-gate-for-model-servers-amphora-does-not-run-opt-in)
 checks every pod of a namespace you label. Turn on signed images, and signed model files if you use
 them, as above; then mark the namespace and block its outbound connections (below). The gate checks what
 runs, not who reaches it: behind a gateway in gateway mode, such servers are only partly protected
