@@ -430,12 +430,13 @@ whose model files do not match their signature stays in `Init:Error`, and
 ## On OpenShift
 
 Tested by hand on 2026-12-31 with v0.1.0-beta.2 on OpenShift 4.22.14 (OpenShift Local, one node, **no GPU**), installed with kustomize and with
-Helm as described above, without changes for OpenShift. Not tested: the NVIDIA GPU Operator on OpenShift, OpenShift AI, other OpenShift versions
+Helm as described above, without changes for OpenShift. The checks used a stub model server and, in place of the GPU Operator's, a `RuntimeClass`
+named `nvidia` that runs `crun`; vLLM (its CPU build, with Qwen2.5-0.5B) was run separately. Not tested: the NVIDIA GPU Operator on OpenShift, OpenShift AI, other OpenShift versions
 and several nodes.
 
 Everything ran under OpenShift's default `restricted-v2` security context constraint: the manager, the proxy and the model pods. These worked:
 releasing a new version while requests kept being answered, signed model files (a changed file was refused), regions, the network policies, the pod gate
-for a Deployment of its own, and uninstalling. Two things differ from other clusters:
+for an ordinary Deployment that Amphora did not create, and uninstalling. Two things differ from other clusters:
 
 **`PausePool` needs one more permission with v0.1.0-beta.2 and earlier.** OpenShift refuses the pool's pods with `cannot set blockOwnerDeletion`, and the
 pool stays empty; deployments still start, without the faster start. Grant it:
@@ -446,7 +447,8 @@ kubectl create clusterrolebinding amphora-pausepool-finalizers --clusterrole=amp
   --serviceaccount=amphora-system:amphora-controller-manager
 ```
 
-Later releases include it.
+The fix is not in v0.1.0-beta.2; releases after it include the permission. Remove these two objects when you upgrade or uninstall:
+`kubectl delete clusterrole,clusterrolebinding amphora-pausepool-finalizers`.
 
 **vLLM needs a writable home folder.** OpenShift runs containers under a random user ID whose home is `/`, which it may not write to. The stock
 CPU image of vLLM v0.36.0 then starts and reports healthy, but stops at the first request (`Permission denied: '/.triton'`). Set `HOME`, and give it more shared
