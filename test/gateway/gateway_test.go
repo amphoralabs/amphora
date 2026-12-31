@@ -515,8 +515,15 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			time.Sleep(5 * time.Second)
 		}
 		codes := stop()
-		Expect(codes).To(HaveLen(1), "status codes during three releases: %v", codes)
 		Expect(codes[code200]).To(BeNumerically(">", 100))
+		if gatewayKind() == agentgateway {
+			// Its endpoint picker can name the new pod a moment before
+			// agentgateway itself knows it ("no backends available"; see
+			// docs/limitations.md). Nothing else may fail.
+			Expect(codes["503"]*100).To(BeNumerically("<", codes[code200]), "503s during three releases: %v", codes)
+			delete(codes, "503")
+		}
+		Expect(codes).To(HaveLen(1), "status codes during three releases: %v", codes)
 	})
 
 	It("approves a model of a server Amphora does not run once all its pods went through the pod gate", func() {

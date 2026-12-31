@@ -137,7 +137,12 @@ What Amphora does not do, or does only partly, today.
   configurations pass both) leaves routes on them open in the same way. A request on the tenant's own
   KServe path reaches that server when the body names any serving model of the tenant, and the audit
   record names that model, not the server. Pool pods created before `--pod-tls-gateway-clients` was set
-  keep their old sidecar until they are replaced. The automated tests (`make test-gateway`) cover it
+  keep their old sidecar until they are replaced. With agentgateway, a few requests can get `503`
+  ("no backends available") at the moment a new version takes over: its endpoint picker can name the new
+  pod just before agentgateway knows it. In two tests in
+  kind, with requests sent without a pause during three releases, that was 10 of 34,854 and 40 of 38,804
+  requests; a retry policy in agentgateway did not prevent it, so let clients
+  retry. Istio had none. The automated tests (`make test-gateway`) cover it
   with Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster only; other
   gateways and real GPUs are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never

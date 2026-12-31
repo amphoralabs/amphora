@@ -79,7 +79,7 @@ eval gate on it while the old version keeps serving. Only when it passes, and it
 recorded, does `status.endpoint` switch to it in one update, and the label
 `amphora.amphora.sh/serving: "true"` (for routing by pod label, such as an inference gateway's pool)
 moves to it from the old pod (the new pod gets it before the old one loses it, so a pool that selects it
-is not empty in between); the old pod is then deleted, and keeps
+is not empty in between; [with agentgateway](limitations.md) a few requests can still fail); the old pod is then deleted, and keeps
 running for 25 seconds more so that requests it is answering can finish; an answer that takes longer
 may be cut off, and pods that came from a pause pool or were created by an earlier Amphora version have no such wait:
 requests that reach them while traffic moves may fail too. If the new version fails, it is removed
