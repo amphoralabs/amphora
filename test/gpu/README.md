@@ -173,7 +173,7 @@ has its own auto-shutdown, and `run` joins the second to the first's cluster as 
 
 For two GPUs in one VM set `AMPHORA_AZURE_VM_SIZE=Standard_NC48ads_A100_v4` (quota: 48 vCPUs of that family).
 `again` runs the suite, or the checks named, once more on the same VM with other settings, so one VM covers all three ways of sharing
-its GPUs. Turn MIG on last: the scripts do not turn it off again. This has not been run on Azure yet.
+its GPUs. Turn MIG on last: the scripts do not turn it off again.
 
 ```bash
 export AMPHORA_AZURE_REGION=<region> AMPHORA_AZURE_VM_SIZE=Standard_NC48ads_A100_v4

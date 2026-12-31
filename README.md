@@ -1,6 +1,7 @@
 # Amphora
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/amphoralabs/amphora/badge)](https://scorecard.dev/viewer/?uri=github.com/amphoralabs/amphora)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/19107/badge)](https://www.bestpractices.dev/projects/19107)
 [![Artifact Hub](https://img.shields.io/endpoint?url=https://artifacthub.io/badge/repository/amphora)](https://artifacthub.io/packages/helm/amphora/amphora)
 
 **A security and release gate for the AI models you run on your own Kubernetes GPU clusters.**
@@ -23,7 +24,7 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 [try it locally](docs/try-it-locally.md).
 
 > **Status: beta** (latest pre-release
-> [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1)).
+> [`v0.1.0-beta.2`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.2)).
 > Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
 > passed the [GPU validation suite](docs/gpu-validation.md) with vLLM: on one NVIDIA L4 (time-sliced), on
 > one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one machine with
@@ -107,7 +108,7 @@ a small vLLM model behind it.
 You need Kubernetes 1.34+, cert-manager, GPU nodes labelled with their memory
 (`amphora.amphora.sh/gpu-vram-mb`) and region (`topology.kubernetes.io/region`), and a `nvidia`
 RuntimeClass. Install the operator and proxy as described in [docs/install.md](docs/install.md) (the
-newest pre-release is [`v0.1.0-beta.1`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.1);
+newest pre-release is [`v0.1.0-beta.2`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.2);
 its images and `amphora-audit` binaries are signed and come with SBOMs and build provenance), then deploy a model:
 
 ```yaml

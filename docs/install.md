@@ -34,16 +34,16 @@ mutual TLS to model pods, or `config/default` for plaintext:
 ```yaml
 # kustomization.yaml
 resources:
-- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-beta.1
+- https://github.com/amphoralabs/amphora//config/samples/podtls?ref=v0.1.0-beta.2
 images:
-- {name: controller, newName: ghcr.io/amphoralabs/amphora-manager, newTag: v0.1.0-beta.1}
-- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-beta.1}
+- {name: controller, newName: ghcr.io/amphoralabs/amphora-manager, newTag: v0.1.0-beta.2}
+- {name: proxy, newName: ghcr.io/amphoralabs/amphora-proxy, newTag: v0.1.0-beta.2}
 patches:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-
-      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-beta.1
+      value: --pod-tls-sidecar-image=ghcr.io/amphoralabs/amphora-podtls:v0.1.0-beta.2
 ```
 
 The sample already sets `--pod-tls-sidecar-image` to a placeholder (`amphora-podtls:latest`, which is
@@ -59,7 +59,7 @@ in `amphora-system` to become Available.
 With Helm instead: the chart in `charts/amphora` installs the same objects as `config/samples/podtls`
 (its [README](../charts/amphora/README.md) lists the values; it is also listed on
 [Artifact Hub](https://artifacthub.io/packages/helm/amphora/amphora)). Each release publishes it to ghcr.io:
-`helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.1 -n amphora-system --create-namespace`.
+`helm install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 -n amphora-system --create-namespace`.
 
 Both run two replicas, spread across nodes where the cluster has more than one, each with a
 PodDisruptionBudget that keeps one running during a node drain. The manager replicas elect a leader:
@@ -92,7 +92,9 @@ pods are replaced during an upgrade from that release or an earlier one, creatin
 `ModelDeployment` can be refused in the same way; running models are not affected.
 
 **2. Prepare each tenant namespace.** With the TLS sidecar, pods mount a fixed-name Secret and stay
-in `ContainerCreating` until it exists (first command). The network policies apply either way:
+in `ContainerCreating` until it exists (first command). The network policies apply either way.
+The `config/` paths here and in the later steps are in a checkout of the release
+(`git clone --branch v0.1.0-beta.2 https://github.com/amphoralabs/amphora`):
 
 ```bash
 NS=team-a
@@ -106,11 +108,10 @@ kubectl apply -n "$NS" -f config/networkpolicy/model-pod-egress.yaml        # wi
 (next step), any caller that can reach the Service can use any model.
 
 **4. Identify callers.** The proxy can require a client certificate from every caller and let it reach
-only the models in the namespace the certificate names. The settings below are newer than
-v0.1.0-beta.1 and need a checkout. With Helm, run there
-`helm upgrade --install amphora ./charts/amphora -n amphora-system --create-namespace --reset-then-reuse-values --set proxy.callerCertificates.enabled=true`
-(Helm 3.14 or newer). With kustomize, replace the URL under `resources` in step 1's kustomization with the
-relative path to `config/samples/podtls-callers` in the checkout, and keep the images and the patch.
+only the models in the namespace the certificate names. With Helm, run
+`helm upgrade --install amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 -n amphora-system --create-namespace --reset-then-reuse-values --set proxy.callerCertificates.enabled=true`
+(Helm 3.14 or newer). With kustomize, change `config/samples/podtls` to `config/samples/podtls-callers`
+under `resources` in step 1's kustomization, and keep the images and the patch.
 This adds a CA for callers (the `amphora-callers` issuer in
 `amphora-system`), issues the proxy a serving certificate, and switches the `amphora-proxy` Service from
 http to https on the same port, so change your clients at the same time.
@@ -312,7 +313,7 @@ Give the manager the key and the verifier image the same way:
 - target: {kind: Deployment, labelSelector: control-plane=controller-manager}
   patch: |-
     - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-signing-public-key=/etc/amphora/model-signing/model.pub}
-    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-beta.1}
+    - {op: add, path: /spec/template/spec/containers/0/args/-, value: --model-verifier-image=ghcr.io/amphoralabs/amphora-modelverify:v0.1.0-beta.2}
     - {op: add, path: /spec/template/spec/containers/0/volumeMounts/-, value: {name: model-signing, mountPath: /etc/amphora/model-signing, readOnly: true}}
     - {op: add, path: /spec/template/spec/volumes/-, value: {name: model-signing, configMap: {name: amphora-model-signing}}}
 ```
@@ -470,14 +471,14 @@ Images are signed keyless with cosign and each release carries a CycloneDX SBOM 
 To check an image, with cosign v3.1 or newer:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-beta.1 --new-bundle-format=false \
+cosign verify ghcr.io/amphoralabs/amphora-manager:v0.1.0-beta.2 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Images of releases up to v0.1.0-beta.1 need `--new-bundle-format=false`: they are signed in cosign's older
 format, and without the flag cosign v3 checks only the build provenance where a release has one, not the
-image signature. Leave the flag out for images of later releases and for the chart.
+image signature. Leave the flag out, as above, for images of later releases and for the chart.
 
 Each image and each `amphora-audit` binary also has signed SLSA build provenance: which workflow,
 commit and tag built that exact digest. Check it with the GitHub CLI (releases up to v0.1.0-alpha.11
@@ -496,11 +497,11 @@ The Helm chart is signed and attested the same way, from v0.1.0-alpha.13 on. Its
 leading `v`:
 
 ```bash
-cosign verify ghcr.io/amphoralabs/charts/amphora:0.1.0-beta.1 \
+cosign verify ghcr.io/amphoralabs/charts/amphora:0.1.0-beta.2 \
   --certificate-identity-regexp 'https://github.com/amphoralabs/amphora/\.github/workflows/release\.yml@refs/tags/v.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
-gh attestation verify oci://ghcr.io/amphoralabs/charts/amphora:0.1.0-beta.1 --repo amphoralabs/amphora \
-  --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-beta.1
+gh attestation verify oci://ghcr.io/amphoralabs/charts/amphora:0.1.0-beta.2 --repo amphoralabs/amphora \
+  --signer-workflow amphoralabs/amphora/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-beta.2
 ```
 
 Maintainers can check the release pipeline without publishing: **Actions -> Release -> Run workflow**
