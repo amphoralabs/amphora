@@ -67,6 +67,9 @@ What Amphora does not do, or does only partly, today.
   15 minutes, and fails on any failed request, a restarted manager or proxy pod, or manager or proxy
   memory that keeps growing. Its cluster has two nodes; up to 20 more deployments (as many as the
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
+- **Undoing an update that waits for room does not cancel it.** Amphora compares version numbers, not contents,
+  so the restored settings count as one more update: the deployment stays `ReleaseBlocked`, and the pod is
+  replaced once there is room. The running version keeps serving meanwhile.
 - **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
   running that long (it also holds its GPU share until then), and longer answers may be cut off. A new version
   that is rolled back, and a pod removed because its node left the allowed regions, stop at once. So does a pod
