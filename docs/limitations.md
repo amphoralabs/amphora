@@ -20,7 +20,7 @@ What Amphora does not do, or does only partly, today.
   two deployments of the same model have two names, and requests are not shared between them. It also cannot
   split a model across machines. Spreading one model over two whole GPUs of one machine has been tested with
   vLLM (`nvidia.com/gpu: 2` and `--tensor-parallel-size 2`; `c22` in the GPU validation suite). A new version
-  gets a second pod while it is checked and rolled out, and the old one runs for 25 seconds more.
+  gets a second pod while it is checked and rolled out.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
   `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
