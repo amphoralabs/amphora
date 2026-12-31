@@ -112,5 +112,5 @@ too. After a manager restart the current step starts over, because the counts ar
 which sees the proxy's and the gateways' requests alike; see
 [Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in). The new
 version carries the label `amphora.amphora.sh/serving: "next"` while it is rolled out, and gets its first
-requests about 5s after the label is set (until then `status.rollout.weight` is 0), so that a gateway
-knows the pod by then.
+requests about 5s after the label is set (until then `status.rollout.weight` is 0), to give a
+gateway time to learn of the pod.

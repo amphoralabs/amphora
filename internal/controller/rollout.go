@@ -53,7 +53,8 @@ const (
 	defaultRolloutMaxErrorRate = 5
 	rolloutCheckInterval       = 5 * time.Second
 	// rolloutSettle is how long the candidate carries ServingLabelNext before
-	// it gets its first share of traffic. A gateway learns a pool's pods a
+	// it gets its first share of traffic: a fixed wait, not a check that a
+	// gateway knows the pod. A gateway learns a pool's pods a
 	// moment after the label is set, and refuses requests sent to a pool it
 	// still believes empty.
 	rolloutSettle = 5 * time.Second

@@ -335,7 +335,7 @@ type RolloutStatus struct {
 	Endpoint string `json:"endpoint"`
 
 	// Weight is the percentage of requests sent to Endpoint. It is 0 for a
-	// few seconds at the start, while gateways learn of the new version.
+	// few seconds at the start, to give gateways time to learn of the pod.
 	Weight int32 `json:"weight"`
 
 	// Step is the index of the current step in spec.rollout.steps.

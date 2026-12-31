@@ -32,7 +32,8 @@ import (
 // and is published as status.endpoint. Anything that routes by pod label,
 // such as an inference gateway's pool selector, can select on it to reach
 // only tested versions: a pod that is starting, being checked, a release
-// candidate or rolled back never carries it. During a gradual rollout the new
+// candidate or rolled back never carries it. While a release switches, the
+// version that served until now keeps it until the new one has it. During a gradual rollout the new
 // version, which passed the checks too, carries ServingLabelNext instead, so
 // a second pool can select it for its share of traffic.
 const (
@@ -42,7 +43,7 @@ const (
 	ServingLabelNext = "next"
 )
 
-// servingPodName is the pod of md that may carry ServingLabel, or "".
+// servingPodName is the pod of md that should carry ServingLabel, or "".
 func servingPodName(md *amphorav1beta1.ModelDeployment) string {
 	if md.Status.Phase != PhaseServing || md.Status.Endpoint == "" {
 		return ""
