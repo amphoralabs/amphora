@@ -52,6 +52,12 @@ const (
 	defaultRolloutStepSeconds  = 60
 	defaultRolloutMaxErrorRate = 5
 	rolloutCheckInterval       = 5 * time.Second
+	// rolloutSettle is how long the candidate carries ServingLabelNext before
+	// it gets its first share of traffic: a fixed wait, not a check that a
+	// gateway knows the pod. A gateway learns a pool's pods a
+	// moment after the label is set, and refuses requests sent to a pool it
+	// still believes empty.
+	rolloutSettle = 5 * time.Second
 
 	auditDecisionRolloutStep = "step"
 	auditDetailWeight        = audit.DetailWeight
@@ -60,7 +66,8 @@ const (
 // tallyKey identifies one rollout: a candidate of model.
 func tallyKey(model, pod string) string { return model + "|" + pod }
 
-// startRollout sends the first step's share of traffic to the candidate.
+// startRollout publishes the candidate with no share of traffic yet;
+// advanceRollout gives it the first step's after rolloutSettle.
 func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphorav1beta1.ModelDeployment,
 	model string, pod *corev1.Pod, res releaseResult) (ctrl.Result, error) {
 	counts, err := r.Traffic.ReadNext(ctx, model, pod.Name)
@@ -69,13 +76,11 @@ func (r *ModelDeploymentReconciler) startRollout(ctx context.Context, md *amphor
 	}
 	r.tallies.Store(tallyKey(model, pod.Name), newTrafficTally(counts))
 	md.Status.Rollout = &amphorav1beta1.RolloutStatus{
-		Pod: pod.Name, Endpoint: res.endpoint, Weight: md.Spec.Rollout.Steps[0], StepStartedAt: metav1.Now(),
+		Pod: pod.Name, Endpoint: res.endpoint, StepStartedAt: metav1.Now(),
 		ModelFilesDigest: res.digest, QualityReason: res.qualityReason, QualityMessage: res.qualityMessage,
 	}
-	r.recordRolloutStep(ctx, md)
-	log.FromContext(ctx).Info("rollout started", "model", model, "candidate", pod.Name,
-		"weight", md.Status.Rollout.Weight)
-	return r.holdRelease(ctx, md, model, reasonRolloutInProgress, rolloutMessage(md), rolloutCheckInterval)
+	log.FromContext(ctx).Info("rollout started", "model", model, "candidate", pod.Name)
+	return r.holdRelease(ctx, md, model, reasonRolloutInProgress, rolloutMessage(md), rolloutSettle)
 }
 
 // advanceRollout judges the candidate on its traffic so far: rolls it back,
@@ -125,6 +130,16 @@ func (r *ModelDeploymentReconciler) advanceRollout(ctx context.Context, md *amph
 	if total.Errors > 0 && total.Errors*100 > maxErrors*total.Requests {
 		return r.failRelease(ctx, md, model, pod, reasonRolloutErrors, fmt.Errorf(
 			"%d of %d requests to the new version failed (limit %d%%)", total.Errors, total.Requests, maxErrors))
+	}
+
+	if ro.Weight == 0 {
+		if left := rolloutSettle - time.Since(ro.StepStartedAt.Time); left > 0 {
+			return r.holdRelease(ctx, md, model, reasonRolloutInProgress, rolloutMessage(md), left)
+		}
+		ro.Weight, ro.StepStartedAt, ro.StepStartRequests = spec.Steps[0], metav1.Now(), total.Requests
+		r.recordRolloutStep(ctx, md)
+		log.FromContext(ctx).Info("rollout step", "model", model, "candidate", pod.Name, "weight", ro.Weight)
+		return r.holdRelease(ctx, md, model, reasonRolloutInProgress, rolloutMessage(md), rolloutCheckInterval)
 	}
 
 	stepSeconds := spec.StepSeconds
