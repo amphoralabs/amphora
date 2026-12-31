@@ -287,6 +287,62 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		Expect(labelled(name)).To(BeFalse())
 	})
 
+	It("never leaves the serving label without a pod while a new version takes over", func() {
+		serve("rel-label-gap", 80000)
+		old := mdKey.Name + "-serve"
+		candidate := fmt.Sprintf("%s-serve-%d", mdKey.Name, changeSpec(newImageSpec))
+		reconcileOnce()
+		candidateReady(candidate)
+
+		var seen [][2]bool // old, new: after each change of a pod
+		reconciler.Client = patchHookClient{Client: k8sClient, after: func() {
+			seen = append(seen, [2]bool{labelled(old), labelled(candidate)})
+		}}
+		reconcileOnce()
+		reconciler.Client = k8sClient
+		Expect(get().Status.ActivePod).To(Equal(candidate))
+		Expect(seen).To(ContainElement([2]bool{true, true}), "both passed the checks")
+		Expect(seen).NotTo(ContainElement([2]bool{false, false}), "a gateway would have nowhere to send requests")
+		Expect(labelled(candidate)).To(BeTrue())
+	})
+
+	It("takes the serving label from the old version even when the new one cannot be labelled", func() {
+		serve("rel-label-stuck", 80000)
+		old := mdKey.Name + "-serve"
+		candidate := fmt.Sprintf("%s-serve-%d", mdKey.Name, changeSpec(newImageSpec))
+		reconcileOnce()
+		candidateReady(candidate)
+
+		md := get()
+		md.Status.ActivePod = candidate
+		reconciler.Client = patchHookClient{Client: k8sClient, refuse: candidate}
+		Expect(reconciler.syncServingLabel(ctx, &md)).NotTo(Succeed())
+		reconciler.Client = k8sClient
+		Expect(labelled(old)).To(BeFalse())
+	})
+
+	It("takes the serving label from an unchecked pod before anything else", func() {
+		serve("rel-label-forged", 80000)
+		old := mdKey.Name + "-serve"
+		candidate := fmt.Sprintf("%s-serve-%d", mdKey.Name, changeSpec(newImageSpec))
+		reconcileOnce()
+		candidateReady(candidate)
+		for name, value := range map[string]string{candidate: servingLabelValue, old: ""} {
+			var pod corev1.Pod
+			Expect(k8sClient.Get(ctx, podKey(name), &pod)).To(Succeed())
+			Expect(reconciler.patchServingLabel(ctx, &pod, value)).To(Succeed())
+		}
+
+		md := get()
+		var seen [][2]bool
+		reconciler.Client = patchHookClient{Client: k8sClient, after: func() {
+			seen = append(seen, [2]bool{labelled(old), labelled(candidate)})
+		}}
+		Expect(reconciler.syncServingLabel(ctx, &md)).To(Succeed())
+		reconciler.Client = k8sClient
+		Expect(seen).To(Equal([][2]bool{{false, false}, {true, false}}))
+	})
+
 	It("holds a release with no room beside the serving pod", func() {
 		serve("rel-room", 12000) // room for one 8 GiB pod only
 		gen := changeSpec(newImageSpec)
@@ -438,9 +494,14 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 		var traffic *fakeTraffic
 		const replica = "proxy-1"
 
-		// startRollout serves the deployment, changes its spec to roll out
-		// with rollout, and gets the candidate through the gate.
-		startRollout := func(name string, rollout amphorav1beta1.RolloutSpec) string {
+		endStep := func() {
+			md := get()
+			md.Status.Rollout.StepStartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
+			Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
+		}
+		// passGate serves the deployment, changes its spec to roll out with
+		// rollout, and gets the candidate through the gate.
+		passGate := func(name string, rollout amphorav1beta1.RolloutSpec) string {
 			serve(name, 80000)
 			traffic = &fakeTraffic{counts: map[string]TrafficCounts{replica: {Requests: 7, Errors: 7}}}
 			reconciler.Traffic = traffic
@@ -454,15 +515,17 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			reconcileOnce()
 			return candidate
 		}
+		// startRollout is passGate, up to the first step's share of traffic.
+		startRollout := func(name string, rollout amphorav1beta1.RolloutSpec) string {
+			candidate := passGate(name, rollout)
+			endStep()
+			reconcileOnce()
+			return candidate
+		}
 		// count sets what the proxy has counted for the new version, on top
 		// of the 7 failures counted before the rollout began.
 		count := func(requests, errs int64) {
 			traffic.counts = map[string]TrafficCounts{replica: {Requests: 7 + requests, Errors: 7 + errs}}
-		}
-		endStep := func() {
-			md := get()
-			md.Status.Rollout.StepStartedAt = metav1.NewTime(time.Now().Add(-time.Hour))
-			Expect(k8sClient.Status().Update(ctx, &md)).To(Succeed())
 		}
 
 		It("moves traffic step by step, then gives the new version all of it", func() {
@@ -512,6 +575,19 @@ var _ = Describe("Releasing a changed spec of a Serving deployment", func() {
 			Expect(released().Status).To(Equal(metav1.ConditionTrue))
 			Expect(gone(old)).To(BeTrue())
 			Expect(labelled(candidate)).To(BeTrue())
+		})
+
+		It("labels the new version for a gateway's second pool before any request is sent to it", func() {
+			candidate := passGate("roll-settle", amphorav1beta1.RolloutSpec{Steps: []int32{50}})
+			Expect(servingLabelOf(candidate)).To(Equal(ServingLabelNext))
+			Expect(get().Status.Rollout).NotTo(BeNil())
+			Expect(get().Status.Rollout.Weight).To(BeZero())
+			reconcileOnce()
+			Expect(get().Status.Rollout.Weight).To(BeZero(), "a gateway may not know the pod yet")
+
+			endStep()
+			reconcileOnce()
+			Expect(get().Status.Rollout.Weight).To(Equal(int32(50)))
 		})
 
 		It("rolls back when too many of the new version's requests fail", func() {
@@ -638,6 +714,26 @@ func mustAuditKey() (ed25519.PublicKey, ed25519.PrivateKey) {
 	pub, err := audit.ParsePublicKey(pubPEM)
 	Expect(err).NotTo(HaveOccurred())
 	return pub, priv
+}
+
+// patchHookClient calls after once a patch is done, and refuses patches of
+// the object named refuse.
+type patchHookClient struct {
+	client.Client
+	after  func()
+	refuse string
+}
+
+func (c patchHookClient) Patch(ctx context.Context, obj client.Object, patch client.Patch,
+	opts ...client.PatchOption) error {
+	if c.refuse != "" && obj.GetName() == c.refuse {
+		return errors.New("patch refused")
+	}
+	err := c.Client.Patch(ctx, obj, patch, opts...)
+	if c.after != nil {
+		c.after()
+	}
+	return err
 }
 
 // patchFailingClient refuses every patch, as an API server that rejects

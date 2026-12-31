@@ -78,7 +78,8 @@ server settings, gate settings, resources) is never applied to the pod in servic
 eval gate on it while the old version keeps serving. Only when it passes, and its promotion is
 recorded, does `status.endpoint` switch to it in one update, and the label
 `amphora.amphora.sh/serving: "true"` (for routing by pod label, such as an inference gateway's pool)
-moves to it from the old pod; the old pod is then deleted, and keeps
+moves to it from the old pod (the new pod gets it before the old one loses it, so a pool that selects it
+is not empty in between); the old pod is then deleted, and keeps
 running for 25 seconds more so that requests it is answering can finish; an answer that takes longer
 may be cut off, and pods that came from a pause pool or were created by an earlier Amphora version have no such wait:
 requests that reach them while traffic moves may fail too. If the new version fails, it is removed
@@ -110,4 +111,6 @@ too. After a manager restart the current step starts over, because the counts ar
 (inference gateways call model pods), the counts come from the new version's TLS sidecar instead,
 which sees the proxy's and the gateways' requests alike; see
 [Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in). The new
-version carries the label `amphora.amphora.sh/serving: "next"` while it is rolled out.
+version carries the label `amphora.amphora.sh/serving: "next"` while it is rolled out, and gets its first
+requests about 5s after the label is set (until then `status.rollout.weight` is 0), so that a gateway
+knows the pod by then.
