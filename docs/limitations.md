@@ -16,6 +16,10 @@ What Amphora does not do, or does only partly, today.
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
+- **One deployment is one pod on one machine.** Amphora does not run several copies of a model under one name:
+  two deployments of the same model have two names, and requests are not shared between them. It also cannot
+  split a model across machines. One model on two GPUs in the same machine has been tested
+  (`c22` in the GPU validation suite). A second pod runs only while a new version is checked and rolled out.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
   `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
