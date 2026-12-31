@@ -50,7 +50,7 @@ if gpu_mode; then
     fi
   done
   # k3s crashes and restarts (each one also drops every port-forward).
-  run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
+  aks_mode || run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
 fi
 cp -R "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
 (cd "$REPO_ROOT" && git rev-parse HEAD) >"$dir/commit.txt"

@@ -15,6 +15,12 @@
 # With AMPHORA_GPU_NODES=2, a second machine (AMPHORA_GPU_AGENT) joins as a k3s
 # agent and gets the same GPU sharing, labels, images and model files; in kind
 # mode the cluster gets a worker node.
+#
+# aks mode (run by aks.sh) installs the same on an existing AKS cluster, from any machine:
+# the GPU Operator also installs the driver, and the Amphora images are always pulled.
+#
+# `bootstrap.sh prepare` only does what needs no cluster (tools, model files, keys), so that
+# aks.sh can do it before it rents anything.
 source "$(dirname "$0")/lib.sh"
 
 K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
@@ -91,6 +97,35 @@ cluster_gpu() {
   if multinode; then join_agent; fi
 
   command -v helm >/dev/null || install_helm
+  # On k3s only the socket is set: the toolkit adds its runtime through the
+  # drop-in directory k3s's containerd config imports.
+  gpu_operator --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" \
+    --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock
+  label_gpu_nodes
+  if [ -z "$TAG" ]; then
+    command -v docker >/dev/null || apt_install docker.io docker-buildx
+    build_images "sudo k3s ctr -n k8s.io images import -"
+    if multinode; then build_images "agent_ssh sudo k3s ctr -n k8s.io images import -"; fi
+  fi
+}
+
+# The cluster aks.sh made: its GPU nodes come without a driver, so the GPU Operator installs one.
+cluster_aks() {
+  check_context
+  [ -n "$TAG" ] || die "set AMPHORA_TAG: on AKS the Amphora images are pulled from $REGISTRY"
+  if multinode || mig_mode; then die "aks mode has one GPU node and no MIG"; fi
+  command -v helm >/dev/null || die "helm is needed"
+  local node; node="$(kubectl get nodes -l "$AKS_GPU_POOL" -o jsonpath='{.items[0].metadata.name}')"
+  [ -n "$node" ] || die "no node labelled $AKS_GPU_POOL"
+  kubectl label node "$node" --overwrite "$ROLE_LABEL=first" >/dev/null
+  loader_pod # the model server's image is large: it is pulled while the driver installs
+  gpu_operator --set driver.enabled=true
+  label_gpu_nodes
+}
+AKS_GPU_POOL=kubernetes.azure.com/agentpool=gpu
+
+# gpu_operator [helm flags...]: installs it and waits until every GPU node offers its shares or slices.
+gpu_operator() {
   kubectl create namespace gpu-operator --dry-run=client -o yaml | kubectl apply -f -
   kubectl apply -n gpu-operator -f - <<EOF
 apiVersion: v1
@@ -123,24 +158,14 @@ EOF
       --set-string 'migManager.env[0].value=true')
   fi
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
-  # On k3s only the socket is set: the toolkit adds its runtime through the
-  # drop-in directory k3s's containerd config imports.
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
-    --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" "${sharing[@]}" \
-    --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
-    --timeout 20m
+    "${sharing[@]}" "$@" --timeout 20m
   local node
   if mig_mode; then
     wait_for 900 mig_managers_ready || die "the GPU Operator's MIG manager is not Ready on every GPU node"
     for node in $(gpu_nodes); do mig_node "$node" || die "$node does not offer at least two $(gpu_resource) slices"; done
   else
-    for node in $(gpu_nodes); do wait_for 600 gpu_shares_offered "$node" || die "$node does not offer each GPU $GPU_SHARES times"; done
-  fi
-  label_gpu_nodes
-  if [ -z "$TAG" ]; then
-    command -v docker >/dev/null || apt_install docker.io docker-buildx
-    build_images "sudo k3s ctr -n k8s.io images import -"
-    if multinode; then build_images "agent_ssh sudo k3s ctr -n k8s.io images import -"; fi
+    for node in $(gpu_nodes); do wait_for 1200 gpu_shares_offered "$node" || die "$node does not offer each GPU $GPU_SHARES times"; done
   fi
 }
 
@@ -242,7 +267,7 @@ apt_install() {
 
 tools() {
   if [ ! -x "$VENV/bin/model_signing" ]; then
-    if gpu_mode; then apt_install python3-venv python3-pip; fi
+    if [ "$MODE" = gpu ]; then apt_install python3-venv python3-pip; fi
     if ! python3 -m venv "$VENV" 2>/dev/null; then
       # No ensurepip here: an empty venv, given its own pip by the system one.
       rm -rf "$VENV"; python3 -m venv --without-pip "$VENV"
@@ -256,9 +281,8 @@ tools() {
   fi
 }
 
-# Puts the model directory, a tampered copy and their signatures under
-# $MODELS_DIR/models on the node.
-model_files() {
+# Stages the model directory, a tampered copy and their signatures in $STATE/models.
+stage_models() {
   local stage="$STATE/models" key="$STATE/model.key"
   mkdir -p "$stage"
   if [ ! -d "$stage/qwen" ]; then
@@ -287,8 +311,14 @@ model_files() {
   rm -rf "$stage/tampered"; cp -R "$stage/qwen" "$stage/tampered"; cp "$stage/qwen.sig" "$stage/tampered.sig"
   echo ' ' >>"$stage/tampered/config.json"
   certificate_signatures "$stage"
+}
 
-  if gpu_mode; then
+# Puts the staged files under $MODELS_DIR/models on every GPU node.
+place_models() {
+  local stage="$STATE/models"
+  if aks_mode; then
+    place_models_aks "$stage"
+  elif gpu_mode; then
     sudo mkdir -p "$MODELS_DIR"
     sudo rm -rf "$MODELS_DIR/models"; sudo cp -r "$stage" "$MODELS_DIR/models"
     # The model server and the verifier run as non-root users.
@@ -306,6 +336,53 @@ model_files() {
       docker exec "$node" chmod -R a+rX "$MODELS_DIR"
     done
   fi
+}
+
+# loader_pod: a pod on the GPU node that can write its model directory. It uses the model
+# server's image, which the node needs anyway.
+loader_pod() {
+  kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: amphora-gpu-loader, namespace: default}
+spec:
+  nodeSelector: {$ROLE_LABEL: first}
+  restartPolicy: Never
+  containers:
+  - name: loader
+    image: $VLLM_IMAGE
+    command: [sleep, "7200"]
+    securityContext: {runAsUser: 0}
+    volumeMounts: [{name: files, mountPath: /files}]
+  volumes: [{name: files, hostPath: {path: $MODELS_DIR, type: DirectoryOrCreate}}]
+EOF
+}
+
+# place_models_aks <stage dir>: puts the staged files on the GPU node through that pod. The
+# weights are not sent: the pod downloads them itself, faster than from where this runs, and they
+# must match the signatures.
+place_models_aks() {
+  local stage="$1"
+  loader_pod
+  log "waiting for the model server's image on the GPU node"
+  kubectl wait --for=condition=Ready pod/amphora-gpu-loader --timeout=1800s >/dev/null ||
+    die "the pod that loads the model files did not start"
+  local into=(kubectl exec -i amphora-gpu-loader --)
+  "${into[@]}" sh -c 'rm -rf /files/models && mkdir /files/models'
+  tar -C "$stage" --exclude='*.safetensors' -cf - . | "${into[@]}" tar -C /files/models --no-same-owner -xf -
+  local weights; weights="$(cd "$stage/qwen" && find . -maxdepth 1 -name '*.safetensors' -printf '%f\n')"
+  # shellcheck disable=SC2086 # one argument per file
+  "${into[@]}" python3 - "$HF_MODEL" $weights <<'EOF'
+import shutil, sys, urllib.request
+for name in sys.argv[2:]:
+    with urllib.request.urlopen(f"https://huggingface.co/{sys.argv[1]}/resolve/main/{name}") as r, \
+            open(f"/files/models/qwen/{name}", "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 22)
+    shutil.copy(f"/files/models/qwen/{name}", f"/files/models/tampered/{name}")
+EOF
+  # The model server and the verifier run as non-root users.
+  "${into[@]}" chmod -R a+rX /files
+  kubectl delete pod amphora-gpu-loader --grace-period=1 >/dev/null
 }
 
 # Signatures made with a certificate, as `model_signing sign certificate` writes
@@ -554,10 +631,17 @@ EOF
 }
 
 main() {
-  if gpu_mode; then cluster_gpu; else cluster_kind; fi
+  if [ "${1:-}" = prepare ]; then tools; stage_models; pki; log "prepared"; return; fi
+  case "$MODE" in
+    gpu) cluster_gpu ;;
+    aks) cluster_aks ;;
+    kind) cluster_kind ;;
+    *) die "AMPHORA_GPU_MODE is gpu, aks or kind, not $MODE" ;;
+  esac
   check_context
   tools
-  model_files
+  stage_models
+  place_models
   pki
   cert_manager
   minio
