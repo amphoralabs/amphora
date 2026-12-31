@@ -190,6 +190,9 @@ Evaluating or trying Amphora? Questions, problems and missing features are welco
 [GitHub issues](https://github.com/amphoralabs/amphora/issues). Report security issues privately, as
 described in [SECURITY.md](SECURITY.md).
 
+Running AI models on your own GPUs? We're looking for two or three teams to test Amphora with: free, with
+direct help from the founder. [Book a call](https://calendly.com/raminfazli/amphora-meeting?utm_source=github&utm_content=readme).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security issues as described in
