@@ -47,7 +47,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 RTX PRO 6000) with the GPU Operator's
 mixed strategy, and every model asks for one slice instead of a time-sliced share.
 
-`c21`-`c25` run on one node with several GPUs (otherwise SKIP), and have not been run on real GPUs yet. How the
+`c21`-`c25` run on one node with several GPUs (otherwise SKIP). How the
 GPUs are shared decides which: `AMPHORA_GPU_SHARES=1` gives each model a whole GPU (`c21`-`c24`), the default of
 4 time-slices them (`c21`, `c23`, `c24`), and `AMPHORA_GPU_MIG=true` splits them (`c25`).
 
@@ -71,6 +71,10 @@ driver 595.112.13 and otherwise the same versions: `c01`-`c15` all PASS in one r
 
 On two of these A100 machines (a k3s server and an agent) with the same versions: `c01`-`c20` PASS (2026-12-30, `main` at
 `af99769`), `c03` after the cluster's datastore was moved to a faster disk.
+
+On one machine with two A100 (Azure `Standard_NC48ads_A100_v4`) with the same versions (2026-12-31, `main` at `8fe9834`): with
+whole GPUs `c01`-`c10`, `c15` and `c21`-`c24`, time-sliced `c21`, `c23` and `c24`, with MIG `c02`, `c10`-`c14` and `c25`, all PASS.
+
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
