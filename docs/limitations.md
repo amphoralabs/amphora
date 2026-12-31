@@ -142,7 +142,7 @@ What Amphora does not do, or does only partly, today.
   pod just before agentgateway knows it. In two tests in
   kind, with requests sent without a pause during three releases, that was 10 of 34,854 and 40 of 38,804
   requests; a retry policy in agentgateway did not prevent it, so let clients
-  retry. Istio had none. The automated tests (`make test-gateway`) cover it
+  retry. Istio had none. The automated tests (`make test-gateway`) cover gateway mode
   with Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster only; other
   gateways and real GPUs are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
