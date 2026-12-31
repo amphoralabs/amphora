@@ -215,6 +215,36 @@ func curl(name, ns, secret string, args []string) string {
 	return kubectl("logs", name, "-n", ns)
 }
 
+// startRequests sends requests for model through the gateway without a pause,
+// four at a time, until the returned function is called, which returns how
+// many got each status code.
+func startRequests(name, caller, model string) func() map[string]int {
+	GinkgoHelper()
+	const load = `for w in 1 2 3 4; do (while true; do
+curl -s -m 10 --cacert /c/ca.crt --cert /c/tls.crt --key /c/tls.key -H 'content-type: application/json' \
+  -d '{"model":"%[1]s","prompt":"hi"}' -o /dev/null -w '%%{http_code}\n' 'https://%[2]s/?[1-50]'
+done) & done; wait`
+	Expect(apply(gatewayNS, fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata: {name: %s}
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 1
+  volumes: [{name: c, secret: {secretName: %s}}]
+  containers:
+  - name: load
+    image: curlimages/curl:8.10.1
+    volumeMounts: [{name: c, mountPath: /c}]
+    command: [sh, -c, %q]
+`, name, caller, fmt.Sprintf(load, model, gatewayService()+"."+gatewayNS+".svc")))).To(Succeed())
+	DeferCleanup(func() { _, _ = kubectlTry("delete", "pod", name, "-n", gatewayNS, "--ignore-not-found", "--now") })
+	kubectl("wait", "--for=condition=Ready", "pod/"+name, "-n", gatewayNS, "--timeout=120s")
+	return func() map[string]int {
+		GinkgoHelper()
+		return statusCodes(kubectl("logs", name, "-n", gatewayNS))
+	}
+}
+
 // statusCodes counts the status codes curl printed, one per line.
 func statusCodes(logs string) map[string]int {
 	codes := map[string]int{}
@@ -438,8 +468,8 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			fmt.Sprintf(`{"spec":{"image":%q}}`, stubFailingImage))
 		gen := mdField("{.metadata.generation}")
 		next := fmt.Sprintf("%s-serve-%s", model, gen)
-		Eventually(func() string { return mdField("{.status.rollout.pod}") }, 4*time.Minute, 2*time.Second).
-			Should(Equal(next))
+		Eventually(func() string { return mdField("{.status.rollout.pod} {.status.rollout.weight}") },
+			4*time.Minute, 2*time.Second).Should(Equal(next + " 50"))
 		Expect(field(kindPod, next, tenantNS, servingLabel)).To(Equal("next"))
 		Expect(field(kindPod, model+"-serve", tenantNS, servingLabel)).To(Equal("true"))
 
@@ -459,8 +489,8 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 			fmt.Sprintf(`{"spec":{"image":%q}}`, stubImage))
 		gen := mdField("{.metadata.generation}")
 		next := fmt.Sprintf("%s-serve-%s", model, gen)
-		Eventually(func() string { return mdField("{.status.rollout.pod}") }, 4*time.Minute, 2*time.Second).
-			Should(Equal(next))
+		Eventually(func() string { return mdField("{.status.rollout.pod} {.status.rollout.weight}") },
+			4*time.Minute, 2*time.Second).Should(Equal(next + " 50"))
 		// minRequests (10) must reach the new version through the gateway
 		// before the rollout can finish.
 		Expect(request("rollout-good", "caller-team-a", model, 40)).To(Equal(map[string]int{code200: 40}))
@@ -469,6 +499,31 @@ var _ = Describe("amphora behind an inference gateway, installed from the shippe
 		Expect(mdField("{.status.rollout}")).To(BeEmpty())
 		Expect(field(kindPod, next, tenantNS, servingLabel)).To(Equal("true"))
 		Expect(request("after", "caller-team-a", model, 5)).To(Equal(map[string]int{code200: 5}))
+	})
+
+	It("answers every request while new versions take over", func() {
+		rollout := mdField("{.spec.rollout}")
+		stop := startRequests("switch-load", "caller-team-a", model)
+		// At once, step by step, and at once again.
+		for i, how := range []string{"null", rollout, "null"} {
+			before := mdField("{.status.activePod}")
+			kubectl("patch", kindMD, model, "-n", tenantNS, "--type=merge", "-p",
+				fmt.Sprintf(`{"spec":{"rollout":%s,"env":[{"name":"RELEASE","value":"%d"}]}}`, how, i))
+			Eventually(func() string { return mdField("{.status.activePod}") }, 4*time.Minute, time.Second).
+				ShouldNot(BeElementOf("", before))
+			// Not waiting for the old pod: requests must go on while it stops.
+			time.Sleep(5 * time.Second)
+		}
+		codes := stop()
+		Expect(codes[code200]).To(BeNumerically(">", 100))
+		if gatewayKind() == agentgateway {
+			// Its endpoint picker can name the new pod a moment before
+			// agentgateway itself knows it ("no backends available"; see
+			// docs/limitations.md). Nothing else may fail.
+			Expect(codes["503"]*100).To(BeNumerically("<", codes[code200]), "503s during three releases: %v", codes)
+			delete(codes, "503")
+		}
+		Expect(codes).To(HaveLen(1), "status codes during three releases: %v", codes)
 	})
 
 	It("approves a model of a server Amphora does not run once all its pods went through the pod gate", func() {

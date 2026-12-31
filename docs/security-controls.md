@@ -138,7 +138,9 @@ rolled back or no longer ready never carries it. Select on it, together with
 the version that passed the release checks. The label comes off before `status.endpoint` is cleared;
 if it cannot be removed, the endpoint is still cleared and the removal is retried. During a gradual
 rollout the new version, which passed the same checks, carries `amphora.amphora.sh/serving: "next"`
-until it takes all traffic; it loses the label only after `status.rollout` is cleared.
+until it takes all traffic; it loses the label only after `status.rollout` is cleared. While a release
+switches, the version that served until now keeps `"true"` until the new one has it; both passed the
+release checks.
 A pod that restarts together with the managers keeps its label until a manager has seen the restart
 ([details](install.md#when-a-machine-stops)).
 

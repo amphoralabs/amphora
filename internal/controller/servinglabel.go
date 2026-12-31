@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
@@ -31,7 +32,8 @@ import (
 // and is published as status.endpoint. Anything that routes by pod label,
 // such as an inference gateway's pool selector, can select on it to reach
 // only tested versions: a pod that is starting, being checked, a release
-// candidate or rolled back never carries it. During a gradual rollout the new
+// candidate or rolled back never carries it. While a release switches, the
+// version that served until now keeps it until the new one has it. During a gradual rollout the new
 // version, which passed the checks too, carries ServingLabelNext instead, so
 // a second pool can select it for its share of traffic.
 const (
@@ -41,7 +43,7 @@ const (
 	ServingLabelNext = "next"
 )
 
-// servingPodName is the pod of md that may carry ServingLabel, or "".
+// servingPodName is the pod of md that should carry ServingLabel, or "".
 func servingPodName(md *amphorav1beta1.ModelDeployment) string {
 	if md.Status.Phase != PhaseServing || md.Status.Endpoint == "" {
 		return ""
@@ -65,7 +67,10 @@ func servingLabels(md *amphorav1beta1.ModelDeployment) map[string]string {
 }
 
 // syncServingLabel sets ServingLabel on md's pods as servingLabels says.
-// Removals come first, so an error never leaves an extra pod labelled.
+// Removals come first, so an error never leaves an unchecked pod labelled.
+// The one exception is a release: the version that served until now, which
+// passed the checks too, keeps the label until the new one has it. A gateway's
+// pool would otherwise be empty for a moment and refuse requests.
 func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	var pods corev1.PodList
 	if err := r.List(ctx, &pods, client.InNamespace(md.Namespace),
@@ -73,23 +78,40 @@ func (r *ModelDeploymentReconciler) syncServingLabel(ctx context.Context, md *am
 		return fmt.Errorf("listing pods for the serving label: %w", err)
 	}
 	want := servingLabels(md)
+	var replaced []*corev1.Pod
 	for i := range pods.Items {
 		p := &pods.Items[i]
-		if _, has := p.Labels[ServingLabel]; has && want[p.Name] == "" {
-			if err := r.patchServingLabel(ctx, p, ""); err != nil {
-				return err
-			}
+		if _, has := p.Labels[ServingLabel]; !has || want[p.Name] != "" {
+			continue
+		}
+		if len(want) > 0 && servedUntilNow(p) {
+			replaced = append(replaced, p)
+			continue
+		}
+		if err := r.patchServingLabel(ctx, p, ""); err != nil {
+			return err
 		}
 	}
+	var errs []error
 	for i := range pods.Items {
 		p := &pods.Items[i]
 		if v := want[p.Name]; v != "" && p.Labels[ServingLabel] != v && p.DeletionTimestamp.IsZero() {
-			if err := r.patchServingLabel(ctx, p, v); err != nil {
-				return err
-			}
+			errs = append(errs, r.patchServingLabel(ctx, p, v))
 		}
 	}
-	return nil
+	// Also when the new version could not be labelled: the old one does not stay.
+	for _, p := range replaced {
+		errs = append(errs, r.patchServingLabel(ctx, p, ""))
+	}
+	return errors.Join(errs...)
+}
+
+// servedUntilNow reports whether pod is a healthy version that carries the
+// serving label because it served. A release candidate never does, whoever
+// labelled it.
+func servedUntilNow(pod *corev1.Pod) bool {
+	return pod.Labels[ServingLabel] == servingLabelValue && pod.Labels[roleLabel] != roleCandidate &&
+		pod.DeletionTimestamp.IsZero() && podReady(pod)
 }
 
 // patchServingLabel sets ServingLabel on pod to value; "" removes it.
