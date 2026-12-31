@@ -63,10 +63,14 @@ What Amphora does not do, or does only partly, today.
   (no drain) and re-placed elsewhere, or stay `Pending`. A malformed label keeps the node's last
   valid capacity.
 - **Upgrades are tested from the latest release only**, installed and upgraded with kustomize: skipping
-  releases and upgrading a Helm release are not tested. The resource definitions are stored as
+  releases is not tested, and CI does not upgrade a Helm release. [Going back to the previous
+  release](install.md#going-back-to-the-previous-release) was tested by hand once, from v0.1.0-beta.2 to v0.1.0-beta.1; with
+  Helm 4 it needs `--server-side=false`. The resource definitions are stored as
   `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
   webhook: the two versions have identical fields. Downgrading to a release that
   only knows `v1alpha1` is not supported once objects are stored as `v1beta1`.
+- **Not tested on OpenShift.** CI and the GPU sessions use kind and k3s.
+- **Installing without internet was tested by hand once**, without a GPU ([what was tested](offline-install.md#what-was-tested)).
 - **Long-running behaviour is checked in kind with a stub model server only.** `make test-soak` (weekly
   in CI, 2 hours) sends requests through the proxy every 200ms while the model is released again every
   15 minutes, and fails on any failed request, a restarted manager or proxy pod, or manager or proxy

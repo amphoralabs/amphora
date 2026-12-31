@@ -34,7 +34,7 @@ and CI fails if the chart installs anything else.
 
 ## Prerequisites
 
-- Kubernetes 1.34 or newer (OpenShift 4.21 or newer).
+- Kubernetes 1.34 or newer (on OpenShift that is 4.21 or newer, but it has not been tested there).
 - [cert-manager](https://cert-manager.io) in the `cert-manager` namespace.
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>`, and a `RuntimeClass` named `nvidia`.
 - Recommended: a CNI that enforces `NetworkPolicy`.

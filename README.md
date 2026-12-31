@@ -147,6 +147,8 @@ release in progress.
   models kept in their region.
 - [Quick start](docs/quickstart.md): a test cluster with one GPU, a vLLM model behind the release gate.
 - [Install](docs/install.md): prerequisites, installing, signing images and model files.
+- [Install without internet](docs/offline-install.md): private registry, own CA, signing and auditing in a
+  cluster that reaches no public address.
 - [Uninstall](docs/uninstall.md): removing Amphora in the right order, leaving nothing behind.
 - [Release gate](docs/release-gate.md): the eval gate, canaries, checkers, replacing a serving model,
   gradual rollout.

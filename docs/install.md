@@ -10,8 +10,9 @@ test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 [uninstall](uninstall.md).
 
 **Prerequisites**
-- Kubernetes 1.34 or newer (OpenShift 4.21 or newer). CI runs the controller tests against 1.34 and
-  the kind e2e and deploy tests against the newest version kind ships.
+- Kubernetes 1.34 or newer (on OpenShift that is 4.21 or newer, but Amphora has not been tested on
+  OpenShift). CI runs the controller tests against 1.34 and the kind e2e and deploy tests against the
+  newest version kind ships.
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
   certificates from it; tested with v1.21.2 and v1.21.3).
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
@@ -67,7 +68,10 @@ only the leader reconciles, while both serve the admission webhooks. If the lead
 other replica takes over. On a single-node cluster both replicas share the node, so a node failure
 still stops them.
 
-To upgrade, apply the new release the same way (the new `ref` and image tags). Running models keep
+In a cluster without internet, follow [Install without internet](offline-install.md) as well.
+
+To upgrade, apply the new release the same way (the new `ref` and image tags); to undo it, see
+[Going back to the previous release](#going-back-to-the-previous-release). Running models keep
 their pods and keep serving: CI upgrades the latest release to every change under traffic
 (`make test-upgrade`) and checks the model pod is not restarted. A proxy that is told to stop reports
 not ready and keeps serving for `-shutdown-delay` (default 5s) before it closes, so that new
@@ -422,6 +426,31 @@ whose model files do not match their signature stays in `Init:Error`, and
 `kubectl logs <pod> -c amphora-modelverify` names the changed files.
 
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
+
+## Going back to the previous release
+
+Tested by hand in kind with a stub model server, from v0.1.0-beta.2 back to v0.1.0-beta.1 and forward again (CI does not repeat it). The
+running model kept its pod and answered every request, one every 200 ms. After the switch, creating a model and releasing a new version
+worked on the older release.
+
+**With kustomize:** apply the older release's manifests again (its `ref` and all its image tags, the sidecar's included).
+
+**With Helm 4** (tested with 4.3.3), add `--server-side=false`. Helm 3 does not have this option, and going back with it was not tested:
+
+```bash
+helm history amphora -n amphora-system
+helm rollback amphora <revision> -n amphora-system --server-side=false
+```
+
+Without that option, going back from v0.1.0-beta.2 to v0.1.0-beta.1 stops halfway with `server-side apply failed` for
+`amphora-mutating-webhook-configuration`. The older manager and proxy then run and models keep answering, but every new or changed
+`ModelDeployment` is refused, because a webhook that the older release does not serve stays registered. Repeating the rollback with the option
+reports success but does not repair it. Upgrade to v0.1.0-beta.2 again: changes are then accepted
+again. Going back with the option after such a repair was not tested.
+
+Right after a switch in either direction, the first change to a `ModelDeployment` can be refused or time out while the old manager pods stop:
+repeat it. In the test it was accepted within 12 seconds. The test used no setting that the older release does not know: remove such
+settings first. Going back to a release that only knows `v1alpha1` is [not supported](limitations.md).
 
 ## When a machine stops
 
