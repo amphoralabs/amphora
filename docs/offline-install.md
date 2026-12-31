@@ -24,7 +24,7 @@ digests, for example with [crane](https://github.com/google/go-containerregistry
 ```bash
 V=v0.1.0-beta.2
 crane pull --format=oci ghcr.io/amphoralabs/amphora-manager:$V amphora-manager        # connected: a folder to carry over
-crane push --index amphora-manager registry.example/amphora/amphora-manager:$V        # inside: into your registry
+crane push amphora-manager registry.example/amphora/amphora-manager:$V                # inside: into your registry
 crane digest registry.example/amphora/amphora-manager:$V                              # the same digest as on ghcr.io
 ```
 
@@ -48,11 +48,12 @@ patches:
 With signed model files, `--model-verifier-image` must name your registry too. Commands that read files from the release
 (`config/...`) work from the unpacked source.
 
-**If the registry needs a login,** create the namespace and the Secret first, and add the Secret to both Deployments, with one patch for
+Create the namespace first, because the next steps put a Secret and a ConfigMap in it: `kubectl create namespace amphora-system`.
+
+**If the registry needs a login,** create the Secret, and add the Secret to both Deployments, with one patch for
 `control-plane=controller-manager` and the same one for `app.kubernetes.io/component=proxy`:
 
 ```bash
-kubectl create namespace amphora-system
 kubectl create secret docker-registry registry-login -n amphora-system --docker-server=registry.example \
   --docker-username=<user> --docker-password=<password>
 ```
@@ -75,7 +76,8 @@ Deployments:
     - {op: add, path: /spec/template/spec/volumes/-, value: {name: company-ca, configMap: {name: company-ca}}}
 ```
 
-These are then the only CAs the process trusts for such connections.
+The public CAs in the image stay trusted beside yours. A machine that runs `amphora-audit verify` against such a store needs
+`SSL_CERT_FILE` too.
 
 **Signed images in a registry with a login:** the manager also needs the login itself, to read the signatures. Add these to the manager's
 patch, after the ones above (`env/-` adds to the list that the `SSL_CERT_FILE` line creates; without that line, create it with
@@ -103,5 +105,5 @@ The Helm chart has no values for these patches (`imagePullSecrets`, environment 
 ## What was tested
 
 Everything above except the GPU Operator, keyless signatures, OpenID Connect and the Helm chart. While Amphora was installed and used,
-no packet to a public address and no lookup of a public name was seen from the cluster. A signed image with signed model files served requests; an image without a signature did not start; a
+no packet to a public address left the node or its pods, and no pod looked up a public name. A signed image with signed model files served requests; an image without a signature did not start; a
 folder with one changed file was refused. `amphora-audit verify` confirmed the record.

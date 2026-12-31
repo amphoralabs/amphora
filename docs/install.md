@@ -435,7 +435,7 @@ worked on the older release.
 
 **With kustomize:** apply the older release's manifests again (its `ref` and all its image tags, the sidecar's included).
 
-**With Helm** (tested with 4.3.3), add `--server-side=false`:
+**With Helm 4** (tested with 4.3.3), add `--server-side=false`. Helm 3 does not have this option, and going back with it was not tested:
 
 ```bash
 helm history amphora -n amphora-system
@@ -446,7 +446,7 @@ Without that option, going back from v0.1.0-beta.2 to v0.1.0-beta.1 stops halfwa
 `amphora-mutating-webhook-configuration`. The older manager and proxy then run and models keep answering, but every new or changed
 `ModelDeployment` is refused, because a webhook that the older release does not serve stays registered. Repeating the rollback with the option
 reports success but does not repair it. Upgrade to v0.1.0-beta.2 again: changes are then accepted
-again. From there, go back with the option (tested, but not after a failed rollback).
+again. Going back with the option after such a repair was not tested.
 
 Right after a switch in either direction, the first change to a `ModelDeployment` can be refused or time out while the old manager pods stop:
 repeat it. In the test it was accepted within 12 seconds. The test used no setting that the older release does not know: remove such

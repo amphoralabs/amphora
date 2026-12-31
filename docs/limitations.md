@@ -65,7 +65,7 @@ What Amphora does not do, or does only partly, today.
 - **Upgrades are tested from the latest release only**, installed and upgraded with kustomize: skipping
   releases is not tested, and CI does not upgrade a Helm release. [Going back to the previous
   release](install.md#going-back-to-the-previous-release) was tested by hand once, from v0.1.0-beta.2 to v0.1.0-beta.1; with
-  Helm it needs `--server-side=false`. The resource definitions are stored as
+  Helm 4 it needs `--server-side=false`. The resource definitions are stored as
   `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
   webhook: the two versions have identical fields. Downgrading to a release that
   only knows `v1alpha1` is not supported once objects are stored as `v1beta1`.
