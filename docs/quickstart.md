@@ -77,7 +77,7 @@ EOF
 kubectl wait --for=jsonpath='{.status.phase}'=Serving modeldeployment/llm -n "$NS" --timeout=15m
 ```
 
-These steps were run on one NVIDIA A100 with the chart and images built from source
+Steps 1 to 5 were run on one NVIDIA A100 with the chart and images built from source
 ([result](gpu-validation.md#a100-mig-run-2026-12-29)). The first start pulls the vLLM image and the weights, which takes a
 while. The first test prompt asks for one token only: on the A100 the model once added a ` -` as the second one, and
 `number` accepts nothing but the number. `kubectl get modeldeployment -n
