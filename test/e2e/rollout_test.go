@@ -65,7 +65,7 @@ func burst(pod string) map[string]int {
 
 var _ = Describe("rolling out a new version gradually", Ordered, func() {
 	AfterAll(func() {
-		_, _ = kubectlTry(verbDelete, kindMD, rolloutMD, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+		_, _ = deleteNow(kindMD, rolloutMD)
 	})
 
 	AfterEach(func() {

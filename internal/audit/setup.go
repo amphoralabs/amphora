@@ -32,6 +32,7 @@ type Flags struct {
 	SigningKey string
 	Dir        string
 	S3         ObjectLockConfig
+	Azure      AzureBlobConfig
 	// MaxPending bounds entries held in memory while the store cannot be
 	// written (Config.MaxPending).
 	MaxPending int
@@ -41,7 +42,7 @@ type Flags struct {
 func (f *Flags) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.SigningKey, "audit-signing-key", "",
 		"PEM Ed25519 private key (amphora-audit keygen) that signs the audit record. "+
-			"Setting it turns the audit record on; it then needs --audit-s3-bucket or --audit-dir")
+			"Setting it turns the audit record on; it then needs --audit-s3-bucket, --audit-azure-container-url or --audit-dir")
 	fs.StringVar(&f.Dir, "audit-dir", "",
 		"write the audit record to this local directory (no protection against deletion; for testing)")
 	fs.StringVar(&f.S3.Endpoint, "audit-s3-endpoint", "s3.amazonaws.com",
@@ -51,10 +52,14 @@ func (f *Flags) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.S3.Prefix, "audit-s3-prefix", "", "key prefix for the audit record in the bucket")
 	fs.StringVar(&f.S3.Region, "audit-s3-region", "", "region of the audit bucket")
 	fs.BoolVar(&f.S3.Insecure, "audit-s3-insecure", false, "use plain http to reach the bucket (test servers only)")
+	fs.StringVar(&f.Azure.ContainerURL, "audit-azure-container-url", "",
+		"Azure Blob Storage container with version-level immutability enabled that receives the audit record, "+
+			"as https://<account>.blob.core.windows.net/<container>")
+	fs.StringVar(&f.Azure.Prefix, "audit-azure-prefix", "", "name prefix for the audit record in the container")
 	fs.IntVar(&f.MaxPending, "audit-max-pending", defaultMaxPending,
 		"most audit entries held in memory while the store cannot be written; beyond it new entries are refused")
 	fs.DurationVar(&f.S3.Retention, "audit-retention", DefaultRetention,
-		"how long each part of the audit record is locked against deletion (compliance mode, at least 24h)")
+		"how long each part of the audit record is locked against deletion (at least 24h)")
 }
 
 // Enabled reports whether the audit record is turned on.
@@ -63,17 +68,23 @@ func (f *Flags) Enabled() bool { return f.SigningKey != "" }
 // Open validates the flags and returns a Recorder on a new chain named
 // "<component>.<host>.<start time>". It fails, rather than running without a
 // record, when the key cannot be read or the store refuses (for example a
-// bucket without Object Lock). Credentials for the bucket come from the
-// environment (see ObjectLockConfig).
+// bucket without Object Lock). Credentials for the store come from the
+// environment (see ObjectLockConfig and AzureBlobConfig).
 func (f *Flags) Open(ctx context.Context, component string) (*Recorder, error) {
+	stores := 0
+	for _, where := range []string{f.Dir, f.S3.Bucket, f.Azure.ContainerURL} {
+		if where != "" {
+			stores++
+		}
+	}
 	if !f.Enabled() {
-		if f.Dir != "" || f.S3.Bucket != "" {
-			return nil, errors.New("--audit-dir and --audit-s3-bucket need --audit-signing-key")
+		if stores > 0 {
+			return nil, errors.New("--audit-s3-bucket, --audit-azure-container-url and --audit-dir need --audit-signing-key")
 		}
 		return nil, nil
 	}
-	if (f.Dir == "") == (f.S3.Bucket == "") {
-		return nil, errors.New("--audit-signing-key needs exactly one of --audit-s3-bucket or --audit-dir")
+	if stores != 1 {
+		return nil, errors.New("--audit-signing-key needs exactly one of --audit-s3-bucket, --audit-azure-container-url or --audit-dir")
 	}
 	keyPEM, err := os.ReadFile(f.SigningKey) // #nosec G304 -- operator-supplied path
 	if err != nil {
@@ -84,12 +95,16 @@ func (f *Flags) Open(ctx context.Context, component string) (*Recorder, error) {
 		return nil, fmt.Errorf("loading --audit-signing-key: %w", err)
 	}
 	var store Store = DirStore{Root: f.Dir}
-	if f.S3.Bucket != "" {
-		s, err := NewObjectLockStore(ctx, f.S3)
-		if err != nil {
-			return nil, err
-		}
-		store = s
+	switch {
+	case f.S3.Bucket != "":
+		store, err = NewObjectLockStore(ctx, f.S3)
+	case f.Azure.ContainerURL != "":
+		azure := f.Azure
+		azure.Retention = f.S3.Retention // --audit-retention
+		store, err = NewAzureBlobStore(ctx, azure)
+	}
+	if err != nil {
+		return nil, err
 	}
 	host, err := os.Hostname()
 	if err != nil {

@@ -28,6 +28,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -233,4 +234,11 @@ func WriteFiles(t TB, files map[string]string) string {
 		}
 	}
 	return dir
+}
+
+// Safetensors returns the content of a safetensors file with one tensor
+// holding data.
+func Safetensors(data string) string {
+	header := fmt.Sprintf(`{"t":{"dtype":"U8","shape":[%[1]d],"data_offsets":[0,%[1]d]}}`, len(data))
+	return string(binary.LittleEndian.AppendUint64(nil, uint64(len(header)))) + header + data
 }

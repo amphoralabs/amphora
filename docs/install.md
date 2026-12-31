@@ -1,9 +1,9 @@
 # Install
 
-> Beta: not yet independently security-reviewed; try it on a non-critical cluster first. This is the path `make test-deploy` exercises on a
+> Beta: try it on a non-critical cluster first ([known limitations](limitations.md)). This is the path `make test-deploy` exercises on a
 > single-node kind cluster with a stub model, and that `test/gpu/` installs on a k3s cluster with vLLM:
-> one node with one NVIDIA L4 (time-sliced) or one NVIDIA RTX PRO 6000 (MIG), or two nodes with one L4
-> each. It has not been run on larger clusters.
+> one node with one NVIDIA L4 (time-sliced), one NVIDIA RTX PRO 6000 (MIG), one NVIDIA A100 (MIG) or two NVIDIA A100, or two
+> nodes with one L4 or one A100 (MIG) each. It has not been run on larger clusters.
 
 To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). For the shortest install on a
 test cluster with one GPU: [quick start](quickstart.md). To remove it again:
@@ -15,8 +15,14 @@ test cluster with one GPU: [quick start](quickstart.md). To remove it again:
 - [cert-manager](https://cert-manager.io) (the webhook, and the optional TLS sidecar, get their
   certificates from it; tested with v1.21.2 and v1.21.3).
 - GPU nodes labeled `amphora.amphora.sh/gpu-vram-mb=<MiB>` (and `amphora.amphora.sh/gpu-mig-capable=true`
-  where MIG is available). Add the standard `topology.kubernetes.io/region` label if you use
-  `allowedRegions`: nodes without it never match a region-constrained deployment.
+  where MIG is available). The number of slices needs no label: the scheduler reads how many
+  `nvidia.com/mig-*` resources the node offers. On a node with several GPUs the memory is that of all of them
+  together (correct the label before you upgrade if it holds the memory of one), and their number is read from
+  `nvidia.com/gpu.count`, which the NVIDIA GPU Operator sets, or from `amphora.amphora.sh/gpu-count=<number>`,
+  which wins. With neither, a node counts as having one GPU. Where MIG is on with the MIG strategy `single`,
+  only Amphora's label is read, because NVIDIA's then counts slices. Add the standard
+  `topology.kubernetes.io/region` label if you use `allowedRegions`: nodes without it never match a
+  region-constrained deployment.
 - A `RuntimeClass` named `nvidia` (for example from the NVIDIA GPU Operator). Pods the controller
   creates request it.
 - Optional but recommended: a CNI that enforces `NetworkPolicy`.
@@ -351,8 +357,10 @@ spec:
 
 Sign only what the server needs to load. A model folder holding Python files (custom modeling code
 a server runs with `--trust-remote-code`) is refused, and so is one holding pickle-format weights
-(`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`) beside `.safetensors` ones: delete the pickle copies
-before signing. With verified model files, Amphora also refuses settings that turn on remote code. For a
+(`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`, `.ckpt`, or recognisable pickle content under another
+name, see [limitations](limitations.md)) beside
+`.safetensors` ones: delete the pickle copies before signing. A file named `.safetensors` that does not start
+as a safetensors file does is refused too. With verified model files, Amphora also refuses settings that turn on remote code. For a
 model that needs its own code, the cluster operator can give the manager `--allow-model-remote-code`,
 which allows both for every deployment and notes in the audit record how many Python files each
 verified folder held. When upgrading, update the `amphora-modelverify` image together with the manager:
@@ -414,6 +422,47 @@ whose model files do not match their signature stays in `Init:Error`, and
 `kubectl logs <pod> -c amphora-modelverify` names the changed files.
 
 **Optional: keep an audit record.** See [the audit record](audit.md#setting-it-up).
+
+## When a machine stops
+
+**Planned (maintenance, a restart): run
+`kubectl drain <node> --ignore-daemonsets --delete-emptydir-data` first.** The proxy on that machine finishes
+requests that end within about 15 seconds (`-shutdown-delay` plus `-shutdown-timeout`), while new connections go to
+the other one: in a test in kind with short requests, 0 of 3,480 failed. Longer answers may be cut off, by the proxy
+or because their model moves. A model
+on the machine starts again on another node that fits it and does not answer until it is ready there; if no
+node fits, it waits as `Pending`. Draining also cordons the node: until `kubectl uncordon <node>` it gets no new
+model, release or PausePool pods, while what already runs on a node that is only cordoned keeps running.
+
+**A restart without draining:** if the machine is back before Kubernetes gives its pods up (see below), the
+models start again on it, but their pods get new addresses. Amphora withdraws a model's old address, runs the
+eval gate again and publishes the new one when it passes, so the model answers again after it has loaded and
+been checked. Until a manager runs again and has seen the restart, the old address stays published. If another
+pod has been given it since, requests for the model go to that pod; with the [TLS
+sidecar](security-controls.md), the proxy refuses a pod of another tenant. Behind an [inference
+gateway](security-controls.md#behind-an-inference-gateway-opt-in), the pod also keeps its serving label until
+then, so the gateway can send it requests before it has been checked again. If an update was waiting, under way
+or had failed, the restarted model is still the old version: it is replaced by the current spec, which must pass
+the gate and then takes all traffic at once. Earlier failures still count: after three in a row the model is
+`PromotionPaused` and does not answer until you [approve it](release-gate.md). Releases up to v0.1.0-beta.1
+could keep the old address when the managers restarted together with the model (a cluster of one machine), with
+the same risk, and the model did not answer until its pod was replaced.
+
+**Unplanned (a crash, a lost network):** Kubernetes needs about 50 seconds to notice.
+
+- *A proxy ran there.* Until then, about half of the new connections still go to it and get no answer, and a
+  connection that hangs does not recover by itself. Give clients a short connection timeout (for example 2
+  seconds) and let them retry. In a test in kind, 20 clients without either were all waiting within 4 seconds;
+  20 that did both had 4 failures in 1,147 requests.
+- *A model ran there.* Requests to it fail with 502, within 25 seconds in a test in kind (not
+  measured in gateway mode, where the gateway holds these connections, not the proxy). Once Kubernetes
+  has noticed, new requests wait for the model for the proxy's `-deferral-timeout` and then get 503. Kubernetes gives
+  the pod up after five more minutes, and the model then starts on another node that fits it: in a test in
+  kind it answered again after 6 minutes, with a stand-in model that starts in seconds. To move it sooner,
+  once the node is `NotReady`, delete its pod yourself: `kubectl delete pod <pod> -n <namespace> --wait=false`.
+
+These times were measured with one proxy on the machine that failed and one elsewhere, or one model there and
+the proxy elsewhere, without a cloud load balancer in front, and depend on the cluster's settings.
 
 ## Verifying a release
 Images are signed keyless with cosign and each release carries a CycloneDX SBOM per image. The

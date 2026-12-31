@@ -22,19 +22,22 @@ limitations under the License.
 //	amphora-audit keygen -out audit           # writes audit.key and audit.pub
 //	amphora-audit verify -dir <path> -public-key audit.pub [-public-key old.pub]
 //	amphora-audit verify -s3-endpoint <host> -s3-bucket <bucket> [-s3-prefix audit] -public-key audit.pub
-//	amphora-audit report <-dir or -s3-* as for verify> -public-key audit.pub [-namespace ns |
+//	amphora-audit verify -azure-container-url <url> [-azure-prefix audit] -public-key audit.pub
+//	amphora-audit report <store flags as for verify> -public-key audit.pub [-namespace ns |
 //	    -deployment ns/name] [-since 2026-01-01] [-until 2026-04-01] [-format markdown|json] [-o file]
-//	amphora-audit inventory <-dir or -s3-* as for verify> -public-key audit.pub [-namespace, -deployment,
+//	amphora-audit inventory <store flags as for verify> -public-key audit.pub [-namespace, -deployment,
 //	    -since, -until as for report] [-o file]
 //
 // inventory writes what ran as a CycloneDX 1.6 ML-BOM: every period a version
 // of a deployment served (model, model file digest and signer, image, node,
 // region, tenants), and every model server pod the pod gate let in.
 //
-// verify exits 0 only if every chain is intact and, for a bucket, no segment
-// was overwritten, marked deleted or written without compliance retention.
+// verify exits 0 only if every chain is intact and, for a bucket or
+// container, no segment was overwritten, marked deleted or left unlocked.
 // Bucket credentials come from the standard AWS_* or MINIO_* environment
-// variables, the AWS credentials file, or the instance identity.
+// variables, the AWS credentials file, or the instance identity;
+// Azure credentials from the AZURE_* variables, the workload or managed identity,
+// or the Azure CLI login.
 package main
 
 import (
@@ -134,9 +137,10 @@ func writeNew(path string, data []byte, mode os.FileMode) error {
 // recordFlags are the flags that locate a record and the keys it must be
 // signed with.
 type recordFlags struct {
-	dir  string
-	s3   audit.ObjectLockConfig
-	keys keyFiles
+	dir   string
+	s3    audit.ObjectLockConfig
+	azure audit.AzureBlobConfig
+	keys  keyFiles
 }
 
 func (f *recordFlags) bind(fs *flag.FlagSet) {
@@ -146,6 +150,9 @@ func (f *recordFlags) bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.s3.Prefix, "s3-prefix", "", "key prefix the segments are stored under")
 	fs.StringVar(&f.s3.Region, "s3-region", "", "bucket region")
 	fs.BoolVar(&f.s3.Insecure, "s3-insecure", false, "use plain http (test servers only)")
+	fs.StringVar(&f.azure.ContainerURL, "azure-container-url", "",
+		"Azure Blob Storage container holding the segments (https://<account>.blob.core.windows.net/<container>)")
+	fs.StringVar(&f.azure.Prefix, "azure-prefix", "", "name prefix the segments are stored under in the container")
 	fs.Var(&f.keys, "public-key", "trusted public key (PEM); repeat for rotated keys")
 }
 
@@ -153,9 +160,15 @@ func (f *recordFlags) bind(fs *flag.FlagSet) {
 func (f *recordFlags) open(ctx context.Context, cmd string, stderr io.Writer) (audit.Store, []ed25519.PublicKey,
 	int, bool) {
 	useS3 := f.s3.Endpoint != "" || f.s3.Bucket != ""
-	if (f.dir == "") == !useS3 || len(f.keys) == 0 {
-		_, _ = fmt.Fprintf(stderr,
-			"%s needs either -dir or -s3-endpoint and -s3-bucket, and at least one -public-key\n", cmd)
+	places := 0
+	for _, given := range []bool{f.dir != "", useS3, f.azure.ContainerURL != ""} {
+		if given {
+			places++
+		}
+	}
+	if places != 1 || len(f.keys) == 0 {
+		_, _ = fmt.Fprintf(stderr, "%s needs one of -dir, -s3-endpoint with -s3-bucket, or -azure-container-url, "+
+			"and at least one -public-key\n", cmd)
 		return nil, nil, 2, false
 	}
 	var trusted []ed25519.PublicKey
@@ -172,10 +185,16 @@ func (f *recordFlags) open(ctx context.Context, cmd string, stderr io.Writer) (a
 		}
 		trusted = append(trusted, pub)
 	}
-	if !useS3 {
+	if f.dir != "" {
 		return audit.DirStore{Root: f.dir}, trusted, 0, true
 	}
-	s, err := audit.NewObjectLockStore(ctx, f.s3)
+	var s audit.Store
+	var err error
+	if useS3 {
+		s, err = audit.NewObjectLockStore(ctx, f.s3)
+	} else {
+		s, err = audit.NewAzureBlobStore(ctx, f.azure)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return nil, nil, 1, false

@@ -165,6 +165,7 @@ func (c *PodTLSConfig) sidecar(modelPort int32) corev1.Container {
 			ProbeHandler:  corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(PodTLSPort)}},
 			PeriodSeconds: 2,
 		},
+		Lifecycle: drainBeforeStop(),
 		Resources: corev1.ResourceRequirements{
 			// Requests equal limits: a pod is only Guaranteed QoS (the last to be
 			// evicted, which is what a model pod holding GBs of weights wants)

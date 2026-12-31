@@ -2,14 +2,20 @@
 
 What Amphora does not do, or does only partly, today.
 
-- **Validated on single-GPU nodes only, with at most two nodes.** The [GPU validation suite](../test/gpu/README.md) has
+- **No independent security review yet.** Nobody outside the project has reviewed its design or code for security.
+  Amphora is in beta: try it on a non-critical cluster first.
+- **Validated on at most two nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md) has
   passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
-  on one NVIDIA L4, time-sliced into four shares; all fourteen, including the four MIG checks, on one
-  NVIDIA RTX PRO 6000 split into four `1g.24gb-me` MIG slices; and the general, pod gate and three
-  two-node checks on a two-node cluster with one time-sliced L4 per node. It has not run with MIG on an
-  A100 or H100, on three or more nodes, with several GPUs per node, or with other GPUs, model servers
-  or models. The CI e2e uses a stub
-  model server and maps the `nvidia` RuntimeClass to `runc`.
+  on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
+  PRO 6000 split into four `1g.24gb-me` MIG slices; the general, pod gate and three two-node
+  checks on a two-node cluster with one time-sliced L4 per node; and all twenty checks
+  (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices; and the
+  five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks, on one node with two
+  A100. It has not run on three or more nodes, with more than two GPUs in a node, on several nodes with several
+  GPUs each, or with other GPUs. The H100 is split into slices
+  the same way as the A100, but Amphora has not been run on one. Other model
+  servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
+  maps the `nvidia` RuntimeClass to `runc`.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
   and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
   `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
@@ -18,8 +24,19 @@ What Amphora does not do, or does only partly, today.
   when the resources are identical; otherwise it cold-creates. Set requests equal to limits (and
   cpu and memory) for Guaranteed QoS. A pod the kubelet rejects (resource unavailable) is kept 30s
   as evidence, shown as `Pending`/not Ready, then replaced; it does not trip the eval-gate breaker.
-  `nvidia.com/gpu` has been used with the NVIDIA device plugin on a real GPU (time-slicing); MIG
-  resource names only with a fake extended resource on envtest.
+  For MIG slices (`nvidia.com/mig-*`) the scheduler counts what each node offers and what running pods
+  hold, so a model waits as `Pending`, or goes to another node, when a node has none left.
+  On a node with one GPU, `nvidia.com/gpu` (the whole GPU or time-sliced shares) is not counted: for
+  capacity, only GPU memory is checked. On a node with several it is counted.
+- **Several GPUs in one node: Amphora does not know which one a model got.** Kubernetes picks the GPU, and
+  only for a model that asks for one in `spec.resources`: do so on these nodes. MIG slices are counted by
+  name. For every model Amphora counts 8 GiB of GPU memory, whatever its real size (or the size of the MIG
+  profile, if `gpuFraction` names one). It does not place a model that asks for no MIG slice on a node where
+  no single GPU has that much left, nor one that asks for more `nvidia.com/gpu` than are free there. But
+  time-sliced models can end up together on another GPU than it reckoned with, and time-slicing does not limit
+  a model's memory. For the same reason the tenant sharing rules apply to the whole node: no other model that
+  Amphora places shares a node with a `SingleTenant` model, on any of its GPUs. The GPUs of a node are taken
+  to be of equal size.
 - **Model server settings are limited, and cost the fast start.** `spec.args`, `spec.env` and
   `spec.volumes` (claims, ConfigMaps, Secrets and emptyDir only; no hostPath) configure a stock
   server image, but no command override or service account. A deployment that sets any of them
@@ -50,6 +67,19 @@ What Amphora does not do, or does only partly, today.
   15 minutes, and fails on any failed request, a restarted manager or proxy pod, or manager or proxy
   memory that keeps growing. Its cluster has two nodes; up to 20 more deployments (as many as the
   node's CPU has room for) and a pause pool on the second one are released with the model. It does not use a real model server or a GPU.
+- **Undoing an update that waits for room does not cancel it.** Amphora compares version numbers, not contents,
+  so the restored settings count as one more update: the deployment stays `ReleaseBlocked`, and the pod is
+  replaced once there is room. The running version keeps serving meanwhile.
+- **An old version finishes answers for 25 seconds only.** After a release moves traffic, the old pod keeps
+  running that long (it also holds its GPU share until then), and longer answers may be cut off. A new version
+  that is rolled back, and a pod removed because its node left the allowed regions, stop at once. So does a pod
+  that came from a PausePool (a deployment's first pod, or the replacement for one that was lost): when a release
+  replaces it, requests that it is answering, or that reach it while traffic moves, may fail. A release itself
+  always creates a new pod, never one from a PausePool. Deleting a
+  deployment whose pod was newly created takes the 25 seconds too. Until the pod has gone, the sharing rules still count it, so
+  another tenant's model may wait as `Pending`. On a node with one GPU, a model that is allowed to share the node may
+  be placed before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted there): the
+  node then rejects its pod, and Amphora retries.
 - **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to
@@ -60,6 +90,13 @@ What Amphora does not do, or does only partly, today.
 - **Pools are per-namespace by construction**, and statically sized. A Pod cannot move between
   namespaces, so a pause pod created for one tenant can never be hijacked for another; size
   `PausePool`s per tenant rather than expecting sharing. There is no predictive sizing.
+- **A machine that disappears costs minutes for the models on it.** There is one pod per deployment, so
+  nothing else answers meanwhile. Kubernetes takes about 50 seconds to notice and, by default, five more minutes to
+  give the pod up; Amphora waits for that, because Kubernetes holds back when many nodes stop reporting at
+  once and the models may still be running. The model then has to load on another node. The old pod stays listed as
+  `Terminating` until the machine is back or its Node is deleted, and counts for the sharing rules on that node
+  until then. If the machine only lost its network, the old pod may keep running there, without traffic. If a proxy
+  ran on the machine, clients need a connection timeout and retries ([details](install.md#when-a-machine-stops)).
 - **A node that has just joined can fail a model's eval gate.** Until the cluster routes the node's pod
   network (briefly, after a node joins or rejoins), the eval gate cannot reach a model pod there. The
   attempts after a failure wait 10s and then 20s, so an outage that ends before the third attempt does not pause
@@ -145,15 +182,18 @@ What Amphora does not do, or does only partly, today.
   policies (`model-pod-egress.yaml`, `gated-namespace-egress.yaml`) block those connections when a
   CNI enforces them; opening egress for model pods opens this path too. Point the server at the
   verified mount path (`spec.modelFiles.mountPath`).
-- **Code in model files is recognised by name.** The model file check refuses Python files and pickle
-  weights beside safetensors by file extension; it does not read file contents, so code under another
-  name, or a file whose parser can be made to run code, is not caught: only signing protects those
-  files. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
+- **Not every file that can run code is recognised.** The model file check knows Python files by their
+  extension, and pickle files by extension or by content (one that starts with the protocol marker,
+  as Python writes since protocol 2, and PyTorch's zip format). A pickle without that marker or inside a
+  tar archive, under a name that does not suggest pickle (`.safetensors` included, if it is made to start
+  as such a file does), is not caught, nor are other formats whose parser can be made to run code (Keras, for example):
+  only signing protects those files. A harmless file with a pickle extension (an OpenVINO `.bin`, for
+  example) is refused beside safetensors, because its content cannot prove that it is not a pickle. Remote-code settings are found in `spec.args`, inline `spec.env` values and a gated pod's
   command, args and inline env, not in values read from a ConfigMap, a Secret or a file; without Python
   files in the folder such a setting finds no local code to run, and the egress policies block fetching
   it. `--allow-model-remote-code` applies to the whole cluster, not to one deployment.
 - **Audit record limits.** The signing key is a file each component reads (no KMS or HSM), and anyone
-  holding it can sign new segments, though not change ones already locked in the bucket. A chain that
+  holding it can sign new segments, though not change ones already locked in the bucket or container. A chain that
   ends without a `chain.stop` entry (crash, or the record could not be written before shutdown) may be
   missing its last entries, and verification says so. The proxy records its decision to forward a
   request, not the model's response or its status code. Queued entries are held in memory: size

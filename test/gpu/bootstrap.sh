@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Takes a fresh Ubuntu machine with one NVIDIA GPU (AMPHORA_GPU_MODE=gpu, the
+# Takes a fresh Ubuntu machine with an NVIDIA GPU, or several (AMPHORA_GPU_MODE=gpu, the
 # default; run as a user with sudo) or this workstation (AMPHORA_GPU_MODE=kind,
 # a dry run with no GPU) to a cluster with Amphora installed and ready for
-# run.sh. Safe to re-run.
+# run.sh. Safe to re-run, also with another AMPHORA_GPU_SHARES or, once MIG mode is on
+# (mig-host.sh), with AMPHORA_GPU_MIG=true.
 #
-# gpu mode installs k3s, the NVIDIA GPU Operator (time-slicing the GPU into
-# AMPHORA_GPU_SHARES shares), cert-manager, a MinIO server with an Object Lock
+# gpu mode installs k3s, the NVIDIA GPU Operator (time-slicing each GPU into
+# AMPHORA_GPU_SHARES shares; 1: not sliced), cert-manager, a MinIO server with an Object Lock
 # bucket for the audit record, and Amphora's images at AMPHORA_TAG from
 # AMPHORA_REGISTRY (built from this checkout when AMPHORA_TAG is unset). It
 # downloads AMPHORA_HF_MODEL to the node and signs it with a key and with a
@@ -22,7 +23,6 @@ K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
 K3S_INSTALLER_COMMIT=b3bd2818fe9d5bee0f257143af6cf41337f21b7b
 K3S_INSTALLER_SHA256=40b487f0d8ef4f5d1bf422e7bb6228cc7789c40ecc66c5ab067d396bbee9816e
 GPU_OPERATOR_VERSION="${AMPHORA_GPU_OPERATOR_VERSION:-v26.7.3}"
-GPU_SHARES="${AMPHORA_GPU_SHARES:-4}"
 # Set to true when the image already has the NVIDIA driver (most GPU cloud images).
 DRIVER_PREINSTALLED="${AMPHORA_DRIVER_PREINSTALLED:-true}"
 CERT_MANAGER_VERSION="v1.21.3"
@@ -54,10 +54,26 @@ install_helm() {
   rm -rf "$d"
 }
 
-mig_slices_ready() { local n; n="$(gpu_allocatable)"; [ "${n:-0}" -ge 2 ]; }
+# fast_disk: puts the cluster's datastore on AMPHORA_GPU_FAST_DISK, a local disk of the
+# machine. On a slow system disk etcd's writes can take seconds, and k3s restarts. Only an empty disk is formatted; fstab mounts it again after a restart.
+K3S_DB=/var/lib/rancher/k3s/server/db
+fast_disk() {
+  local disk="${AMPHORA_GPU_FAST_DISK:-}" uuid
+  [ -n "$disk" ] || return 0
+  if ! [ -b "$disk" ]; then log "no disk $disk: the datastore stays on the system disk"; return; fi
+  if [ -n "$(sudo wipefs --no-act "$disk")" ]; then log "$disk is not empty: the datastore stays on the system disk"; return; fi
+  sudo mkfs.ext4 -q "$disk"
+  uuid="$(sudo blkid -s UUID -o value "$disk")"
+  sudo mkdir -p "$K3S_DB"
+  echo "UUID=$uuid $K3S_DB ext4 defaults,nofail,x-systemd.before=k3s.service 0 2" | sudo tee -a /etc/fstab >/dev/null
+  sudo mount "$K3S_DB"
+  sudo chmod 700 "$K3S_DB"
+  log "the cluster's datastore is on $disk"
+}
 
 cluster_gpu() {
   if ! command -v k3s >/dev/null; then
+    fast_disk
     log "installing k3s $K3S_VERSION"
     # Embedded etcd: under the suite's write load the default SQLite datastore
     # failed a commit and stopped the k3s server in two of three L4 runs.
@@ -87,16 +103,23 @@ data:
       timeSlicing:
         resources:
         - name: nvidia.com/gpu
-          replicas: $GPU_SHARES
+          replicas: $((GPU_SHARES > 1 ? GPU_SHARES : 2)) # not used with 1
 EOF
   helm repo add nvidia https://helm.ngc.nvidia.com/nvidia >/dev/null 2>&1 || true
   helm repo update nvidia >/dev/null
-  # Either time-slicing the whole GPU, or MIG slices with each slice its own
+  # Whole GPUs, time-slicing them, or MIG slices with each slice its own
   # resource (mixed strategy). Enabling MIG mode needs a reboot on a cloud VM;
-  # mig-host.sh does that before this runs, the reboot here is a fallback.
-  local sharing=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
+  # mig-host.sh does that before this runs, the reboot here is a fallback. No
+  # default layout, without MIG too: the MIG manager's own (all-disabled) would turn MIG
+  # off again, with a reboot, on a node that mig_node has not labelled yet.
+  local sharing=(--set migManager.config.default= --wait)
+  if [ "$GPU_SHARES" -gt 1 ]; then
+    sharing+=(--set devicePlugin.config.name=time-slicing-config --set devicePlugin.config.default=any)
+  fi
   if mig_mode; then
-    sharing=(--set mig.strategy=mixed --set 'migManager.env[0].name=WITH_REBOOT'
+    # No --wait: with MIG mode on and no slices yet, the device plugin finds no
+    # device and never gets Ready. mig_node creates the slices below.
+    sharing=(--set mig.strategy=mixed --set migManager.config.default= --set 'migManager.env[0].name=WITH_REBOOT'
       --set-string 'migManager.env[0].value=true')
   fi
   log "installing the GPU Operator $GPU_OPERATOR_VERSION"
@@ -105,14 +128,13 @@ EOF
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --version "$GPU_OPERATOR_VERSION" \
     --set driver.enabled="$([ "$DRIVER_PREINSTALLED" = true ] && echo false || echo true)" "${sharing[@]}" \
     --set toolkit.env[0].name=CONTAINERD_SOCKET --set toolkit.env[0].value=/run/k3s/containerd/containerd.sock \
-    --wait --timeout 20m
-  local node; node="$(node_name)"
+    --timeout 20m
+  local node
   if mig_mode; then
-    kubectl label node "$node" --overwrite "nvidia.com/mig.config=all-$MIG_PROFILE" \
-      amphora.amphora.sh/gpu-mig-capable=true >/dev/null
-    wait_for 900 mig_slices_ready || die "the node does not offer at least two $(gpu_resource) slices"
+    wait_for 900 mig_managers_ready || die "the GPU Operator's MIG manager is not Ready on every GPU node"
+    for node in $(gpu_nodes); do mig_node "$node" || die "$node does not offer at least two $(gpu_resource) slices"; done
   else
-    for node in $(gpu_nodes); do gpu_shares_ready "$node" || die "$node does not offer $GPU_SHARES nvidia.com/gpu shares"; done
+    for node in $(gpu_nodes); do wait_for 600 gpu_shares_offered "$node" || die "$node does not offer each GPU $GPU_SHARES times"; done
   fi
   label_gpu_nodes
   if [ -z "$TAG" ]; then
@@ -122,16 +144,19 @@ EOF
   fi
 }
 
-gpu_shares_ready() { # gpu_shares_ready <node>
-  wait_for 600 sh -c "kubectl get node $1 -o jsonpath='{.status.allocatable.nvidia\.com/gpu}' | grep -qx '$GPU_SHARES'"
+# Before the MIG manager runs, setting up the container toolkit restarts k3s,
+# which can break off a layout change that has already begun.
+mig_managers_ready() {
+  [ "$(kubectl get daemonset -n gpu-operator nvidia-mig-manager -o jsonpath='{.status.numberReady}')" = \
+    "$(gpu_nodes | wc -w)" ]
 }
 
-# Amphora's labels on every GPU node: its GPU memory (both machines are the
+# Amphora's labels on every GPU node: the memory of its GPUs together (both machines are the
 # same type, so the first one's) and the region. run.sh calls it again after a
 # node it removed has joined again.
 label_gpu_nodes() {
   local mib node
-  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')"
+  mib="$(host_nvidia_smi --query-gpu=memory.total --format=csv,noheader,nounits | awk '{s += $1} END {print s}')"
   for node in $(gpu_nodes); do
     kubectl label node "$node" --overwrite "amphora.amphora.sh/gpu-vram-mb=$mib" \
       "topology.kubernetes.io/region=$REGION" >/dev/null
@@ -140,7 +165,6 @@ label_gpu_nodes() {
 
 # The second machine joins as a k3s agent, over the private network.
 join_agent() {
-  mig_mode && die "two nodes are not supported with MIG"
   local token ip node
   if ! agent_ssh command -v k3s >/dev/null; then
     log "joining $AGENT as a k3s agent"
@@ -187,10 +211,13 @@ cluster_kind() {
     kubectl taint node "$KIND_CLUSTER-control-plane" node-role.kubernetes.io/control-plane:NoSchedule- \
       >/dev/null 2>&1 || true
   fi
-  kubectl label node --all --overwrite amphora.amphora.sh/gpu-vram-mb=24000 "topology.kubernetes.io/region=$REGION"
-  # In MIG mode the node stands in for an 80 GB card, so c14's rollout fits beside two regulated models.
+  kubectl label node --all --overwrite "amphora.amphora.sh/gpu-vram-mb=$((24000 * KIND_GPUS))" "topology.kubernetes.io/region=$REGION"
+  local node
+  for node in $(gpu_nodes); do kind_gpus "$node" || die "$node does not advertise its GPUs"; done
+  # In MIG mode the node stands in for 80 GB cards, so c14's rollout fits beside two regulated models.
   if mig_mode; then
-    kubectl label node --all --overwrite amphora.amphora.sh/gpu-mig-capable=true amphora.amphora.sh/gpu-vram-mb=81920
+    kubectl label node --all --overwrite "amphora.amphora.sh/gpu-vram-mb=$((81920 * KIND_GPUS))"
+    for node in $(gpu_nodes); do mig_node "$node" || die "$node does not advertise its $(gpu_resource) slices"; done
   fi
   printf 'apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: runc\n' |
     kubectl apply -f -
@@ -242,7 +269,12 @@ model_files() {
     else
       mkdir -p "$stage/qwen"
       echo '{"model_type": "stub"}' >"$stage/qwen/config.json"
-      head -c 1048576 /dev/urandom >"$stage/qwen/model.safetensors"
+      # A valid safetensors file: header length (65), header, one 1 MiB tensor.
+      {
+        printf '\x41\0\0\0\0\0\0\0'
+        printf '{"t":{"dtype":"U8","shape":[1048576],"data_offsets":[0,1048576]}}'
+        head -c 1048576 /dev/urandom
+      } >"$stage/qwen/model.safetensors"
     fi
   fi
   if [ ! -f "$key" ]; then

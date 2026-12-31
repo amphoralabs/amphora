@@ -242,7 +242,7 @@ spec:
               maxColocatedModels:
                 description: |-
                   MaxColocatedModels caps how many models the Packing Scheduler may place on the
-                  same physical GPU alongside this one.
+                  same node alongside this one.
                 format: int32
                 minimum: 1
                 type: integer
@@ -915,7 +915,7 @@ spec:
               maxColocatedModels:
                 description: |-
                   MaxColocatedModels caps how many models the Packing Scheduler may place on the
-                  same physical GPU alongside this one.
+                  same node alongside this one.
                 format: int32
                 minimum: 1
                 type: integer

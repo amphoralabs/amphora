@@ -8,13 +8,15 @@ machine.
 
 | | Validated | Not validated |
 |---|---|---|
-| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices | MIG on A100/H100, other GPU models, several GPUs per node |
-| Cluster | single-node k3s; two-node k3s (server and agent, one L4 each) | three or more nodes, managed Kubernetes, OpenShift |
-| Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate | other servers (TGI, SGLang, Triton, KServe) |
-| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
+| GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each) | three or more nodes, managed Kubernetes, OpenShift |
+| Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
+| Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
-The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 only ([MIG run](#mig-run-2026-12-13)). MIG
-partitions an A100 or H100 the same way but with other slice sizes; those GPUs have not been tested.
+The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
+([A100 run](#a100-mig-run-2026-12-29)). `c01`-`c20`, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100
+machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)). The checks for several GPUs in one node (`c21`-`c25`) ran on
+a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)).
 
 ## Environment
 
@@ -194,8 +196,150 @@ lost node `Serving` on the other node 94 s after the Node was deleted; the resid
 The first attempt stopped in setup: the script labelled the k3s node before it had registered
 ([#154](https://github.com/amphoralabs/amphora/pull/154)).
 
+## A100 MIG run (2026-12-29)
+
+| Component | Version |
+|---|---|
+| Machine | Azure `Standard_NC24ads_A100_v4` (1x NVIDIA A100 80 GB, 24 vCPUs), `southcentralus` |
+| OS | Ubuntu 24.04.5 LTS, kernel 7.0.0-1027-azure |
+| NVIDIA driver | 595.112.13 on the host (Ubuntu's server driver), MIG mode on |
+| GPU partitioning | GPU Operator v26.7.3 MIG Manager, mixed strategy, layout `all-1g.10gb` (7 slices) |
+| Kubernetes, vLLM, model, cert-manager | k3s v1.34.13+k3s1 with embedded etcd; the rest as above |
+| Amphora | `main` at `0930a08`, images built from that commit |
+
+`c01`-`c15` all passed in one run; the two-node checks were skipped (one node). The MIG checks:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c11_mig_slices` | PASS | MIG mode on; the node offers 7 `nvidia.com/mig-1g.10gb` slices. |
+| `c12_mig_tenants` | PASS | Two tenants each serve a `RegulatedMultiTenant` model; each pod sees only its own MIG device. |
+| `c13_mig_tenancy_rules` | PASS | A `TrustedMultiTenant` model stayed `Pending` rather than sharing the node with the regulated ones; a `RegulatedMultiTenant` model without a slice was refused at admission. |
+| `c14_mig_release` | PASS | A new version of a regulated model was rolled out onto its own slice and the old version was removed. |
+
+Timings (single runs): first new serving pod, including the image download, 314 s; later new serving pods
+56 s; pause-pool pod after the image swap 99 s; release switch 52 s; signed model files 59 s;
+node back in its allowed region 56 s; gated vLLM Deployment to ready 60 s; regulated release switch 81 s.
+
+The k3s server exited twice early in the run, while the first vLLM image was being downloaded to the
+machine's disk; the checks still passed.
+
+More was tried on the same machine after the suite, with scripts written for that session (not part of the
+suite), and, except for the quick start, with the first fix below in place:
+
+| What | Result |
+|---|---|
+| Seven models started at once, one per slice | All served 63 s after they were created (91 s in a second run). |
+| Manager restarted; manager and NVIDIA device plugin restarted together | The same seven pods kept running. |
+| One tenant's model ran out of GPU memory in its slice | The other tenant's model kept answering; no pod restarted. |
+| 40 minutes of requests with 16 gradual releases, about two minutes apart | 14,434 of 14,438 requests answered; the other 4 led to the second fix below. No manager or proxy restart; their memory did not grow. |
+| Slices of different sizes on one GPU: `3g.40gb`, `2g.20gb` and `1g.10gb` | Signed `Qwen/Qwen2.5-7B-Instruct`, signed `HuggingFaceTB/SmolLM2-1.7B-Instruct` and the 0.5B model served side by side, each seeing one MIG device. A second `3g.40gb` model stayed `Pending`. |
+| Machine restarted with those three models running | All three answered again 6 minutes after the machine started, with no manual step. |
+| [Uninstall guide](uninstall.md) | Its last step found nothing left. |
+| [Gateway mode](install.md) with Istio, vLLM on `1g.10gb` slices | The seven checks of `make test-gateway` passed, adapted to vLLM; the version meant to fail was still the stand-in server. Whether the model server receives the caller's token was not checked: vLLM does not report it. |
+| [Quick start](quickstart.md) with MIG off: chart and images built from source, weights downloaded at start-up | First refused: the model answered `2+2=` with `4 -` where the test prompt asked for two tokens and accepts only a number. With one token it served about 75 s after it was created, on its first try, and every step gave the result the page describes. |
+
+SmolLM2 was first refused: its published files include `training_args.bin`, a pickle file, which could run code when
+loaded. It was served after that file was removed and the folder signed again. While these models were being
+downloaded and copied to the machine's disk, the Kubernetes API server stopped answering several times.
+
+The run led to these fixes:
+
+- An eighth `1g.10gb` model was placed on the full node, because the scheduler counted only GPU memory
+  (eight times 10 GB fits in 80 GB, but the GPU offers seven slices), and the kubelet refused its pod.
+  The scheduler now also counts the slices each node offers
+  ([#204](https://github.com/amphoralabs/amphora/pull/204)). With that change on the same machine, models
+  that found no free slice waited as `Pending` with the reason and no pod, and served once slices were
+  freed.
+- When a release replaced a version, answers it was still writing were lost: in a test with answers of about 7
+  seconds, every request in flight at the switch failed (12 of 104 requests over three releases). The old
+  version now keeps running for 25 more seconds: 140 of 140 were answered in the same test
+  ([#205](https://github.com/amphoralabs/amphora/pull/205)).
+- During setup the GPU Operator's MIG manager could turn MIG mode off and restart the machine before the
+  layout was set. `bootstrap.sh` now leaves the GPU alone until it sets the layout.
+
+## Two-node A100 MIG run (2026-12-30)
+
+| Component | Version |
+|---|---|
+| Machines | two Azure `Standard_NC24ads_A100_v4` (1x NVIDIA A100 80 GB, 24 vCPUs each), `southcentralus`, one k3s server and one k3s agent |
+| OS, driver, GPU Operator, k3s, vLLM, model, cert-manager, MIG layout | as in the [A100 run](#a100-mig-run-2026-12-29) (7 slices on each machine) |
+| Amphora | `main` at `af99769`, images built from that commit |
+
+`c01`-`c20` passed, `c03` on its second try. The first `c03` failed because the machine's system disk was too slow for the
+cluster's datastore: k3s restarted several times, and the kubelet refused the waiting pool pod after a restart. With the
+datastore moved to the machine's local NVMe disk, `c03` passed and k3s did not restart again. New in this run:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c19_mig_nodes_full` | PASS | Eight `RegulatedMultiTenant` models of two tenants on nodes with 7 slices each: seven ran on one node and the eighth on the other, each with a MIG device of its own. |
+| `c20_mig_node_loss` | PASS | The second node was lost: the regulated model that ran there got a slice on the first node and answered, while the other tenant's model there kept running. The node joined again with its 7 slices and served a regulated model. |
+
+Timings (single runs): regulated model to `Serving` 53-56 s; a model on a lost node `Serving` on the other node after 53 s
+(on a MIG slice) and 88 s (`c17`).
+
+More was tried on the same machines after the suite, with scripts written for that session (not part of the suite). The rows
+marked * ran `main` at `ac83b3f`, on a cluster set up anew:
+
+| What | Result |
+|---|---|
+| Three releases while answers of about 7 seconds were being written | 140 of 140 requests answered. |
+| 40 minutes of requests with 16 gradual releases | 14,547 of 14,547 requests answered, all 16 releases finished, and the audit record verified. No manager or proxy restart; their memory did not grow. |
+| Upgrade from `v0.1.0-beta.1` (published images) with a vLLM model serving | 771 of 771 requests answered; the model kept its pod. A release on the new version then worked. |
+| Tenants that may not share a node* | A `TrustedMultiTenant` model waited as `Pending`, with the reason, while a deleted `RegulatedMultiTenant` model was still stopping; its pod was created one second after the old one was gone. |
+| A model waiting for a slice* | With all 7 slices taken it stayed `Pending`; its pod was created within a second of a slice becoming free. |
+| One of the two machines restarted under load* | Its model answered again 5.5 minutes after the restart began, with no manual step; the machine itself took 5 of them. One client sent requests to the model on the other machine, each after the answer to the one before: one request got no answer and ran into its two-minute limit, the other 336 were answered. The likely cause, reproduced in kind (this run has no log of which proxy got the request): the restarted machine ran one of the two proxies, and until Kubernetes notices that a machine is gone it keeps sending new connections there. With many clients, many can wait ([what to do](install.md#when-a-machine-stops)). |
+| Audit record in Azure Blob Storage* | The manager and the proxies wrote to a container with version-level immutability, signed in with the machines' managed identity; the record verified. |
+| SGLang v1.0.1 as the model server* | On a MIG slice, with signed model files and `evalGate.timeoutMillis: 5000`, it passed the eval gate and answered through the proxy. It needed the longer readiness limit of [#216](https://github.com/amphoralabs/amphora/pull/216), and the manager ran with that change. With 32 clients at once for a minute, all 322 requests were answered and the pod stayed Ready. |
+| A larger model* | `Qwen/Qwen2.5-14B-Instruct` (28 GB, signed) on a whole A100 with MIG off, with vLLM and the manager with that same change: its files were verified in 24 s, and it was `Serving` after 124 s and answered. |
+
+The run led to these fixes:
+
+- The suite's setup script could hang while it split the GPUs into slices
+  ([#214](https://github.com/amphoralabs/amphora/pull/214)).
+- The readiness check gave a model server one second to answer. SGLang needs slightly more, so its pod never became
+  Ready; the limit is now 5 seconds ([#216](https://github.com/amphoralabs/amphora/pull/216)).
+
+## Two-GPU A100 run (2026-12-31)
+
+| Component | Version |
+|---|---|
+| Machine | one Azure `Standard_NC48ads_A100_v4` (2x NVIDIA A100 80 GB), `southcentralus` |
+| OS, driver, GPU Operator, k3s, vLLM, model, cert-manager | as in the [A100 run](#a100-mig-run-2026-12-29) |
+| Amphora | `main` at `8fe9834`, images built from that commit |
+
+The suite ran three times on this machine, with the GPUs shared in a different way each time. Every check that was run passed:
+
+| GPUs | Checks |
+|---|---|
+| Whole GPUs | `c01`-`c10`, `c15`, `c21`-`c24` |
+| Time-sliced, 4 shares each | `c21`, `c23`, `c24` |
+| MIG, 7 `1g.10gb` slices each | `c02`, `c10`-`c14`, `c25` |
+
+New in this run:
+
+| Check | Result | What was shown |
+|---|---|---|
+| `c21_gpus_apart` | PASS | Two models ran on two different GPUs, each seeing one, and both answered. With whole GPUs a third model waited until a GPU was free. |
+| `c22_gpus_together` | PASS | One model spread over both GPUs held memory on both and answered; a model asking for three GPUs waited. |
+| `c23_gpus_single_tenant` | PASS | While a `SingleTenant` model ran on one GPU, another model waited although the other GPU was free; it served once the first had gone. |
+| `c24_gpus_too_small` | PASS | With the node labelled as having two GPUs of 6,000 MB, a model counted as 8,192 MB was not placed; with the real memory it served. |
+| `c25_gpus_mig_slices` | PASS | Eight `RegulatedMultiTenant` models of two tenants served, each on a MIG slice of its own, on two GPUs. |
+
+Timings (single runs, image already on the node): new serving pod to `Serving` 47-75 s on whole GPUs, one model on two GPUs 56 s,
+release switch 49 s, regulated release switch 81 s.
+
+More was tried on the same machine, with scripts written for that session (not part of the suite):
+
+| What | Result |
+|---|---|
+| A model too large for one GPU | `Qwen/Qwen2.5-72B-Instruct` (signed) ran on both GPUs. Its files were verified in 105 s, and it was `Serving` after 215 s and answered. An update for which there was no room waited (`ReleaseBlocked`) while the running version kept answering. |
+| Machine restarted with a model on each GPU | Both answered again 155 s after the machine started, with no manual step. |
+| A busy neighbour (`Qwen/Qwen2.5-1.5B-Instruct`; median time of a whole answer, neighbour idle and busy) | A GPU each: 276 and 276 ms. A MIG slice each: 1,110 and 1,110 ms. Sharing one GPU by time-slicing: 274 and 612-620 ms. No request failed. |
+| A program that takes all free memory of a time-sliced GPU | The model beside it answered all 436 requests and did not restart. |
+| Data left in GPU memory | A program in a plain pod, not one of Amphora's, filled the GPU memory with a marker and was killed; a second one, in another namespace, then took the memory without clearing it and searched it. It found no marker, and all of the memory it got was zero, with whole GPUs, time-slicing and MIG, and also with both programs on a time-sliced GPU at once. This shows how the GPU and its driver behave, in one test with one driver version; it is not a guarantee: time-slicing gives no memory isolation. |
+
 ## Rerunning it
 
 See [test/gpu/README.md](../test/gpu/README.md): `bootstrap.sh`, `run.sh` and `collect.sh` on any
-Ubuntu machine with one NVIDIA GPU, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
+Ubuntu machine with one or more NVIDIA GPUs, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
 same evidence this page is based on (results, timings, versions, logs, `nvidia-smi`, the audit report).

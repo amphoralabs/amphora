@@ -171,7 +171,7 @@ var _ = Describe("ModelDeployment residency (allowedRegions)", func() {
 		old := node.DeepCopy()
 		node.Labels[RegionLabel] = usEast1
 		Expect(k8sClient.Update(ctx, &node)).To(Succeed())
-		Expect(nodeLabelsChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: &node})).To(BeTrue())
+		Expect(nodeCapacityChanged.Update(event.UpdateEvent{ObjectOld: old, ObjectNew: &node})).To(BeTrue())
 
 		By("the node event maps to the deployment running there, and reconciling it evicts the pod")
 		reqs := reconciler.deploymentsForNode(ctx, &node)

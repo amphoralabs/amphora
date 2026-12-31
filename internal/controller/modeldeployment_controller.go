@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,9 +44,9 @@ import (
 const schedulerFinalizer = "modeldeployment.amphora.amphora.sh/scheduler-release"
 
 // pendingRequeueInterval bounds how soon a capacity-starved ModelDeployment
-// is retried. Node events re-trigger Pending deployments directly (see
-// deploymentsForNode); this poll is a fallback for capacity freed by other
-// deployments being deleted or rolled back.
+// is retried. Node events and the removal of another deployment's pod
+// re-trigger Pending deployments directly (see nodewatch.go); this poll is a
+// fallback.
 const pendingRequeueInterval = 30 * time.Second
 
 // requeueShortly re-runs a reconcile soon after a step that changed the
@@ -221,20 +222,8 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 		return res, err
 	}
 
-	// The scheduler is in memory: after a controller restart it has no record
-	// of deployments whose pods are still running. Re-adopt them where they
-	// actually are rather than re-placing, which could choose another node and
-	// let a second workload share a node with a live SingleTenant pod.
-	if _, placed := r.Scheduler.Placement(model); !placed {
-		observed, obsErr := r.observedNode(ctx, &md)
-		if obsErr != nil {
-			return ctrl.Result{}, obsErr
-		}
-		if observed != "" {
-			if _, restoreErr := r.Scheduler.Restore(placementReq, observed); restoreErr != nil {
-				return r.evictAndReplace(ctx, &md, model, restoreErr)
-			}
-		}
+	if res, stop, err := r.settlePlacement(ctx, &md, model, placementReq); stop || err != nil {
+		return res, err
 	}
 
 	// After a failed eval gate, the next pod waits out the backoff (the
@@ -303,7 +292,7 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 	error) {
 	logger := log.FromContext(ctx)
 	if md.Status.Phase == PhaseServing && md.Status.ActivePod == podName {
-		healthy, err := r.servingPodHealthy(ctx, md.Namespace, podName)
+		healthy, moved, err := r.servingPodHealthy(ctx, md)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -320,8 +309,16 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 		// The pod crashed, stopped passing readiness, finished, or is being
 		// deleted. Fall through to the gate: it clears status.endpoint (the
 		// proxy stops routing) and requires a fresh pass before traffic returns.
-		logger.Info("serving pod is no longer ready; demoting", "model", model, "pod", podName)
+		logger.Info("serving pod is no longer ready at its published address; demoting", "model", model, "pod",
+			podName, "endpoint", md.Status.Endpoint)
 		md.Status.Rollout = nil // nothing is served while the gate runs again
+		if moved {
+			// The pod is ready, so the gate runs now. Withdraw the old address
+			// before it does: another pod may already have it.
+			if res, err := r.recordOutcome(ctx, md, PhaseWarming, string(placement.Mode), nil); err != nil {
+				return res, err
+			}
+		}
 	}
 	if md.Status.Phase != PhaseServing {
 		// Nothing is serving yet: a pod built for an earlier spec is
@@ -334,17 +331,30 @@ func (r *ModelDeploymentReconciler) reconcileAssigned(ctx context.Context, md *a
 	return r.runEvalGate(ctx, md, placement)
 }
 
-// servingPodHealthy reports whether a promoted pod may keep receiving
-// traffic: it still exists, is not finished or being deleted, and is Ready.
-func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context, namespace, name string) (bool, error) {
+// servingPodHealthy reports whether md's promoted pod may keep receiving
+// traffic: it still exists, is not finished or being deleted, is Ready, and is
+// at the address that was published. moved is true when only the address is
+// wrong: a machine that restarts keeps its pods, but gives them new addresses.
+func (r *ModelDeploymentReconciler) servingPodHealthy(ctx context.Context,
+	md *amphorav1beta1.ModelDeployment) (healthy, moved bool, err error) {
 	var pod corev1.Pod
-	if err := r.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, &pod); err != nil {
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		return false, err
+	if err := r.Get(ctx, client.ObjectKey{Namespace: md.Namespace, Name: md.Status.ActivePod}, &pod); err != nil {
+		return false, false, client.IgnoreNotFound(err)
 	}
-	return pod.DeletionTimestamp.IsZero() && !isTerminal(&pod) && podReady(&pod), nil
+	if !pod.DeletionTimestamp.IsZero() || isTerminal(&pod) || !podReady(&pod) {
+		return false, false, nil
+	}
+	at := publishedAt(&pod, md.Status.Endpoint)
+	return at, !at, nil
+}
+
+// publishedAt reports whether endpoint is an address of pod. Only the host is
+// compared: the scheme and port depend on the manager's settings, and a manager
+// upgrade must not take a running model out of service.
+func publishedAt(pod *corev1.Pod, endpoint string) bool {
+	_, hostPort, _ := strings.Cut(endpoint, "://")
+	host := hostPort[:max(strings.LastIndex(hostPort, ":"), 0)]
+	return host != "" && strings.Trim(host, "[]") == pod.Status.PodIP
 }
 
 // recordOutcome persists phase/effectivePackingMode/observedGeneration onto
@@ -397,13 +407,43 @@ func (r *ModelDeploymentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&amphorav1beta1.ModelDeployment{}).
 		Owns(&corev1.Pod{}).
-		// Node label changes (region, GPU capacity) must re-check the
+		// Node label (region, GPU capacity) or MIG slice changes must re-check the
 		// deployments on that node promptly: residency is enforced on
 		// reconcile, and nothing else triggers one for a healthy Serving
 		// deployment.
 		Watches(&corev1.Node{}, handler.EnqueueRequestsFromMapFunc(r.deploymentsForNode),
-			builder.WithPredicates(nodeLabelsChanged)).
+			builder.WithPredicates(nodeCapacityChanged)).
+		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.pendingDeployments),
+			builder.WithPredicates(modelPodGone)).
 		Complete(r)
+}
+
+// settlePlacement brings the scheduler's record of md in line with where its pod
+// is, before md is placed. stop is true when md left its node; the next
+// reconcile then places it again.
+func (r *ModelDeploymentReconciler) settlePlacement(ctx context.Context, md *amphorav1beta1.ModelDeployment,
+	model string, req scheduler.PlacementRequest) (res ctrl.Result, stop bool, err error) {
+	// A pod that a lost or drained node took with it is not waited for.
+	if res, stop, err := r.moveOffUnavailableNode(ctx, md, model); stop || err != nil {
+		return res, stop, err
+	}
+
+	// The scheduler is in memory: after a controller restart it has no record
+	// of deployments whose pods are still running. Re-adopt them where they
+	// actually are rather than re-placing, which could choose another node and
+	// let a second workload share a node with a live SingleTenant pod.
+	if _, placed := r.Scheduler.Placement(model); placed {
+		return ctrl.Result{}, false, nil
+	}
+	observed, err := r.observedNode(ctx, md)
+	if err != nil || observed == "" {
+		return ctrl.Result{}, false, err
+	}
+	if _, restoreErr := r.Scheduler.Restore(req, observed); restoreErr != nil {
+		res, err := r.evictAndReplace(ctx, md, model, restoreErr)
+		return res, true, err
+	}
+	return ctrl.Result{}, false, nil
 }
 
 // observedNode returns the node of md's live pod (hijacked or cold-created),
@@ -492,6 +532,8 @@ func placementRequestFor(md *amphorav1beta1.ModelDeployment) (scheduler.Placemen
 		RequestedMode:      requestedMode,
 		MaxColocatedModels: md.Spec.MaxColocatedModels,
 		AllowedRegions:     md.Spec.AllowedRegions,
+		MIGSlices:          migSlices(resourcesOrEmpty(md.Spec.Resources).Limits),
+		GPUDevices:         gpuDevices(resourcesOrEmpty(md.Spec.Resources).Limits),
 	}, nil
 }
 

@@ -46,6 +46,7 @@ const (
 	verbBuild      = "build"
 	kindPod        = "pod"
 	kindMD         = "modeldeployment"
+	kindPool       = "pausepool"
 	modelKeyPrefix = "default/"
 	curlStatusOnly = "%{http_code}"
 	curlCACert     = "--cacert"
@@ -219,11 +220,11 @@ var _ = BeforeSuite(func() {
 	kubectl(verbApply, "-f", "testdata/deploy.yaml")
 	// kind nodes advertise no GPU; declare capacity via the placeholder labels.
 	// The region label is the standard topology label the scheduler enforces
-	// allowedRegions against. Only the worker is a GPU node by default
+	// allowedRegions against. Only the first worker is a GPU node by default
 	// (specs that pin a pool or pod use it); the multi-node specs label the
-	// control-plane node for their own duration.
+	// other nodes for their own duration.
 	Expect(strings.Fields(kubectl(verbGet, "nodes", "-o", "jsonpath={.items[*].metadata.name}"))).
-		To(HaveLen(2), "the e2e cluster must have two nodes (test/e2e/kind-config.yaml)")
+		To(HaveLen(3), "the e2e cluster must have three nodes (test/e2e/kind-config.yaml)")
 	kubectl("label", "node", gpuNode(), "--overwrite", nodeVRAMLabel+"=80000", regionLabel+"="+regionPrimary)
 
 	// The manager pod waits in ContainerCreating until its webhook serving
@@ -265,18 +266,22 @@ const (
 	nodeVRAMLabel = "amphora.amphora.sh/gpu-vram-mb"
 	regionLabel   = "topology.kubernetes.io/region"
 	regionPrimary = "eu-west-1"
+	regionSecond  = "eu-central-1"
+	// thirdNodeLabel marks the third node (test/e2e/kind-config.yaml).
+	thirdNodeLabel = "amphora.test/third"
 )
 
 // controlPlaneRole marks kind's control-plane node, which kind taints when
 // the cluster has workers.
 const controlPlaneRole = "node-role.kubernetes.io/control-plane"
 
-// gpuNode is the GPU node for the whole suite: the worker, so ordinary pods
+// gpuNode is the GPU node for the whole suite: the untainted worker, so ordinary pods
 // (manager, proxy, curl probes, pods the pod gate keeps to its region) can
 // run there too.
 func gpuNode() string {
 	GinkgoHelper()
-	return kubectl(verbGet, "nodes", "-l", "!"+controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+	return kubectl(verbGet, "nodes", "-l", "!"+controlPlaneRole+",!"+thirdNodeLabel,
+		"-o", "jsonpath={.items[0].metadata.name}")
 }
 
 // secondNode is the control-plane node, a GPU node only while the multi-node
@@ -285,6 +290,12 @@ func gpuNode() string {
 func secondNode() string {
 	GinkgoHelper()
 	return kubectl(verbGet, "nodes", "-l", controlPlaneRole, "-o", "jsonpath={.items[0].metadata.name}")
+}
+
+// thirdNode is the tainted worker, a GPU node only while the three-node specs run.
+func thirdNode() string {
+	GinkgoHelper()
+	return kubectl(verbGet, "nodes", "-l", thirdNodeLabel, "-o", "jsonpath={.items[0].metadata.name}")
 }
 
 func modelDeployment(name string) string {
@@ -404,7 +415,30 @@ func apply(manifest string) {
 
 func deleteAndWait(kind, name string) {
 	GinkgoHelper()
-	kubectl(verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s")
+	out, err := deleteNow(kind, name)
+	Expect(err).NotTo(HaveOccurred(), out)
+}
+
+// deleteNow deletes an object and, for a ModelDeployment or a PausePool, its
+// pods without the wait in which a stopping pod still answers requests: a spec
+// that is finished with them would only make the next one wait for the node. That
+// wait cannot be cut short once it has begun, so the object is deleted without
+// its pods, and then the pods with a short grace period. The release and rollout
+// specs and "moves a deployment to the other node" remove a serving pod the
+// ordinary way, wait included.
+func deleteNow(kind, name string) (string, error) {
+	pods := map[string]string{
+		kindMD:   "amphora.amphora.sh/hijacked-by=" + name,
+		kindPool: "amphora.amphora.sh/pause-pool=" + name + ",!amphora.amphora.sh/hijacked-by",
+	}[kind]
+	args := []string{verbDelete, kind, name, "-n", nsDefault, "--ignore-not-found", "--timeout=120s"}
+	if pods == "" {
+		return kubectlTry(args...)
+	}
+	if out, err := kubectlTry(append(args, "--cascade=orphan")...); err != nil {
+		return out, err
+	}
+	return kubectlTry(verbDelete, "pods", "-n", nsDefault, "-l", pods, "--grace-period=1", "--timeout=60s")
 }
 
 var _ = Describe("controller + proxy on a real cluster", Ordered, func() {
@@ -485,8 +519,9 @@ spec:
 		poolSize := func() string { return field("pausepool", "e2e-pool", "{.status.currentSize}") }
 		Eventually(poolSize, time.Minute, 2*time.Second).Should(Equal("1"))
 
+		// The point of a pool is a fast start: well under the 25s a removed serving pod keeps running.
 		apply(modelDeployment(md))
-		Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 4*time.Minute, 3*time.Second).
+		Eventually(func() string { return field(kindMD, md, "{.status.phase}") }, 20*time.Second, time.Second).
 			Should(Equal("Serving"))
 
 		pod := field(kindMD, md, "{.status.activePod}")
@@ -499,7 +534,7 @@ spec:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("verifies quality with canary prompts: a matching canary is promoted with QualityVerified=True", func() {
@@ -582,7 +617,7 @@ data:
 		Expect(out).To(ContainSubstring("model=" + md))
 
 		deleteAndWait(kindMD, md)
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	It("rolls back failing hijacked pods repeatedly without orphaning pods, refilling the pool each time", func() {
@@ -610,7 +645,7 @@ data:
 
 		deleteAndWait(kindMD, md)
 		deleteAndWait("configmap", "canary-bad2")
-		deleteAndWait("pausepool", "e2e-pool")
+		deleteAndWait(kindPool, "e2e-pool")
 	})
 
 	Context("residency: allowedRegions is enforced against the node region label", func() {
@@ -778,6 +813,42 @@ subjects:
 
 		deleteAndWait(kindMD, second)
 		deleteAndWait(kindMD, first)
+	})
+
+	It("follows a model to its new address when its pod restarted while no manager was running", func() {
+		const md = "e2e-moved"
+		apply(modelDeployment(md))
+		servingOn(md, gpuNode(), "curl-moved-before")
+		podIP := func() string { return field(kindPod, md+"-serve", "{.status.podIP}") }
+		oldIP, podUID := podIP(), field(kindPod, md+"-serve", "{.metadata.uid}")
+
+		By("restarting the pod's sandbox, as a restart of the machine does, without a manager to see it unready")
+		kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=0")
+		DeferCleanup(func() {
+			kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=1")
+			waitForManagerRestart(modelDeployment("admission-warmup"))
+			deleteAndWait(kindMD, md)
+		})
+		Eventually(func() string {
+			return kubectl(verbGet, kindPod, "-n", systemNS, "-l", "app=manager", "-o", "name")
+		}, 2*time.Minute, 2*time.Second).Should(BeEmpty())
+		out, err := run("docker", "exec", gpuNode(), "sh", "-c",
+			"crictl stopp $(crictl pods -q --state Ready --name "+md+"-serve)")
+		Expect(err).NotTo(HaveOccurred(), out)
+		Eventually(func() string {
+			if ip := podIP(); ip == oldIP {
+				return ""
+			}
+			return field(kindPod, md+"-serve", `{.status.conditions[?(@.type=="Ready")].status}`)
+		}, 3*time.Minute, 2*time.Second).Should(Equal("True"))
+		Expect(field(kindPod, md+"-serve", "{.metadata.uid}")).To(Equal(podUID))
+		Expect(field(kindMD, md, "{.status.endpoint}")).To(ContainSubstring(oldIP))
+
+		By("the manager coming back: the model answers at its new address")
+		kubectl("scale", "deploy/manager", "-n", systemNS, "--replicas=1")
+		Eventually(func() string { return field(kindMD, md, "{.status.endpoint}") }, 2*time.Minute, 2*time.Second).
+			Should(ContainSubstring("//" + podIP() + ":"))
+		servingOn(md, gpuNode(), "curl-moved-after")
 	})
 
 	Context("client identity: mTLS at the proxy, tenant taken from the certificate", func() {

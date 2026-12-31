@@ -87,6 +87,12 @@ func main() {
 		passed := got == "4" && !strings.Contains(req.Deployment.Name, "refuse")
 		_ = json.NewEncoder(w).Encode(map[string]any{"passed": passed, "summary": fmt.Sprintf("answered %q", got)})
 	})
+	// An answer that takes a while, as a real model's does, naming the pod.
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(3 * time.Second)
+		host, _ := os.Hostname()
+		_, _ = fmt.Fprintln(w, host)
+	})
 	// A build with FAIL_REQUESTS passes the eval gate (/health and
 	// /v1/completions answer) but fails every other request: a bad release
 	// only real traffic reveals.

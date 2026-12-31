@@ -44,7 +44,8 @@ type PausePoolSpec struct {
 	TenancyClass TenancyClass `json:"tenancyClass"`
 
 	// GPUSlice declares the packing mode this pool's pods reserve: "full"
-	// for a dedicated whole GPU, "timeslice" for a logical time-sliced share
+	// for SingleTenant (no other model that Amphora places shares the node),
+	// "timeslice" for a logical time-sliced share
 	// (no guaranteed VRAM/fault isolation), or a MIG profile (e.g.
 	// "1g.10gb", same naming convention as ModelDeployment.Spec.GPUFraction)
 	// for a hardware-isolated slice. Validated against the isolation

@@ -201,7 +201,11 @@ func (r *Recorder) Unwritten() (int, time.Time) {
 	return len(r.pending), oldest
 }
 
-// Flush seals pending entries into segments and writes them, oldest first.
+// Flush seals pending entries into segments and writes them, oldest first,
+// until those that were pending when it started are written. Newer ones may
+// fill the last segment; the rest wait for the next Flush. Otherwise, when they
+// come faster than the store takes a segment, it would never end and would
+// write a tiny segment for every few of them.
 // On error the unwritten entries stay pending and the next Flush retries.
 // It returns when ctx ends, also while another flush holds the slot.
 func (r *Recorder) Flush(ctx context.Context) error {
@@ -211,7 +215,10 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		return fmt.Errorf("waiting for another audit write: %w", ctx.Err())
 	}
 	defer func() { <-r.flushSlot }()
-	for {
+	r.mu.Lock()
+	left := len(r.pending)
+	r.mu.Unlock()
+	for left > 0 {
 		if r.retry == nil {
 			s, err := r.seal()
 			if err != nil || s == nil {
@@ -229,8 +236,10 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		if r.cfg.OnWritten != nil {
 			r.cfg.OnWritten(r.retry.entries, r.cfg.Now())
 		}
+		left -= len(r.retry.entries)
 		r.retry = nil
 	}
+	return nil
 }
 
 // seal signs the oldest pending entries into the next segment, or returns nil

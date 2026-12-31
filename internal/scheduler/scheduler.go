@@ -29,6 +29,7 @@ package scheduler
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -50,8 +51,8 @@ const (
 	// guaranteed VRAM/fault isolation; only permitted for SingleTenant/
 	// TrustedMultiTenant.
 	PackingModeTimeSlice PackingMode = "TimeSlice"
-	// PackingModeDedicated reserves the entire physical GPU; only valid for
-	// SingleTenant, which requires exclusive node ownership.
+	// PackingModeDedicated keeps the whole node, every GPU of it, from other
+	// models; only valid for SingleTenant.
 	PackingModeDedicated PackingMode = "Dedicated"
 
 	metricsNamespace = "amphora"
@@ -98,8 +99,18 @@ var (
 type NodeSpec struct {
 	// ID uniquely identifies the node (e.g. Kubernetes node name).
 	ID string
-	// TotalVRAMMB is the GPU's total VRAM capacity in MiB.
+	// TotalVRAMMB is the VRAM capacity of all the node's GPUs together, in MiB.
 	TotalVRAMMB int64
+	// GPUs is how many GPUs the node has, taken to be of equal size. Zero means
+	// one. With more than one, a model must fit on a single GPU, or take whole
+	// ones (see gpus.go).
+	GPUs int
+	// GPUDevices is how many nvidia.com/gpu the node has for placements: what it
+	// offers minus what pods that are not placements hold. GPUsShared means each
+	// of them is a time-sliced share, not a whole GPU. Both count only on a node
+	// with more than one GPU.
+	GPUDevices int64
+	GPUsShared bool
 	// MIGCapable indicates the GPU supports MIG (Hopper/Blackwell). Required
 	// for any RegulatedMultiTenant placement.
 	MIGCapable bool
@@ -107,6 +118,19 @@ type NodeSpec struct {
 	// A request with AllowedRegions only matches nodes whose Region is listed;
 	// a node with an empty Region never matches such a request (fail closed).
 	Region string
+	// MIGSlices is how many MIG slices the node has for placements, by extended
+	// resource name (for example "nvidia.com/mig-1g.10gb"): what it offers minus
+	// what pods that are not placements hold. A GPU can offer fewer slices than
+	// its memory divided by their size (an 80 GB A100 has seven of 10 GB).
+	MIGSlices map[string]int64
+	// Occupants are the deployments with a pod on the node, by group (see
+	// PlacementRequest.Group). A deployment's placement is released before its
+	// pod has stopped; until then the pod may still be answering, so the
+	// sharing rules hold for it like for a placement.
+	Occupants map[string]amphorav1beta1.TenancyClass
+	// Unavailable means the node takes nothing new: it does not answer, or it is
+	// cordoned. What is placed there stays placed.
+	Unavailable bool
 }
 
 // PlacementRequest is a placement ask derived from a ModelDeployment's spec.
@@ -134,6 +158,13 @@ type PlacementRequest struct {
 	// workload, so SingleTenant exclusivity and MaxColocatedModels count
 	// them once. They still need room for both. Empty means Model.
 	Group string
+	// MIGSlices are the MIG slices the model's pod asks Kubernetes for, by
+	// extended resource name. A node must have that many left, besides the
+	// memory: the kubelet refuses a pod it has no slice for. Empty means the
+	// pod asks for none.
+	MIGSlices map[string]int64
+	// GPUDevices is how many nvidia.com/gpu the model's pod asks Kubernetes for.
+	GPUDevices int64
 	// PreferredNodes are chosen before any other node that fits, for
 	// example the nodes with an idle pause-pool pod this model could take
 	// instead of cold-creating one. Every placement rule still applies to
@@ -159,7 +190,32 @@ type Placement struct {
 type nodeState struct {
 	spec       NodeSpec
 	usedVRAMMB int64
-	placements map[string]Placement // model -> placement
+	placements map[string]Placement        // model -> placement
+	heldSlices map[string]map[string]int64 // model -> MIG slices its placement holds
+	onGPUs     map[string]gpuBooking       // model -> its share of the GPUs, on a node with several
+}
+
+func newNodeState(spec NodeSpec) *nodeState {
+	return &nodeState{spec: spec, placements: map[string]Placement{}, heldSlices: map[string]map[string]int64{},
+		onGPUs: map[string]gpuBooking{}}
+}
+
+// hasSlicesFor reports whether the node has the MIG slices req's pod asks for.
+// On a preferred node the pod takes over an idle one that already holds them.
+func (n *nodeState) hasSlicesFor(req PlacementRequest) bool {
+	if slices.Contains(req.PreferredNodes, n.spec.ID) {
+		return true
+	}
+	for name, count := range req.MIGSlices {
+		free := n.spec.MIGSlices[name]
+		for _, held := range n.heldSlices {
+			free -= held[name]
+		}
+		if free < count {
+			return false
+		}
+	}
+	return true
 }
 
 func (n *nodeState) freeVRAMMB() int64 {
@@ -236,7 +292,7 @@ func (s *Scheduler) RegisterNode(spec NodeSpec) error {
 	if _, exists := s.nodes[spec.ID]; exists {
 		return fmt.Errorf("%w: %s", ErrNodeExists, spec.ID)
 	}
-	s.nodes[spec.ID] = &nodeState{spec: spec, placements: make(map[string]Placement)}
+	s.nodes[spec.ID] = newNodeState(spec)
 	s.vramUsedRatio.WithLabelValues(spec.ID).Set(0)
 	s.colocatedModels.WithLabelValues(spec.ID).Set(0)
 	return nil
@@ -258,7 +314,7 @@ func (s *Scheduler) SyncNode(spec NodeSpec) error {
 	defer s.mu.Unlock()
 	n, exists := s.nodes[spec.ID]
 	if !exists {
-		n = &nodeState{placements: make(map[string]Placement)}
+		n = newNodeState(spec)
 		s.nodes[spec.ID] = n
 	}
 	n.spec = spec
@@ -317,6 +373,8 @@ func (s *Scheduler) Release(model string) {
 	for _, n := range s.nodes {
 		if p, ok := n.placements[model]; ok {
 			n.usedVRAMMB -= p.VRAMMB
+			delete(n.heldSlices, model)
+			delete(n.onGPUs, model)
 			delete(n.placements, model)
 			delete(s.tenancyClass, model)
 			delete(s.group, model)
@@ -372,6 +430,8 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 	p := Placement{Model: req.Model, NodeID: node.spec.ID, Mode: mode, VRAMMB: req.VRAMMB}
 	node.placements[req.Model] = p
 	node.usedVRAMMB += req.VRAMMB
+	node.heldSlices[req.Model] = req.MIGSlices
+	node.bookGPUs(req)
 	s.tenancyClass[req.Model] = req.TenancyClass
 	s.group[req.Model] = req.group()
 	s.updateNodeMetricsLocked(node)
@@ -386,7 +446,9 @@ func (s *Scheduler) recordLocked(node *nodeState, req PlacementRequest, mode Pac
 // the isolation guarantees. The observed node is validated against the same
 // tenancy, region, and capacity rules as Place; if it no longer satisfies them
 // the caller must evict and re-place. It is idempotent for a model that is
-// already placed (same checks as Place).
+// already placed (same checks as Place). MIG slices and single GPUs are booked but
+// not checked: the running pod already holds them, and a node offers none for a
+// moment when its device plugin restarts, which must not evict what runs there.
 func (s *Scheduler) Restore(req PlacementRequest, nodeID string) (Placement, error) {
 	if err := validateRequest(req); err != nil {
 		return Placement{}, err
@@ -466,16 +528,13 @@ func validateRequest(req PlacementRequest) error {
 
 // resolveMode maps a PlacementRequest to a concrete PackingMode, enforcing
 // the tenancy matrix: RegulatedMultiTenant is MIG-only; SingleTenant is always Dedicated
-// (full-GPU exclusivity, packing mode is moot); TrustedMultiTenant may use
+// (its whole node, so the packing mode is moot); TrustedMultiTenant may use
 // either MIG or TimeSlice.
 func resolveMode(req PlacementRequest) (PackingMode, error) {
 	switch req.TenancyClass {
 	case amphorav1beta1.TenancySingleTenant:
-		// SingleTenant may request MIG/time-slice per the matrix's "Either,
-		// or no packing" column, but this PoC's single-node scheduler always
-		// grants full exclusivity for SingleTenant rather than modeling
-		// intra-tenant sub-slicing, which the matrix's isolation guarantee
-		// ("full physical GPU, no sharing") doesn't require anyway.
+		// SingleTenant may ask for any packing mode, but always gets its node
+		// to itself: sharing within one tenant is not modeled.
 		return PackingModeDedicated, nil
 
 	case amphorav1beta1.TenancyRegulatedMultiTenant:
@@ -507,10 +566,10 @@ func resolveMode(req PlacementRequest) (PackingMode, error) {
 func (s *Scheduler) selectNodeLocked(req PlacementRequest, mode PackingMode) (*nodeState, error) {
 	var best *nodeState
 	for _, n := range s.nodes {
-		if !s.compatibleLocked(n, req, mode) {
+		if n.spec.Unavailable || !s.compatibleLocked(n, req, mode) || !occupantsAllow(n, req) {
 			continue
 		}
-		if n.freeVRAMMB() < req.VRAMMB {
+		if n.freeVRAMMB() < req.VRAMMB || !n.hasSlicesFor(req) || !n.hasGPUsFor(req) {
 			continue
 		}
 		if best == nil || betterFit(n, best, req.PreferredNodes) {
@@ -541,7 +600,7 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 	if len(s.nodes) == 0 {
 		return fmt.Sprintf("no GPU nodes are known (no node carries the GPU memory label); needs %d MB", req.VRAMMB)
 	}
-	var outside, noMIG, shared, full int
+	var outside, unavailable, noMIG, shared, stopping, full, noSlice, noGPU int
 	seen := map[string]struct{}{}
 	for _, n := range s.nodes {
 		switch {
@@ -552,12 +611,20 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 				region = "unlabelled"
 			}
 			seen[region] = struct{}{}
+		case n.spec.Unavailable:
+			unavailable++
 		case mode == PackingModeMIG && !n.spec.MIGCapable:
 			noMIG++
 		case !s.compatibleLocked(n, req, mode):
 			shared++
+		case !occupantsAllow(n, req):
+			stopping++
 		case n.freeVRAMMB() < req.VRAMMB:
 			full++
+		case !n.hasSlicesFor(req):
+			noSlice++
+		case !n.hasGPUsFor(req):
+			noGPU++
 		}
 	}
 	var reasons []string
@@ -570,6 +637,9 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 		reasons = append(reasons, fmt.Sprintf("%d outside the allowed regions %v (node regions: %s)",
 			outside, req.AllowedRegions, strings.Join(regions, ", ")))
 	}
+	if unavailable > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d not ready or cordoned", unavailable))
+	}
 	if noMIG > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d without MIG, which %s requires", noMIG, req.TenancyClass))
 	}
@@ -577,8 +647,18 @@ func (s *Scheduler) explainNoFitLocked(req PlacementRequest, mode PackingMode) s
 		reasons = append(reasons, fmt.Sprintf(
 			"%d where the sharing rules for %s (isolation, co-location limit) rule it out", shared, req.TenancyClass))
 	}
+	if stopping > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d where a model that is still stopping rules it out for now", stopping))
+	}
 	if full > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d without %d MB of free GPU memory", full, req.VRAMMB))
+	}
+	if noSlice > 0 {
+		names := slices.Sorted(maps.Keys(req.MIGSlices))
+		reasons = append(reasons, fmt.Sprintf("%d without a free MIG slice (%s)", noSlice, strings.Join(names, ", ")))
+	}
+	if noGPU > 0 {
+		reasons = append(reasons, noGPUReason(noGPU, req))
 	}
 	return fmt.Sprintf("no GPU node fits (%d known): %s", len(s.nodes), strings.Join(reasons, "; "))
 }
@@ -596,14 +676,30 @@ func (s *Scheduler) compatibleLocked(n *nodeState, req PlacementRequest, mode Pa
 
 	// Placements of the requester's own group are not "others".
 	// MaxColocatedModels counts distinct deployments.
-	existingClasses := make(map[amphorav1beta1.TenancyClass]struct{})
-	others := map[string]struct{}{}
+	others := map[string]amphorav1beta1.TenancyClass{}
 	for model := range n.placements {
-		if s.group[model] == req.group() {
-			continue
+		if s.group[model] != req.group() {
+			others[s.group[model]] = s.tenancyClass[model]
 		}
-		existingClasses[s.tenancyClass[model]] = struct{}{}
-		others[s.group[model]] = struct{}{}
+	}
+	return sharingAllowed(req, others)
+}
+
+// occupantsAllow applies the sharing rules to the pods on n, which include
+// those of deployments whose placement is already released. Restore does not
+// use it: a pod that already runs is not evicted for one that is stopping.
+func occupantsAllow(n *nodeState, req PlacementRequest) bool {
+	others := maps.Clone(n.spec.Occupants)
+	delete(others, req.group())
+	return sharingAllowed(req, others)
+}
+
+// sharingAllowed reports whether req may run on a node beside others
+// (deployment -> tenancy class).
+func sharingAllowed(req PlacementRequest, others map[string]amphorav1beta1.TenancyClass) bool {
+	existingClasses := make(map[amphorav1beta1.TenancyClass]struct{})
+	for _, class := range others {
+		existingClasses[class] = struct{}{}
 	}
 	if len(existingClasses) > 0 {
 		// SingleTenant requires exclusive ownership: reject any node that

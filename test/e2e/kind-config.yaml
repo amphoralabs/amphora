@@ -1,11 +1,20 @@
-# Two nodes, so the e2e can check placement, residency and eviction across
-# nodes. kind taints the control-plane node when there are workers, so
-# ordinary pods (manager, proxy, curl probes, gated servers) run on the
-# worker, which is the suite's GPU node. The multi-node specs also label the
-# control-plane node as a GPU node for their own duration; model pods are
-# bound to a node by the controller (nodeName) and ignore its taint.
+# Three nodes, so the e2e can check placement, residency and eviction across
+# nodes. kind taints the control-plane node when there are workers, and the
+# second worker is tainted here, so ordinary pods (manager, proxy, curl probes,
+# gated servers) run on the first worker, which is the suite's GPU node. The
+# multi-node specs also label the other nodes as GPU nodes for their own
+# duration; model pods are bound to a node by the controller (nodeName) and
+# ignore the taints.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
   - role: control-plane
   - role: worker
+  - role: worker
+    labels: {amphora.test/third: "true"}
+    kubeadmConfigPatches:
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          taints:
+            - {key: amphora.test/third, effect: NoSchedule}

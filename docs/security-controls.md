@@ -139,6 +139,8 @@ the version that passed the release checks. The label comes off before `status.e
 if it cannot be removed, the endpoint is still cleared and the removal is retried. During a gradual
 rollout the new version, which passed the same checks, carries `amphora.amphora.sh/serving: "next"`
 until it takes all traffic; it loses the label only after `status.rollout` is cleared.
+A pod that restarts together with the managers keeps its label until a manager has seen the restart
+([details](install.md#when-a-machine-stops)).
 
 The check also splits a rollout's traffic: on every `200` it returns `X-Amphora-Version`, `next` for
 the rollout's share of requests (picked at random, as the proxy splits) and `current` otherwise, and
@@ -224,14 +226,21 @@ Which tenancy classes may share a node:
 | `TrustedMultiTenant` | other `TrustedMultiTenant` models | MIG (the default, or a MIG profile in `gpuFraction`) or time-slicing (`gpuFraction: timeslice`) |
 | `RegulatedMultiTenant` | other `RegulatedMultiTenant` models | MIG only; `gpuFraction` and `allowedRegions` required |
 
+A model counts under these rules while it has a pod on the node, including the time an old version or a deleted
+deployment takes to finish its requests. A pod that is removed by force (for example outside its allowed regions)
+stops counting at once.
+
 Time-slicing gives no guaranteed GPU memory or fault isolation between the models sharing a GPU, so
 only use it between tenants that trust each other. With `gpuFraction: timeslice` (or no
 `gpuFraction`) the scheduler counts 8 GiB of GPU memory per model. Ask for the GPU itself in
 `spec.resources` (for example `nvidia.com/gpu: 1` with the GPU Operator's time-slicing).
 
-The scheduler places each model by best-fit GPU memory and enforces the same tenancy rules again at
-placement time, so a model never lands beside a tenant it may not share hardware with. A node with an
-idle pool pod the model can take (below) is chosen before other nodes that fit, under the same rules.
+The scheduler places each model by best-fit GPU memory, only on a node with a free slice when
+`spec.resources` asks for a MIG one (`nvidia.com/mig-*`). On a node with several GPUs, the
+memory counted for a model that asks for no MIG slice (above) must be free on a single one; a model that asks for whole GPUs (for
+example `nvidia.com/gpu: 2`) needs that many unused ones. The scheduler enforces the same tenancy rules again at placement time, for the whole node, so a model never lands
+beside a tenant it may not share hardware with. A node with an idle pool pod the model can take (below) is
+chosen before other nodes that fit, under the same rules.
 
 For faster starts, a `PausePool` keeps a fixed number of idle, node-pre-bound pods warm per
 node/tenancy/slice. A scheduled deployment **hijacks** an idle pod in place (image swap plus a
@@ -297,7 +306,10 @@ A signature says who published the files, not that they are safe to run, so the 
 folder holding files a model server would run as code: Python files (`.py`, `.pyc`), which a server
 runs with remote code turned on, and pickle-format weights (`.bin`, `.pt`, `.pth`, `.pkl`, `.pickle`,
 `.ckpt`) beside `.safetensors` ones, where a server choosing a format by itself could load the pickle
-copy. This covers every file in the folder, including those the signature ignores. A folder with only
+copy. A pickle that starts with the protocol marker, and PyTorch's zip format, are also recognised by content
+under any name ([limitations](limitations.md)), and a file
+named `.safetensors` must start as one does (a header length and that much JSON), or the folder
+is refused. This covers every file in the folder, including those the signature ignores. A folder with only
 pickle weights passes. A deployment with `spec.modelFiles` is also refused when `spec.args` or an
 inline `spec.env` setting turns on remote code (`--trust-remote-code`, `TRUST_REMOTE_CODE=true`,
 `"trust_remote_code": true`; only an explicit off value such as `--no-trust-remote-code` or `=false`

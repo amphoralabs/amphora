@@ -4,7 +4,7 @@ Install Amphora on a test cluster with one NVIDIA GPU, put a small vLLM model be
 request. This uses the defaults: no signing keys and no audit bucket. That is fine
 for a test and not for production; [the install guide](install.md) adds each of them. Step 6 turns on client certificates.
 
-> Beta: not yet independently security-reviewed. Use a cluster you can throw away. To try it on a laptop
+> Beta ([known limitations](limitations.md)). Use a cluster you can throw away. To try it on a laptop
 > with no GPU instead: [try it locally](try-it-locally.md).
 
 **You need:** a Kubernetes 1.34 or newer cluster you can admin, with a node that has an NVIDIA GPU and
@@ -31,7 +31,8 @@ NODE=<your GPU node>
 kubectl label node "$NODE" amphora.amphora.sh/gpu-vram-mb=<MiB>
 ```
 
-`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints that number.
+`nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits` on the node prints that
+number for each GPU; with several GPUs, use the sum.
 
 ## 3. Prepare a tenant namespace
 
@@ -59,7 +60,7 @@ kind: ConfigMap
 metadata: {name: llm-canaries}
 data:
   canaries.json: |
-    [{"prompt": "2+2=", "max_tokens": 2, "match": "number", "expected": "4"},
+    [{"prompt": "2+2=", "max_tokens": 1, "match": "number", "expected": "4"},
      {"prompt": "The capital of France is", "max_tokens": 4, "match": "contains", "expected": "Paris"}]
 ---
 apiVersion: amphora.amphora.sh/v1beta1
@@ -76,10 +77,10 @@ EOF
 kubectl wait --for=jsonpath='{.status.phase}'=Serving modeldeployment/llm -n "$NS" --timeout=15m
 ```
 
-This server, model and test prompts are the ones the [GPU validation](gpu-validation.md) runs, which loads
-the weights from a signed volume instead of downloading them: downloading the weights at start-up, as here, has not been run on
-a GPU. The other steps were checked on a kind cluster with a stand-in model. The first start pulls the vLLM image and the
-weights, which takes a while. `kubectl get modeldeployment -n
+These steps were run on one NVIDIA A100 with the chart and images built from source
+([result](gpu-validation.md#a100-mig-run-2026-12-29)). The first start pulls the vLLM image and the weights, which takes a
+while. The first test prompt asks for one token only: on the A100 the model once added a ` -` as the second one, and
+`number` accepts nothing but the number. `kubectl get modeldeployment -n
 "$NS"` shows the phase and, if it stops, the reason. A model that gives a wrong answer is deleted and
 never serves.
 
@@ -141,7 +142,7 @@ other. Renewal, a leaked key, and OpenID Connect tokens: [install, step 4](insta
   [install, step 2](install.md) and [security controls](security-controls.md).
 - Keep models in a region, release a new version, roll out gradually: the [walk-through](try-it-locally.md)
   shows each on a laptop; the same specs work here.
-- Record every decision in S3 Object Lock and verify it: [audit](audit.md).
+- Record every decision in S3 Object Lock or Azure Blob immutable storage and verify it: [audit](audit.md).
 - What is not validated yet: [limitations](limitations.md).
 
 ## Remove it

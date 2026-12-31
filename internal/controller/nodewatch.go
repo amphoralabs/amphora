@@ -31,18 +31,27 @@ import (
 	amphorav1beta1 "github.com/amphoralabs/amphora/api/v1beta1"
 )
 
-// nodeLabelsChanged lets through only the Node events that can change a
-// placement decision: a node appearing, disappearing, or having its labels
-// changed (region, GPU capacity, MIG capability). Kubelet heartbeats update a
-// Node's status every few seconds and are filtered out.
-var nodeLabelsChanged = predicate.Funcs{
+// nodeCapacityChanged lets through only the Node events that can change a
+// placement decision: a node appearing or disappearing, or a change in its
+// labels (region, GPU capacity, MIG capability), in the GPUs or MIG slices it offers, or in
+// whether it takes new pods (nodeUnavailable).
+// Kubelet heartbeats update a Node's status every few seconds and are filtered out.
+var nodeCapacityChanged = predicate.Funcs{
 	CreateFunc: func(event.CreateEvent) bool { return true },
 	DeleteFunc: func(event.DeleteEvent) bool { return true },
 	UpdateFunc: func(e event.UpdateEvent) bool {
 		if e.ObjectOld == nil || e.ObjectNew == nil {
 			return false
 		}
-		return !maps.Equal(e.ObjectOld.GetLabels(), e.ObjectNew.GetLabels())
+		if !maps.Equal(e.ObjectOld.GetLabels(), e.ObjectNew.GetLabels()) {
+			return true
+		}
+		before, okBefore := e.ObjectOld.(*corev1.Node)
+		after, okAfter := e.ObjectNew.(*corev1.Node)
+		return okBefore && okAfter &&
+			(!maps.Equal(migSlices(before.Status.Allocatable), migSlices(after.Status.Allocatable)) ||
+				gpuDevices(before.Status.Allocatable) != gpuDevices(after.Status.Allocatable) ||
+				nodeUnavailable(before) != nodeUnavailable(after))
 	},
 	GenericFunc: func(event.GenericEvent) bool { return false },
 }
@@ -68,20 +77,41 @@ func (r *ModelDeploymentReconciler) deploymentsForNode(ctx context.Context, obj 
 		}
 	}
 
-	var mds amphorav1beta1.ModelDeploymentList
-	if err := r.List(ctx, &mds); err != nil {
-		logger.Error(err, "listing ModelDeployments for a node event", "node", obj.GetName())
-	} else {
-		for _, md := range mds.Items {
-			if md.Status.Phase == PhasePending {
-				seen[types.NamespacedName{Namespace: md.Namespace, Name: md.Name}] = struct{}{}
-			}
-		}
+	for _, req := range r.pendingDeployments(ctx, obj) {
+		seen[req.NamespacedName] = struct{}{}
 	}
 
 	reqs := make([]reconcile.Request, 0, len(seen))
 	for key := range seen {
 		reqs = append(reqs, reconcile.Request{NamespacedName: key})
+	}
+	return reqs
+}
+
+// modelPodGone lets through only the removal of a deployment's pod: until then
+// it holds its place on the node (podsOnNodes).
+var modelPodGone = predicate.Funcs{
+	CreateFunc:  func(event.CreateEvent) bool { return false },
+	UpdateFunc:  func(event.UpdateEvent) bool { return false },
+	GenericFunc: func(event.GenericEvent) bool { return false },
+	DeleteFunc: func(e event.DeleteEvent) bool {
+		return e.Object != nil && e.Object.GetLabels()[hijackedByLabel] != ""
+	},
+}
+
+// pendingDeployments returns every Pending deployment, so freed capacity is
+// used without waiting for the pendingRequeueInterval poll.
+func (r *ModelDeploymentReconciler) pendingDeployments(ctx context.Context, obj client.Object) []reconcile.Request {
+	var mds amphorav1beta1.ModelDeploymentList
+	if err := r.List(ctx, &mds); err != nil {
+		log.FromContext(ctx).Error(err, "listing ModelDeployments that wait for room", "event", obj.GetName())
+		return nil
+	}
+	var reqs []reconcile.Request
+	for _, md := range mds.Items {
+		if md.Status.Phase == PhasePending {
+			reqs = append(reqs, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&md)})
+		}
 	}
 	return reqs
 }

@@ -14,14 +14,14 @@ a model may serve:
 | **Release** | A bad version reaching users: a new version must pass a health probe and, if you set them, canary prompts before it takes traffic, and is rolled back if its requests start failing. |
 
 Every decision and every request allowed or refused goes into a signed, hash-chained record in S3 Object
-Lock storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check you
+Lock or Azure Blob immutable storage, which `amphora-audit` verifies. When Amphora cannot decide, it says no: every check you
 turn on fails closed.
 
 Placement, tenancy and the release checks work out of the box. Signature checks, caller identity, the
 network policies and the audit record need setting up after the install. Until caller identity is on, the
 proxy does not check who is calling, and any caller can reach any model.
 
-> **Beta:** not yet independently security-reviewed; try it on a non-critical cluster first. See the
+> **Beta:** try it on a non-critical cluster first. See the
 > [known limitations](https://github.com/amphoralabs/amphora/blob/main/docs/limitations.md) and
 > [what has been validated on GPUs](https://github.com/amphoralabs/amphora/blob/main/docs/gpu-validation.md).
 

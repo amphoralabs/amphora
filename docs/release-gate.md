@@ -10,6 +10,8 @@ Before a version takes traffic, its pod must be Ready and pass a health probe wi
 `servedModelName` if the server registers the model under a name other than the deployment's).
 Prompts are sent as they are, without the model's chat template, so the gate does not test the template
 ([limits](limitations.md)).
+The health probe's default limit is 150 ms, enough for vLLM. SGLang generates a token for each health request and
+takes about a second: set `timeoutMillis` higher for it, for example `5000`.
 The ConfigMap's `canaries.json` is an array of canaries (all must pass) or
 `{"min_passing": N, "canaries": [...]}`. Each canary has a `prompt`, optional `max_tokens`, and a
 `match` (answers are whitespace-trimmed first):
@@ -76,14 +78,18 @@ server settings, gate settings, resources) is never applied to the pod in servic
 eval gate on it while the old version keeps serving. Only when it passes, and its promotion is
 recorded, does `status.endpoint` switch to it in one update, and the label
 `amphora.amphora.sh/serving: "true"` (for routing by pod label, such as an inference gateway's pool)
-moves to it from the old pod; the old pod is then deleted with its normal grace period, so requests
-it is answering can finish. If the new version fails, it is removed
+moves to it from the old pod; the old pod is then deleted, and keeps
+running for 25 seconds more so that requests it is answering can finish; an answer that takes longer
+may be cut off, and pods that came from a pause pool or were created by an earlier Amphora version have no such wait:
+requests that reach them while traffic moves may fail too. If the new version fails, it is removed
 and the old one keeps serving (condition `Released=False`, reason `ReleaseFailed`), and it is
 retried after 10s, then after 20s; after 3 failures the release pauses until an operator approves, and a newer spec
 gets fresh attempts. A newer spec during a release replaces the candidate. A new pod is always
 created, never taken from a pause pool, and both pods need room at once: without it the release
 waits (`ReleaseBlocked`) and the old version keeps serving. A residency change is not a release: an
 out-of-region pod is still removed at once.
+If the serving pod itself restarts during an update, the current spec replaces it
+([details](install.md#when-a-machine-stops)).
 
 ## Gradual rollout
 
@@ -99,8 +105,8 @@ Ready proxy pod, over the proxy's plain-HTTP metrics listener (`-metrics-addr` o
 `maxErrorPercent` (default 5) of the new version's requests have failed since the rollout began, it
 is rolled back: traffic leaves it before it is removed, and the release counts as failed (retried,
 then paused after 3 failures). It **fails closed**: counts that cannot be read from every Ready
-proxy pod, or a new version that stops being ready, roll it back too. After a manager restart the
-current step starts over, because the counts are kept in memory. With `--pod-tls-gateway-clients`
+proxy pod, or a new version that stops being ready or restarts at another address, roll it back
+too. After a manager restart the current step starts over, because the counts are kept in memory. With `--pod-tls-gateway-clients`
 (inference gateways call model pods), the counts come from the new version's TLS sidecar instead,
 which sees the proxy's and the gateways' requests alike; see
 [Behind an inference gateway](security-controls.md#behind-an-inference-gateway-opt-in). The new

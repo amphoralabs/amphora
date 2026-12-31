@@ -28,7 +28,7 @@ import (
 type TenancyClass string
 
 const (
-	// TenancySingleTenant dedicates a full physical GPU; any packing mode is allowed.
+	// TenancySingleTenant shares its node with no other model that Amphora places; any packing mode is allowed.
 	TenancySingleTenant TenancyClass = "SingleTenant"
 	// TenancyTrustedMultiTenant allows MIG or time-slicing; co-tenants must share a trust boundary.
 	TenancyTrustedMultiTenant TenancyClass = "TrustedMultiTenant"
@@ -162,7 +162,7 @@ type ModelDeploymentSpec struct {
 	PriorityClass string `json:"priorityClass,omitempty"`
 
 	// MaxColocatedModels caps how many models the Packing Scheduler may place on the
-	// same physical GPU alongside this one.
+	// same node alongside this one.
 	// +kubebuilder:validation:Minimum=1
 	MaxColocatedModels int32 `json:"maxColocatedModels,omitempty"`
 

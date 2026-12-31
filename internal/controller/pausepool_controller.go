@@ -116,6 +116,10 @@ func (r *PausePoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 	}
 
 	switch diff := int(pool.Spec.TargetSize) - len(active); {
+	case diff > 0 && r.poolNodeUnavailable(ctx, &pool):
+		// Kubernetes would only remove the new pods again, every few minutes.
+		return r.recordOutcomeAfter(ctx, &pool, active, reasonCapacityUnavailable,
+			fmt.Sprintf("node %q is not ready or cordoned", pool.Spec.NodeName), pendingRequeueInterval)
 	case diff > 0:
 		if err := r.growPool(ctx, &pool, diff); err != nil {
 			logger.Error(err, "creating pause pods", "pool", req.NamespacedName, "shortfall", diff)
@@ -191,7 +195,7 @@ func (r *PausePoolReconciler) validateSpec(ctx context.Context, pool *amphorav1b
 }
 
 // GPUSliceToPackingMode derives the explicit packing mode a gpuSlice value
-// requests: "full" means the whole physical GPU (PackingModeDedicated),
+// requests: "full" means the whole node (PackingModeDedicated),
 // "timeslice" means a logical time-sliced share (PackingModeTimeSlice, no
 // guaranteed VRAM/fault isolation), and anything matching the MIG-profile
 // pattern (reusing the same convention ModelDeployment.Spec.GPUFraction
@@ -285,8 +289,10 @@ func newPausePod(pool *amphorav1beta1.PausePool, podTLS *PodTLSConfig) *corev1.P
 					// port: a ModelDeployment with a different
 					// evalGate.probePort cold-creates instead of hijacking.
 					ReadinessProbe: readinessProbe(defaultProbePort),
+					// No drainBeforeStop: the kubelet also runs a preStop hook when a hijack
+					// swaps the image, so every hijack would take that much longer.
 					Env: []corev1.EnvVar{
-						{Name: "AMPHORA_TENANCY_CLASS", Value: string(pool.Spec.TenancyClass)},
+						{Name: tenancyClassEnv, Value: string(pool.Spec.TenancyClass)},
 						{
 							Name: "AMPHORA_MODEL",
 							ValueFrom: &corev1.EnvVarSource{
@@ -302,7 +308,10 @@ func newPausePod(pool *amphorav1beta1.PausePool, podTLS *PodTLSConfig) *corev1.P
 	}
 	if podTLS.Enabled() {
 		// Pool pods front the default probe port; see readinessProbe.
-		pod.Spec.Containers = append(pod.Spec.Containers, podTLS.sidecar(defaultProbePort))
+		sidecar := podTLS.sidecar(defaultProbePort)
+		// The model container stops at once, so nothing is left to wait for.
+		sidecar.Lifecycle = nil
+		pod.Spec.Containers = append(pod.Spec.Containers, sidecar)
 		pod.Spec.Volumes = append(pod.Spec.Volumes, podTLS.volume())
 	}
 	return pod
