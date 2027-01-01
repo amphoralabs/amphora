@@ -470,22 +470,36 @@ Tested on 2027-01-01 with v0.1.0-beta.2 on Azure Kubernetes Service 1.36.6 with 
 [GPU validation suite](gpu-validation.md#aks-run-2027-01-01) (kustomize install), the [uninstall guide](uninstall.md) and the
 [quick start](quickstart.md) (Helm). AKS differs in two ways.
 
-**`helm upgrade` needs `--force-conflicts`** (Helm 4, tested with 4.3.3; Helm 3 was not tested). AKS changes the webhooks that Amphora installs, so that they skip AKS's own
-namespaces. Without the option, every upgrade, a changed setting included, stops with `conflict with "admissionsenforcer"`.
-AKS puts its change back afterwards, so add the option each time:
+**AKS changes webhooks, and v0.1.0-beta.2 and earlier let it.** AKS makes the webhooks that Amphora installs skip its own
+namespaces. Releases after v0.1.0-beta.2 carry the label `admissions.enforcer/disabled: "true"` on both webhook
+configurations, which tells AKS to leave them alone. With v0.1.0-beta.2 on AKS:
+
+- Every `helm upgrade`, a changed setting included, stops with `conflict with "admissionsenforcer"` unless you add
+  `--force-conflicts` each time (Helm 4, tested with 4.3.3; Helm 3 was not tested). `helm rollback` was not tested there.
+- In a namespace labelled `control-plane=true` or `kubernetes.azure.com/managedby=aks` the API server does not call
+  Amphora's webhooks: an invalid `ModelDeployment` is accepted, and the pod gate does not check pods, even with
+  `amphora.amphora.sh/gate=enforce`, although Amphora counts them as checked. Do not put these labels on a namespace that
+  runs models. (Tested with the first label; the second is in the same rule.)
+
+**The first upgrade from v0.1.0-beta.2 or earlier to a later release** has to take the webhooks back from AKS, once:
+
+- With Helm, add `--force-conflicts` to that `helm upgrade`. Later upgrades do not need it. (Tested on AKS 1.36.6 on 2027-01-01
+  with the chart and manager built from source; on a fresh install AKS left the webhooks alone.)
+- With kustomize, apply that release once with `kubectl apply --server-side --force-conflicts -k .`. A plain `kubectl apply`
+  reports success but leaves AKS's change in place. (Tested in kind with AKS's change
+  made by hand, not on AKS.)
+
+Then check that AKS's change is gone; this prints nothing:
 
 ```bash
-helm upgrade amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
-  -n amphora-system --reset-then-reuse-values --force-conflicts
+kubectl get mutatingwebhookconfiguration/amphora-mutating-webhook-configuration \
+  validatingwebhookconfiguration/amphora-validating-webhook-configuration -o yaml | grep kubernetes.azure.com/managedby
 ```
 
-`helm rollback` was not tested there. With kustomize, applying the manifests again with `kubectl apply` worked.
-
-**Never put AKS's own labels on a namespace that runs models.** In a namespace labelled `control-plane=true` or
-`kubernetes.azure.com/managedby=aks`, AKS keeps the API server from calling Amphora's webhooks: an invalid `ModelDeployment` is accepted, and the pod gate
-does not check pods, even with `amphora.amphora.sh/gate=enforce`. (Tested with the first label; the second is in the same rule.)
-With that gate label too, Amphora still counts those pods as checked, so behind an inference gateway it can approve requests for them.
-Setting a label takes permission to change the namespace, which is also enough to turn the pod gate off.
+**Pods in namespaces with AKS's labels never count as checked** in releases after v0.1.0-beta.2. While a namespace has a
+`control-plane` label (any value) or `kubernetes.azure.com/managedby=aks`, Amphora does not stamp it as gated, and behind an
+inference gateway it refuses requests for model servers there (reason `NamespaceHasCloudLabels`), on every cluster, not
+only on AKS. After you remove the label, re-create the pods.
 
 AKS sets the nodes' region label itself and refuses to change it.
 

@@ -107,8 +107,8 @@ next step changes that.
 
 ## 6. Let only known callers in
 
-Turn on client certificates and issue one for `team-a` (needs Helm 3.14 or newer; on AKS, add `--force-conflicts` to
-`helm upgrade`, see [On AKS](install.md#on-aks)):
+Turn on client certificates and issue one for `team-a` (needs Helm 3.14 or newer; on AKS, v0.1.0-beta.2 also needs
+`--force-conflicts` here, see [On AKS](install.md#on-aks)):
 
 ```bash
 helm upgrade amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
