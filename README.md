@@ -59,8 +59,8 @@ Deployment or KServe) through a pod gate that is turned on per namespace.
 If you already route requests through an Envoy-based inference gateway, Amphora can work behind it
 instead of its own proxy: it answers the gateway's access check for every request, the gateway reaches
 only the versions that passed the release checks, and a gradual rollout is judged on the requests that
-reached the new version. Manifests ship for Istio and agentgateway; this is tested in CI on kind with a
-stub model, not on a GPU. See [behind an inference gateway](docs/security-controls.md#behind-an-inference-gateway-opt-in).
+reached the new version. Manifests ship for Istio and agentgateway; both are tested in CI on kind with a
+stub model. Istio also passed those checks once with vLLM on an NVIDIA A100; agentgateway has not run on a GPU. See [behind an inference gateway](docs/security-controls.md#behind-an-inference-gateway-opt-in).
 
 **What it is not:** a model server (it runs yours), a prompt or response filter (it never reads request
 content), or an autoscaler (a deployed model keeps its GPU until it is removed).
