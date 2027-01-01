@@ -128,7 +128,7 @@ spec:
   tenancyClass: TrustedMultiTenant
   gpuFraction: timeslice                # a time-sliced share; or a MIG slice such as 1g.10gb or 1g.24gb-me
   resources:
-    limits: {nvidia.com/gpu: 1}
+    limits: {nvidia.com/gpu: "1"}
   allowedRegions: [eu-west-1]
   evalGate:
     enabled: true
