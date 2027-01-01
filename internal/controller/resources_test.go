@@ -186,7 +186,7 @@ var _ = Describe("Pod resources and finished pods", func() {
 			"apiVersion": amphorav1beta1.GroupVersion.String(), "kind": "ModelDeployment",
 			"metadata": map[string]any{
 				"name": mdKey.Name, "namespace": mdKey.Namespace,
-				"annotations": map[string]any{ApprovePromotionAnnotation: "true"},
+				"annotations": map[string]any{ApprovePromotionAnnotation: labelValueTrue},
 			},
 			"spec": map[string]any{
 				"image": testImage, "tenancyClass": string(amphorav1beta1.TenancySingleTenant),
