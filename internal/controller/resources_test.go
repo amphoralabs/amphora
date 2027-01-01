@@ -29,6 +29,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -177,6 +178,35 @@ var _ = Describe("Pod resources and finished pods", func() {
 		err := k8sClient.Update(ctx, &md)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("resources are immutable"))
+	})
+
+	It("serves, approves and deletes a deployment whose GPU count is written as a number", func() {
+		mdKey = types.NamespacedName{Name: "res-md-number", Namespace: testNamespace}
+		Expect(k8sClient.Create(ctx, &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": amphorav1beta1.GroupVersion.String(), "kind": "ModelDeployment",
+			"metadata": map[string]any{
+				"name": mdKey.Name, "namespace": mdKey.Namespace,
+				"annotations": map[string]any{ApprovePromotionAnnotation: "true"},
+			},
+			"spec": map[string]any{
+				"image": testImage, "tenancyClass": string(amphorav1beta1.TenancySingleTenant),
+				"resources": map[string]any{"limits": map[string]any{string(gpuResource): int64(1)}},
+			},
+		}})).To(Succeed())
+		reconcileMD(2)
+		var md amphorav1beta1.ModelDeployment
+		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
+		Expect(md.Finalizers).To(ContainElement(schedulerFinalizer))
+		Expect(md.Status.Phase).NotTo(BeEmpty())
+
+		Expect(mds.consumeApproval(ctx, &md)).To(Succeed())
+		Expect(k8sClient.Get(ctx, mdKey, &md)).To(Succeed())
+		Expect(md.Annotations).NotTo(HaveKey(ApprovePromotionAnnotation))
+
+		Expect(k8sClient.Delete(ctx, &md)).To(Succeed())
+		_, err := mds.Reconcile(ctx, reconcile.Request{NamespacedName: mdKey})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, mdKey, &md))).To(BeTrue())
 	})
 
 	It("gives pool pods exactly the pool's resources", func() {

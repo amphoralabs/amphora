@@ -150,17 +150,28 @@ func (r *ModelDeploymentReconciler) withholdPromotion(ctx context.Context, md *a
 	return ctrl.Result{RequeueAfter: auditRetryInterval}, nil
 }
 
+// patchMetadata sends only what change does to md's metadata, and fails if md
+// changed meanwhile. Writing the whole object back would rewrite a resource
+// count stored as a number (nvidia.com/gpu: 1) as the string "1", which the
+// API server refuses as a change of the immutable spec.resources.
+func (r *ModelDeploymentReconciler) patchMetadata(ctx context.Context, md *amphorav1beta1.ModelDeployment, change func()) error {
+	patch := client.MergeFromWithOptions(md.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	change()
+	return r.Patch(ctx, md, patch)
+}
+
 // consumeApproval removes an operator's approve-promotion annotation,
 // records it with the account that set it, and resets the failure count.
 func (r *ModelDeploymentReconciler) consumeApproval(ctx context.Context, md *amphorav1beta1.ModelDeployment) error {
 	status := md.Status.DeepCopy()
 	approvedBy := md.Annotations[ApprovedByAnnotation]
-	delete(md.Annotations, ApprovePromotionAnnotation)
-	delete(md.Annotations, ApprovedByAnnotation)
-	if err := r.Update(ctx, md); err != nil {
+	if err := r.patchMetadata(ctx, md, func() {
+		delete(md.Annotations, ApprovePromotionAnnotation)
+		delete(md.Annotations, ApprovedByAnnotation)
+	}); err != nil {
 		return err
 	}
-	md.Status = *status // Update returns the stored status, not the one being built
+	md.Status = *status // the patch returns the stored status, not the one being built
 	approval := auditEvent(md, auditKindApproval, "allow", ApprovePromotionAnnotation)
 	approval.Details[auditDetailEvalFailures] = fmt.Sprint(md.Status.EvalFailures)
 	if approvedBy != "" {
