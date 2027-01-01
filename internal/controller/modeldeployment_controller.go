@@ -183,8 +183,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	if !md.DeletionTimestamp.IsZero() {
 		if controllerutil.ContainsFinalizer(&md, schedulerFinalizer) {
 			r.releasePlacements(model)
-			controllerutil.RemoveFinalizer(&md, schedulerFinalizer)
-			if err := r.Update(ctx, &md); err != nil {
+			if err := r.patchMetadata(ctx, &md, func() { controllerutil.RemoveFinalizer(&md, schedulerFinalizer) }); err != nil {
 				return ctrl.Result{}, err
 			}
 			r.recordDeletion(ctx, &md)
@@ -193,8 +192,7 @@ func (r *ModelDeploymentReconciler) Reconcile(ctx context.Context, req ctrl.Requ
 	}
 
 	if !controllerutil.ContainsFinalizer(&md, schedulerFinalizer) {
-		controllerutil.AddFinalizer(&md, schedulerFinalizer)
-		if err := r.Update(ctx, &md); err != nil {
+		if err := r.patchMetadata(ctx, &md, func() { controllerutil.AddFinalizer(&md, schedulerFinalizer) }); err != nil {
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: requeueShortly}, nil

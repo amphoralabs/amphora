@@ -235,12 +235,12 @@ stops counting at once.
 Time-slicing gives no guaranteed GPU memory or fault isolation between the models sharing a GPU, so
 only use it between tenants that trust each other. With `gpuFraction: timeslice` (or no
 `gpuFraction`) the scheduler counts 8 GiB of GPU memory per model. Ask for the GPU itself in
-`spec.resources` (for example `nvidia.com/gpu: 1` with the GPU Operator's time-slicing).
+`spec.resources` (for example `nvidia.com/gpu: "1"` with the GPU Operator's time-slicing).
 
 The scheduler places each model by best-fit GPU memory, only on a node with a free slice when
 `spec.resources` asks for a MIG one (`nvidia.com/mig-*`). On a node with several GPUs, the
 memory counted for a model that asks for no MIG slice (above) must be free on a single one; a model that asks for whole GPUs (for
-example `nvidia.com/gpu: 2`) needs that many unused ones. The scheduler enforces the same tenancy rules again at placement time, for the whole node, so a model never lands
+example `nvidia.com/gpu: "2"`) needs that many unused ones. The scheduler enforces the same tenancy rules again at placement time, for the whole node, so a model never lands
 beside a tenant it may not share hardware with. A node with an idle pool pod the model can take (below) is
 chosen before other nodes that fit, under the same rules.
 
