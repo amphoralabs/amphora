@@ -79,6 +79,9 @@ On two of these A100 machines (a k3s server and an agent) with the same versions
 On one machine with two A100 (Azure `Standard_NC48ads_A100_v4`) with the same versions (2026-12-31, `main` at `8fe9834`): with
 whole GPUs `c01`-`c10`, `c15` and `c21`-`c24`, time-sliced `c21`, `c23` and `c24`, with MIG `c02`, `c10`-`c14` and `c25`, all PASS.
 
+On Azure Kubernetes Service 1.36 (2027-01-01, v0.1.0-beta.2 images, time-sliced): `c01`-`c10` and `c15` PASS with one A100 node, `c26`-`c28`
+and `c10` with three.
+
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
 ## On a GPU machine
