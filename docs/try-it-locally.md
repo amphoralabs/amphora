@@ -191,4 +191,5 @@ make demo-down
 - **Caller certificates, network policies and the pod gate** for model servers Amphora does not run:
   [security controls](security-controls.md).
 - **A real GPU and model server:** [validation on a real GPU](gpu-validation.md) and
-  [test/gpu](../test/gpu/README.md), which runs all of the above with vLLM on one rented GPU machine.
+  [test/gpu](../test/gpu/README.md), which runs the release, region, caller, model file, pod gate and audit checks with
+  vLLM on rented GPU machines.

@@ -52,10 +52,13 @@ redirect, a reply over 1 MiB or with unknown fields, invalid cases, a prompt the
 a verdict without `passed`, or the deadline. A pass sets `QualityVerified` to `CheckerPassed`, and
 the promotion's audit entry records the checker, its summary and score, and a SHA-256 of the cases
 and answers exchanged.
-It **fails closed**: a failed pod is deleted, the next attempt waits 10s after a first failure and 20s
+
+## When a version fails the gate
+
+The gate **fails closed**: a failed pod is deleted, the next attempt waits 10s after a first failure and 20s
 after a second (`status.lastEvalFailureTime` records the last one), and after 3 consecutive failures
-promotion pauses until an operator approves. Without canaries only
-latency is checked and `QualityVerified` stays `False`.
+promotion pauses until an operator approves. Without canaries
+or a checker, only the health probe runs and `QualityVerified` stays `False`.
 
 To approve, set an annotation; the controller removes it when it uses the approval, and tries again:
 

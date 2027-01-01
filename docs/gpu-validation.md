@@ -12,6 +12,7 @@ machine.
 | Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one and with three A100 nodes, without MIG; outside the suite, OpenShift 4.22 with one A100 node, time-sliced and with MIG | more than three GPU nodes, other managed Kubernetes services, the suite itself on OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
+| Amphora's checks | the [suite's checks](../test/gpu/README.md); outside the suite, the block on outbound traffic (AKS and OpenShift), gateway mode with Istio, and the audit record in Azure Blob Storage | among others: container image signatures, keyless model signatures, OpenID Connect tokens, gateway mode with agentgateway |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
 ([A100 run](#a100-mig-run-2026-12-29)). `c01`-`c20`, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100

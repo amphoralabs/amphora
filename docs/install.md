@@ -1,9 +1,8 @@
 # Install
 
 > Beta: try it on a non-critical cluster first ([known limitations](limitations.md)). This is the path `make test-deploy` exercises on a
-> single-node kind cluster with a stub model, and that `test/gpu/` installs on a k3s cluster with vLLM:
-> one node with one NVIDIA L4 (time-sliced), one NVIDIA RTX PRO 6000 (MIG), one NVIDIA A100 (MIG) or two NVIDIA A100, or two
-> nodes with one L4 or one A100 (MIG) each. It has not been run on larger clusters.
+> single-node kind cluster with a stub model, and that `test/gpu/` installs with vLLM on k3s (one or two GPU nodes) and on Azure
+> Kubernetes Service (up to three): [which GPUs and setups](gpu-validation.md#scope). It has not been run on more than three GPU nodes.
 
 To try it on a laptop first, without a GPU: [try it locally](try-it-locally.md). For the shortest install on a
 test cluster with one GPU: [quick start](quickstart.md). To remove it again:
