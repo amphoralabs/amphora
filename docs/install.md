@@ -484,6 +484,7 @@ helm upgrade amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-be
 **Never put AKS's own labels on a namespace that runs models.** In a namespace labelled `control-plane=true` or
 `kubernetes.azure.com/managedby=aks`, AKS keeps the API server from calling Amphora's webhooks: an invalid `ModelDeployment` is accepted, and the pod gate
 does not check pods, even with `amphora.amphora.sh/gate=enforce`. (Tested with the first label; the second is in the same rule.)
+With that gate label too, Amphora still counts those pods as checked, so behind an inference gateway it can approve requests for them.
 Setting a label takes permission to change the namespace, which is also enough to turn the pod gate off.
 
 AKS sets the nodes' region label itself and refuses to change it.

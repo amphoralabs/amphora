@@ -8,8 +8,8 @@ set -euo pipefail
 GPU_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$GPU_DIR/../.." && pwd)"
 
-# gpu: a real NVIDIA machine running k3s. aks: an Azure Kubernetes Service cluster with one GPU
-# node, made by aks.sh, with these scripts running elsewhere. kind: a local dry run with the
+# gpu: a real NVIDIA machine running k3s. aks: an Azure Kubernetes Service cluster with one or
+# three GPU nodes, made by aks.sh, with these scripts running elsewhere. kind: a local dry run with the
 # stub model server and no GPU, to check the scripts themselves.
 MODE="${AMPHORA_GPU_MODE:-gpu}"
 STATE="${AMPHORA_GPU_STATE:-$HOME/amphora-gpu}"
