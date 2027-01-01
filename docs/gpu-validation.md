@@ -9,7 +9,7 @@ machine.
 | | Validated | Not validated |
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
-| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one and with three A100 nodes, without MIG | more than three GPU nodes, other managed Kubernetes services, OpenShift (tested [without a GPU](install.md#on-openshift) only) |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one and with three A100 nodes, without MIG; outside the suite, OpenShift 4.22 with one A100 node, time-sliced and with MIG | more than three GPU nodes, other managed Kubernetes services, the suite itself on OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
@@ -17,7 +17,8 @@ The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12
 ([A100 run](#a100-mig-run-2026-12-29)). `c01`-`c20`, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100
 machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)). The checks for several GPUs in one node (`c21`-`c25`) ran on
 a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)). The checks for three nodes (`c26`-`c28`) ran on
-Azure Kubernetes Service ([AKS run](#aks-run-2027-01-01)).
+Azure Kubernetes Service ([AKS run](#aks-run-2027-01-01)). On OpenShift a shorter set of checks ran instead of the suite
+([OpenShift run](#openshift-run-2027-01-01)).
 
 ## Environment
 
@@ -373,6 +374,32 @@ Also tried on the same cluster, outside the suite:
 | [Uninstall guide](uninstall.md) | Its last step found nothing left. |
 | [Quick start](quickstart.md) with the published chart and images | The model was deployed and answered; `helm upgrade` in step 6 then failed, because AKS had changed Amphora's webhooks. With `--force-conflicts` every step worked ([On AKS](install.md#on-aks)). |
 | A namespace with AKS's label `control-plane=true` | Amphora's webhooks were not called there: an invalid `ModelDeployment` was accepted, and the pod gate did not add the region rule to a pod. |
+
+## OpenShift run (2027-01-01)
+
+Not the suite: a shorter set of checks, run by hand once.
+
+| Component | Version |
+|---|---|
+| Cluster | OpenShift 4.22.27 (Kubernetes v1.35.11), installed by OpenShift's own installer on Azure virtual machines; Red Hat Enterprise Linux CoreOS 9.8 |
+| Nodes | three `Standard_D8s_v5` (control plane, also running ordinary pods) and one `Standard_NC24ads_A100_v4` (one NVIDIA A100 80 GB) |
+| GPU driver | 595.91.07, installed by GPU Operator v26.7.3 from OpenShift's software catalog, with Red Hat's Node Feature Discovery Operator |
+| Amphora | images built from `main` at `1c3d39f`, installed with Helm |
+| vLLM, model | v0.34.0, `Qwen/Qwen2.5-0.5B-Instruct` |
+
+| What | Result |
+|---|---|
+| vLLM as it comes | It could not write to its home folder and never started; Amphora sent it no traffic. |
+| vLLM with `HOME=/tmp` ([On OpenShift](install.md#on-openshift)), GPU time-sliced into 4 shares | Serving after 65 s, under the `restricted-v2` security context constraint, and answered correctly. |
+| A second model on the same GPU | Serving after 62 s; both answered. |
+| A new version under traffic | It took over after 67 s; all 156 requests were answered. |
+| Network policies | Another namespace could not call the model pod directly, and the model pod could not reach the internet. |
+| `PausePool` | An idle pod was running after 6 s. |
+| MIG: the A100 split into seven `1g.10gb` slices | The slices were there 215 s after the node was labelled. Two `RegulatedMultiTenant` models in two namespaces served, each on a slice of its own, and answered. |
+| Uninstall | No Amphora object was left. |
+
+The run also found that a model whose GPU count is written as a plain number (`nvidia.com/gpu: 1`) never started. It is not specific to OpenShift and was fixed afterwards;
+with v0.1.0-beta.2 and earlier write `"1"`. The checks above used the quoted form.
 
 ## Rerunning it
 

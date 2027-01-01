@@ -12,8 +12,8 @@ What Amphora does not do, or does only partly, today.
   (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices; and the
   five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks, on one node with two
   A100. On Azure Kubernetes Service: the general and pod gate checks on one A100 node, time-sliced (without moving a node out of its
-  region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three. It has not run with MIG on managed Kubernetes, on other
-  managed Kubernetes services, on more than three GPU nodes, with more than two GPUs in a node, on several nodes with several
+  region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three. It has not run on OpenShift, where a [shorter set of checks](gpu-validation.md#openshift-run-2027-01-01) passed on
+  one A100, nor with MIG on managed Kubernetes, on other managed Kubernetes services, on more than three GPU nodes, with more than two GPUs in a node, on several nodes with several
   GPUs each, or with other GPUs. The H100 is split into slices
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
@@ -75,8 +75,8 @@ What Amphora does not do, or does only partly, today.
   `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
   webhook: the two versions have identical fields. Downgrading to a release that
   only knows `v1alpha1` is not supported once objects are stored as `v1beta1`.
-- **OpenShift was tested by hand only**, on one node without a GPU ([what was tested](install.md#on-openshift)). CI uses kind;
-  the GPU sessions used k3s and AKS.
+- **OpenShift was tested by hand only**: on one node without a GPU, and once with one NVIDIA A100 node ([what was tested](install.md#on-openshift)). CI uses kind;
+  the GPU validation suite ran on k3s and AKS.
 - **Installing without internet was tested by hand once**, without a GPU ([what was tested](offline-install.md#what-was-tested)).
 - **Long-running behaviour is checked in kind with a stub model server only.** `make test-soak` (weekly
   in CI, 2 hours) sends requests through the proxy every 200ms while the model is released again every
