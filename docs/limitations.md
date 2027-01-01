@@ -18,8 +18,10 @@ What Amphora does not do, or does only partly, today.
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
-- **On AKS, Helm upgrades need `--force-conflicts`, and namespaces with AKS's own labels are not checked.** AKS changes
-  Amphora's webhooks after they are installed. See [On AKS](install.md#on-aks).
+- **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
+  AKS's own labels.** The first upgrade to a later release needs one extra option. In later
+  releases, model servers that Amphora did not create are never approved behind an inference gateway in a namespace with a
+  `control-plane` label or `kubernetes.azure.com/managedby=aks`, on any cluster. See [On AKS](install.md#on-aks).
 - **One deployment is one pod on one machine.** Amphora does not run several copies of a model under one name:
   two deployments of the same model have two names, and requests are not shared between them. It also cannot
   split a model across machines. Spreading one model over two whole GPUs of one machine has been tested with

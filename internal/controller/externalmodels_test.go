@@ -191,6 +191,19 @@ func TestExternalModelsNeedsAStampedNamespace(t *testing.T) {
 	}
 }
 
+// Even with a stamp: AKS may not have called the pod gate for these pods.
+func TestExternalModelsRefusesANamespaceWithAKSLabels(t *testing.T) {
+	for label, value := range map[string]string{aksControlPlaneLabel: labelValueTrue, aksManagedByLabel: aksManagedByAKS} {
+		ns := extNamespace(extLLMD, true)
+		ns.Labels[label] = value
+		c := extClient(ns, extPool(extLLMD, "qwen", qwen, nil), extPod(extLLMD, "qwen", "qwen-1", time.Hour, true))
+		decls := publish(t, c)
+		if len(decls) != 1 || decls[0].Servable || decls[0].Reason != reasonCloudOwned {
+			t.Errorf("%s=%s: %+v", label, value, decls)
+		}
+	}
+}
+
 func TestExternalModelsRewritesAnEditedConfigMap(t *testing.T) {
 	c := extClient(extNamespace(extLLMD, true), extPool(extLLMD, "qwen", qwen, nil),
 		extPod(extLLMD, "qwen", "qwen-1", time.Minute, true),

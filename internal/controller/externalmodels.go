@@ -55,6 +55,7 @@ const (
 
 	reasonServable       = "Servable"
 	reasonNotGated       = "NamespaceNotGated"
+	reasonCloudOwned     = "NamespaceHasCloudLabels"
 	reasonNotStamped     = "NamespaceNotStamped"
 	reasonNoPods         = "NoReadyPods"
 	reasonUncheckedPods  = "PodsNotThroughGate"
@@ -268,6 +269,9 @@ func (r *ExternalModelsReconciler) servable(ctx context.Context, ns *corev1.Name
 	pool *unstructured.Unstructured) (string, error) {
 	if ns.Labels[GateLabel] != GateEnforce {
 		return reasonNotGated, nil
+	}
+	if cloudOwned(ns) {
+		return reasonCloudOwned, nil
 	}
 	if _, ok := GatedSince(ns); !ok {
 		return reasonNotStamped, nil

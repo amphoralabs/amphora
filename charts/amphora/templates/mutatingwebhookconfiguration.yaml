@@ -4,6 +4,8 @@ kind: MutatingWebhookConfiguration
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/amphora-serving-cert
+  labels:
+    admissions.enforcer/disabled: 'true'
   name: amphora-mutating-webhook-configuration
 webhooks:
 - admissionReviewVersions:
@@ -38,6 +40,7 @@ webhooks:
       path: /mutate-amphora-amphora-sh-v1beta1-modeldeployment
   failurePolicy: Fail
   name: mmodeldeployment.amphora.sh
+  namespaceSelector: {}
   rules:
   - apiGroups:
     - amphora.amphora.sh

@@ -71,6 +71,11 @@ func TestGatedNamespaceStamp(t *testing.T) {
 			"2026-01-01T00:00:00Z"},
 		{"an invalid stamp is replaced", enforce, map[string]string{GatedSinceAnnotation: "yesterday"}, stampAt},
 		{"no longer enforced loses it", nil, map[string]string{GatedSinceAnnotation: stampAt}, ""},
+		// AKS may not call the webhooks there: no stamp, and a new one once the label is gone.
+		{"enforced with an AKS label is not stamped", map[string]string{GateLabel: GateEnforce,
+			aksControlPlaneLabel: labelValueTrue}, nil, ""},
+		{"an AKS label added later removes the stamp", map[string]string{GateLabel: GateEnforce,
+			aksManagedByLabel: aksManagedByAKS}, map[string]string{GatedSinceAnnotation: stampAt}, ""},
 		{"never enforced", map[string]string{GateLabel: "audit"}, nil, ""},
 	}
 	for _, c := range cases {
@@ -107,6 +112,18 @@ func TestAdmittedByGate(t *testing.T) {
 			pod(gatedNamespace, since.Add(time.Hour)), false},
 		{"invalid stamp", gateNamespace(map[string]string{GateLabel: GateEnforce},
 			map[string]string{GatedSinceAnnotation: "x"}), pod(gatedNamespace, since.Add(time.Hour)), false},
+		{"namespace with AKS's control-plane label", gateNamespace(map[string]string{GateLabel: GateEnforce,
+			aksControlPlaneLabel: labelValueTrue}, map[string]string{GatedSinceAnnotation: stampAt}),
+			pod(gatedNamespace, since.Add(time.Hour)), false},
+		{"namespace with any control-plane label", gateNamespace(map[string]string{GateLabel: GateEnforce,
+			aksControlPlaneLabel: ""}, map[string]string{GatedSinceAnnotation: stampAt}),
+			pod(gatedNamespace, since.Add(time.Hour)), false},
+		{"namespace managed by AKS", gateNamespace(map[string]string{GateLabel: GateEnforce,
+			aksManagedByLabel: aksManagedByAKS}, map[string]string{GatedSinceAnnotation: stampAt}),
+			pod(gatedNamespace, since.Add(time.Hour)), false},
+		{"managed by something else", gateNamespace(map[string]string{GateLabel: GateEnforce,
+			aksManagedByLabel: "team"}, map[string]string{GatedSinceAnnotation: stampAt}),
+			pod(gatedNamespace, since.Add(time.Hour)), true},
 		{"pod of another namespace", enforced, pod("other", since.Add(time.Hour)), false},
 	}
 	for _, c := range cases {

@@ -4,6 +4,8 @@ kind: ValidatingWebhookConfiguration
 metadata:
   annotations:
     cert-manager.io/inject-ca-from: {{ .Release.Namespace }}/amphora-serving-cert
+  labels:
+    admissions.enforcer/disabled: 'true'
   name: amphora-validating-webhook-configuration
 webhooks:
 - admissionReviewVersions:
@@ -40,6 +42,7 @@ webhooks:
       path: /validate-amphora-amphora-sh-v1beta1-modeldeployment
   failurePolicy: Fail
   name: vmodeldeployment.kb.io
+  namespaceSelector: {}
   rules:
   - apiGroups:
     - amphora.amphora.sh
@@ -60,6 +63,7 @@ webhooks:
       path: /validate-amphora-amphora-sh-v1beta1-pausepool
   failurePolicy: Fail
   name: vpausepool.kb.io
+  namespaceSelector: {}
   rules:
   - apiGroups:
     - amphora.amphora.sh
