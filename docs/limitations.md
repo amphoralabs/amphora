@@ -25,11 +25,11 @@ What Amphora does not do, or does only partly, today.
 - **One deployment is one pod on one machine.** Amphora does not run several copies of a model under one name:
   two deployments of the same model have two names, and requests are not shared between them. It also cannot
   split a model across machines. Spreading one model over two whole GPUs of one machine has been tested with
-  vLLM (`nvidia.com/gpu: 2` and `--tensor-parallel-size 2`; `c22` in the GPU validation suite). A new version
+  vLLM (`nvidia.com/gpu: "2"` and `--tensor-parallel-size 2`; `c22` in the GPU validation suite). A new version
   gets a second pod while it is checked and rolled out.
 - **GPU allocation is opt-in.** `spec.resources` on `ModelDeployment`
-  and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: 1`, or
-  `nvidia.com/mig-1g.10gb: 1` with the mixed MIG strategy; use the name your GPU Operator exposes).
+  and `PausePool` is passed verbatim to the model container (for example `nvidia.com/gpu: "1"`, or
+  `nvidia.com/mig-1g.10gb: "1"` with the mixed MIG strategy; use the name your GPU Operator exposes).
   Without it the pods request nothing, `gpuFraction` is placement policy only, and the admission
   webhook warns. Resources are immutable on a running pod, so a deployment hijacks a pool pod only
   when the resources are identical; otherwise it cold-creates. Set requests equal to limits (and
