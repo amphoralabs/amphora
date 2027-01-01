@@ -432,13 +432,18 @@ whose model files do not match their signature stays in `Init:Error`, and
 
 ## On OpenShift
 
-Tested by hand on 2026-12-31 with v0.1.0-beta.2 on OpenShift 4.22.14 (OpenShift Local, one node, **no GPU**), installed with kustomize and with
-Helm as described above, without changes for OpenShift. The checks used a stub model server and, in place of the GPU Operator's, a `RuntimeClass`
-named `nvidia` that runs `crun`; vLLM (its CPU build, with Qwen2.5-0.5B) was run separately.
-Signed model files, the pod gate and vLLM were checked with the kustomize install only. Not tested: the NVIDIA GPU Operator on OpenShift, OpenShift AI, other OpenShift versions
-and several nodes.
+Tested by hand, in two setups:
 
-Everything ran under OpenShift's default `restricted-v2` security context constraint: the manager, the proxy and the model pods. These worked:
+- **With a GPU**, on 2027-01-01: a build of `main`, installed with Helm, on OpenShift 4.22.27 on Azure (three control-plane nodes and one node with an
+  NVIDIA A100), with vLLM and the NVIDIA GPU Operator from OpenShift's software catalog, time-sliced and with MIG. [What was checked](gpu-validation.md#openshift-run-2027-01-01).
+- **Without a GPU**, on 2026-12-31: v0.1.0-beta.2 on OpenShift 4.22.14 (OpenShift Local, one node), installed with kustomize and with
+  Helm. The checks used a stub model server and, in place of the GPU Operator's, a `RuntimeClass` named `nvidia` that runs `crun`; vLLM (its CPU build, with
+  Qwen2.5-0.5B) was run separately. Signed model files, the pod gate and vLLM were checked with the kustomize install only.
+
+Both installs followed the steps above, without changes for OpenShift. Not tested: OpenShift AI, Azure Red Hat OpenShift and other managed OpenShift services, other OpenShift versions, several GPU nodes, and signed
+model files or the pod gate with a GPU.
+
+Everything ran under OpenShift's default `restricted-v2` security context constraint: the manager, the proxy and the model pods. These worked without a GPU:
 releasing a new version while requests kept being answered, signed model files (a changed file was refused), regions, the network policies, the pod gate
 for an ordinary Deployment that Amphora did not create, and uninstalling. Two things differ from other clusters:
 
@@ -456,7 +461,7 @@ The permission was added after v0.1.0-beta.2. Remove these two objects when you 
 
 **vLLM needs a writable home folder.** OpenShift runs containers under a random user ID whose home is `/`, which it may not write to. With more
 shared memory, which it needs on any cluster, the stock CPU image of vLLM v0.36.0 starts there and reports healthy, but stops at the first
-request (`Permission denied: '/.triton'`). Set `HOME` as well:
+request (`Permission denied: '/.triton'`). The GPU image of vLLM v0.34.0 does not start at all (`Permission denied: '/.cache'`). Set `HOME` as well:
 
 ```yaml
 spec:
@@ -464,7 +469,7 @@ spec:
   volumes: [{name: shm, mountPath: /dev/shm, emptyDir: {medium: Memory, sizeLimit: 2Gi}}]
 ```
 
-Turn on the [release gate](release-gate.md) with a canary prompt: without one, the server without `HOME` was put into service and failed at its first
+Turn on the [release gate](release-gate.md) with a canary prompt: without one, the CPU server without `HOME` was put into service and failed at its first
 request; with one, it never received traffic.
 
 **Upgrading** from v0.1.0-beta.2 to a build of `main` was tested there on 2027-01-01, with Helm and with kustomize, as described above, without options
