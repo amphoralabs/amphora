@@ -154,11 +154,13 @@ What Amphora does not do, or does only partly, today.
   requests; a retry policy in agentgateway did not prevent it, so let clients
   retry. Istio had none. The automated tests (`make test-gateway`) cover gateway mode
   with Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster. With Istio, the
-  same checks, adapted to vLLM, also passed once by hand on one NVIDIA A100
-  ([GPU validation](gpu-validation.md)), before later changes to how a release switches traffic
-  ([#205](https://github.com/amphoralabs/amphora/pull/205),
-  [#225](https://github.com/amphoralabs/amphora/pull/225)); the version meant to fail was still a
-  stand-in server, and whether the model server receives the caller's token was not checked. agentgateway on a GPU and other gateways are untested.
+  seven checks it had at the time, adapted to vLLM, also passed once by hand on one NVIDIA A100
+  ([GPU validation](gpu-validation.md)). That run was before
+  [#205](https://github.com/amphoralabs/amphora/pull/205) and
+  [#225](https://github.com/amphoralabs/amphora/pull/225), which changed how a release switches traffic, were
+  merged; the check added since, that every request is answered while a new version takes over, has not run
+  on a GPU. The version meant to fail was still a stand-in server, and whether the model server receives the
+  caller's token was not checked. agentgateway on a GPU and other gateways are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
