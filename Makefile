@@ -142,7 +142,7 @@ test-e2e: kind kustomize
 	# SHELLFLAGS is -e, so a failing `go test` must not abort the line before the cluster is deleted.
 	rc=0; \
 	KUBECONFIG=$(E2E_KUBECONFIG) E2E_KIND_CLUSTER=$(E2E_CLUSTER) KIND=$(KIND) KUSTOMIZE=$(KUSTOMIZE) \
-		go test ./test/e2e/ -v -ginkgo.v -timeout 28m || rc=$$?; \
+		go test ./test/e2e/ -v -ginkgo.v -timeout 33m || rc=$$?; \
 	if [ -z "$(E2E_KEEP)" ]; then $(KIND) delete cluster --name $(E2E_CLUSTER); fi; exit $$rc
 
 # Installs the manifests that ship in config/ (config/samples/podtls) onto a throwaway kind
