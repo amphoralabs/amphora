@@ -330,6 +330,7 @@ c07_model_files() {
 }
 
 c08_residency() {
+  if fixed_region; then c08_fixed_region; return; fi
   ensure_llm || { result c08_residency FAIL "llm is not Serving"; return; }
   local node; node="$(gpu_nodes)" # every GPU node leaves the region; word-split below
   # shellcheck disable=SC2086
@@ -348,6 +349,27 @@ c08_residency() {
     kubectl label node $node --overwrite "topology.kubernetes.io/region=$REGION" >/dev/null
     result c08_residency FAIL "still Serving on a node outside its regions"
   fi
+}
+
+# Where the region label cannot be changed: a model allowed only in another region gets no pod and
+# its status says why; once this region is allowed too, it serves.
+c08_fixed_region() {
+  undeploy --all
+  ALLOWED="$REGION_B" deploy_server abroad 0.3
+  if ! wait_for 60 waiting_because abroad "outside the allowed regions"; then
+    result c08_residency FAIL "allowed only in $REGION_B, it is $(md_field abroad .status.phase): $(ready_message abroad)"
+  elif sleep 60; ! waiting_because abroad "outside the allowed regions" ||
+    [ -n "$(kubectl get pods -n "$NS" -l amphora.amphora.sh/hijacked-by=abroad -o name)" ]; then
+    result c08_residency FAIL "allowed only in $REGION_B, it did not stay without a pod ($(md_field abroad .status.phase))"
+  else
+    ALLOWED="$REGION_B, $REGION" deploy_server abroad 0.3
+    if serve_within abroad region_allowed_to_serving && answers abroad; then
+      result c08_residency PASS "allowed only in another region: no pod; this region allowed too: Serving. Not tested: a node leaving its region (the cloud fixes the label)"
+    else
+      result c08_residency FAIL "not Serving once its region was allowed ($(ready_message abroad))"
+    fi
+  fi
+  undeploy abroad
 }
 
 c09_failures() {
@@ -772,7 +794,7 @@ c18_nodes_residency() {
 
 THREE=(three-1 three-2 three-3)
 
-set_region() { kubectl label node "${@:2}" --overwrite "topology.kubernetes.io/region=$1" >/dev/null; } # set_region <region> <node...>
+set_region() { fixed_region || kubectl label node "${@:2}" --overwrite "topology.kubernetes.io/region=$1" >/dev/null; } # set_region <region> <node...>
 
 # Three SingleTenant models each get a node of their own. A fourth waits, with the reason
 # in its status, and serves on the node of the one that is then deleted.
@@ -804,11 +826,31 @@ c26_three_nodes_spread() {
 }
 
 # region_pair: puts the second and third node in a region of their own, starts "resident",
-# which may run only there, and sets HERE (its node) and THERE (the other of the two).
+# which may run only there, and sets HERE (its node) and THERE (the other of the two). Where
+# regions are fixed, "neighbor" takes the first node instead, and THERE is the only free one.
 region_pair() { # region_pair <check>
-  local first second third
+  local first second third placed=
   first="$(node_name)"; second="$(second_node)"; third="$(third_node)"
   undeploy --all
+  if fixed_region; then
+    # On the first node, which also holds the audit record's storage: without that, no model is promoted.
+    kubectl cordon "$second" >/dev/null; kubectl cordon "$third" >/dev/null
+    ALLOWED="$REGION" deploy_server neighbor 0.3
+    serve_within neighbor neighbor_to_serving && serving_on neighbor "$first" && placed=yes
+    kubectl uncordon "$second" >/dev/null; kubectl uncordon "$third" >/dev/null
+    [ -n "$placed" ] || { result "$1" FAIL "neighbor is not Serving on $first ($(ready_message neighbor))"; return 1; }
+    ALLOWED="$REGION" deploy_server resident 0.3
+    serve_within resident resident_to_serving || { result "$1" FAIL "resident is not Serving ($(ready_message resident))"; return 1; }
+    HERE="$(node_of resident)"
+    case "$HERE" in
+      "$second") THERE="$third" ;;
+      "$third") THERE="$second" ;;
+      *) result "$1" FAIL "resident shares $HERE with neighbor"; return 1 ;;
+    esac
+    WHERE="the only free node"
+    return
+  fi
+  WHERE="the other node of its region"
   set_region "$REGION" "$first"; set_region "$REGION_B" "$second" "$third"
   deploy_server resident 0.3
   serve_within resident region_pair_to_serving || { result "$1" FAIL "resident is not Serving ($(ready_message resident))"; return 1; }
@@ -831,7 +873,7 @@ c27_three_nodes_drain() {
       result c27_three_nodes_drain FAIL "$HERE could not be drained (see c27-drain.txt)"
     elif wait_for "$START_TIMEOUT" serving_on resident "$THERE" && answers resident; then
       timing drained_to_serving_elsewhere $((SECONDS - start))
-      result c27_three_nodes_drain PASS "$HERE drained: resident serves on $THERE, the other node of its region, and answers"
+      result c27_three_nodes_drain PASS "$HERE drained: resident serves on $THERE, $WHERE, and answers"
     else
       result c27_three_nodes_drain FAIL "resident is $(md_field resident .status.phase) on '$(node_of resident)', not Serving on $THERE"
     fi
@@ -865,7 +907,7 @@ c28_three_nodes_power_loss() {
     # The proxy pod a port-forward went to may have been on the lost node.
     forwards || log "the proxy port-forwards are not answering"
     if answers resident; then
-      outcome="PASS:$HERE lost its power: resident serves on $THERE, the other node of its region, and answers"
+      outcome="PASS:$HERE lost its power: resident serves on $THERE, $WHERE, and answers"
     else
       outcome="FAIL:resident is on $THERE but does not answer (HTTP $LAST_CODE)"
     fi
@@ -881,7 +923,8 @@ c28_three_nodes_power_loss() {
   else
     timing power_back_to_usable $((SECONDS - start))
     set_region returned "$HERE"
-    ALLOWED=returned deploy_server back 0.3
+    # Where regions are fixed, it is the only free node.
+    if fixed_region; then deploy_server back 0.3; else ALLOWED=returned deploy_server back 0.3; fi
     if serve_within back returned_node_to_serving && serving_on back "$HERE" && answers back; then
       outcome+="; $HERE came back and serves again"
     else

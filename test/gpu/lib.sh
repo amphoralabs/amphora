@@ -57,6 +57,9 @@ die() { log "ERROR: $*"; exit 1; }
 
 gpu_mode() { [ "$MODE" != kind ]; } # a real GPU, on k3s or AKS
 aks_mode() { [ "$MODE" = aks ]; }
+# The cloud sets the nodes' region label and refuses to change it, as AKS does: the checks that
+# would move a node to another region test something else. Settable, for a dry run on kind.
+fixed_region() { aks_mode || [ "${AMPHORA_GPU_FIXED_REGION:-false}" = true ]; }
 mig_mode() { [ "$MIG" = true ]; }
 
 # The extended resource a model pod asks for: a whole (time-sliced) GPU, or one MIG slice.
