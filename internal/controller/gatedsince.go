@@ -40,7 +40,8 @@ const GatedSinceAnnotation = "amphora.amphora.sh/gated-since"
 
 // GatedNamespaceReconciler stamps enforced namespaces with
 // GatedSinceAnnotation, and removes the stamp when a namespace is no longer
-// enforced, so a namespace enforced again gets a new time.
+// enforced or carries the cloud provider's own labels (cloudOwned), so a
+// namespace enforced again gets a new time.
 type GatedNamespaceReconciler struct {
 	client.Client
 	// Now returns the current time; time.Now when nil.
@@ -63,7 +64,7 @@ func (r *GatedNamespaceReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	if err := r.Get(ctx, req.NamespacedName, &ns); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
-	enforced := ns.Labels[GateLabel] == GateEnforce
+	enforced := ns.Labels[GateLabel] == GateEnforce && !cloudOwned(&ns)
 	_, stamped := GatedSince(&ns)
 	_, present := ns.Annotations[GatedSinceAnnotation]
 	switch {
@@ -115,10 +116,27 @@ func (r *GatedNamespaceReconciler) sleep(ctx context.Context, d time.Duration) {
 	}
 }
 
+// Labels Azure Kubernetes Service puts on its own namespaces.
+const (
+	aksControlPlaneLabel = "control-plane"
+	aksManagedByLabel    = "kubernetes.azure.com/managedby"
+	aksManagedByAKS      = "aks"
+)
+
+// cloudOwned reports whether ns carries the labels of a namespace AKS runs
+// itself. AKS can keep the API server from calling webhooks there, so the
+// pod gate proves nothing about its pods. Any value of control-plane counts:
+// which values AKS excludes is its own choice.
+func cloudOwned(ns *corev1.Namespace) bool {
+	_, controlPlane := ns.Labels[aksControlPlaneLabel]
+	return controlPlane || ns.Labels[aksManagedByLabel] == aksManagedByAKS
+}
+
 // GatedSince returns the time from which every pod created in ns went
-// through the pod gate: false when ns is not enforced or has no valid stamp.
+// through the pod gate: false when ns is not enforced, when the webhooks may
+// not be called there (cloudOwned) or when it has no valid stamp.
 func GatedSince(ns *corev1.Namespace) (time.Time, bool) {
-	if ns.Labels[GateLabel] != GateEnforce {
+	if ns.Labels[GateLabel] != GateEnforce || cloudOwned(ns) {
 		return time.Time{}, false
 	}
 	t, err := time.Parse(time.RFC3339, ns.Annotations[GatedSinceAnnotation])
@@ -130,7 +148,7 @@ func GatedSince(ns *corev1.Namespace) (time.Time, bool) {
 
 // AdmittedByGate reports whether pod, in namespace ns, was created after ns
 // was enforced, so went through the pod gate. Fails closed: false for a
-// namespace that is not enforced or not yet stamped.
+// namespace that is not enforced, not yet stamped or cloudOwned.
 func AdmittedByGate(ns *corev1.Namespace, pod *corev1.Pod) bool {
 	since, ok := GatedSince(ns)
 	return ok && pod.Namespace == ns.Name && !pod.CreationTimestamp.Time.Before(since)
