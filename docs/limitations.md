@@ -68,8 +68,8 @@ What Amphora does not do, or does only partly, today.
   `amphora.amphora.sh/gpu-vram-mb` label, leaves the scheduler at once: deployments on it are evicted
   (no drain) and re-placed elsewhere, or stay `Pending`. A malformed label keeps the node's last
   valid capacity.
-- **Upgrades are tested from the latest release only**: skipping releases is not tested. CI installs and upgrades with
-  kustomize; upgrading with Helm was tested by hand ([OpenShift](install.md#on-openshift), [AKS](install.md#on-aks)). [Going back to the previous
+- **Upgrades are tested from the latest release only**: skipping releases is not tested. CI upgrades a kustomize
+  install, not a Helm release; upgrading with Helm was tested by hand ([OpenShift](install.md#on-openshift), [AKS](install.md#on-aks)). [Going back to the previous
   release](install.md#going-back-to-the-previous-release) was tested by hand once, from v0.1.0-beta.2 to v0.1.0-beta.1; with
   Helm 4 it needs `--server-side=false`. The resource definitions are stored as
   `v1beta1`; `v1alpha1` has the same fields, is still served and is deprecated. There is no conversion
