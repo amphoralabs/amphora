@@ -1,6 +1,6 @@
 # Validation on a real GPU
 
-Scripts that install Amphora on one NVIDIA GPU machine (or two), with one GPU each or several, and check, with a real model server
+Scripts that install Amphora on one or two NVIDIA GPU machines, with one GPU each or several, or on a small Azure Kubernetes Service cluster, and check, with a real model server
 (vLLM serving a small Qwen model), that it does what the docs say. The same scripts run on a local
 kind cluster with the stub model server, to check the scripts themselves.
 

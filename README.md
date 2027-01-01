@@ -25,12 +25,13 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 
 > **Status: beta** (latest pre-release
 > [`v0.1.0-beta.2`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.2)).
-> Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
-> passed the [GPU validation suite](docs/gpu-validation.md) with vLLM: on one NVIDIA L4 (time-sliced), on
-> one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one machine with
-> two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with up to three A100 nodes (without MIG). It has
-> not had an independent security review, and larger clusters and other GPUs are not validated: try it on a non-critical cluster first. See [known
-> limitations](docs/limitations.md).
+> CI runs the checks below end to end on a real Kubernetes cluster with a stub model server, except container image
+> signatures, which have automated tests without a cluster. The [GPU validation suite](docs/gpu-validation.md) has passed
+> with vLLM on one NVIDIA L4 (time-sliced), on one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one
+> machine with two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with up to
+> three A100 nodes (without MIG). It does not cover image signatures or the block on outbound traffic. Outside the suite, a shorter set of checks passed
+> on OpenShift 4.22 with one A100. Amphora has not had an independent security review, and larger clusters and other GPUs
+> are not validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
 
 ## The five checks
 

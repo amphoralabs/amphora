@@ -4,20 +4,26 @@ What Amphora does not do, or does only partly, today.
 
 - **No independent security review yet.** Nobody outside the project has reviewed its design or code for security.
   Amphora is in beta: try it on a non-critical cluster first.
-- **Validated on at most three GPU nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md) has
-  passed ([results](gpu-validation.md)) with vLLM. On k3s: its ten general checks and the pod gate check
-  on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
-  PRO 6000 split into four `1g.24gb-me` MIG slices; the general, pod gate and three two-node
-  checks on a two-node cluster with one time-sliced L4 per node; and all twenty checks
-  (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices; and the
-  five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks, on one node with two
-  A100. On Azure Kubernetes Service: the general and pod gate checks on one A100 node, time-sliced (without moving a node out of its
-  region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three. It has not run on OpenShift, where a [shorter set of checks](gpu-validation.md#openshift-run-2027-01-01) passed on
-  one A100, nor with MIG on managed Kubernetes, on other managed Kubernetes services, on more than three GPU nodes, with more than two GPUs in a node, on several nodes with several
-  GPUs each, or with other GPUs. The H100 is split into slices
-  the same way as the A100, but Amphora has not been run on one. Other model
-  servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
-  maps the `nvidia` RuntimeClass to `runc`.
+- **Validated on at most three GPU nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md)
+  has passed with vLLM ([results](gpu-validation.md)) on:
+  - k3s with one NVIDIA L4, time-sliced into four shares: the ten general checks and the pod gate check;
+  - k3s with one NVIDIA RTX PRO 6000, split into four `1g.24gb-me` MIG slices: the general checks and the four MIG checks;
+  - k3s on two nodes with one time-sliced L4 each: the general, pod gate and three two-node checks;
+  - k3s on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices: all twenty checks `c01`-`c20`;
+  - k3s on one node with two A100: the five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks;
+  - Azure Kubernetes Service, time-sliced: the general and pod gate checks on one A100 node (without moving a node out of
+    its region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three.
+
+  On OpenShift a [shorter set of checks](gpu-validation.md#openshift-run-2027-01-01) passed on one A100, not the suite. Not
+  validated: MIG on managed Kubernetes, other managed Kubernetes services, more than three GPU nodes, more than two GPUs
+  in a node, several nodes with several GPUs each, and other GPUs. The H100 is split into slices the same way as the
+  A100, but Amphora has not been run on one. Other model servers and models have had at most a short test outside the
+  suite. The CI e2e uses a stub model server and maps the `nvidia` RuntimeClass to `runc`.
+- **Image signature checks are not part of the cluster tests.** They have automated tests without a cluster, and were tried
+  by hand on kind ([what was tested](offline-install.md#what-was-tested)), not with a GPU. The GPU validation suite also
+  leaves out the policies that block outbound traffic: CI tests them on kind, and they were tried by hand on AKS and OpenShift with a GPU.
+- **In v0.1.0-beta.2 and earlier, a model whose GPU count is a plain number never starts.** Write it in quotes:
+  `nvidia.com/gpu: "1"`, not `nvidia.com/gpu: 1`. Later releases accept both.
 - **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
   AKS's own labels.** The first upgrade to a later release needs one extra option. In later
   releases, model servers that Amphora did not create are never approved behind an inference gateway in a namespace with a
@@ -96,7 +102,7 @@ What Amphora does not do, or does only partly, today.
   another tenant's model may wait as `Pending`. On a node with one GPU, a model that is allowed to share the node may
   be placed before the old pod has freed its whole GPU or time-sliced share (only MIG slices are counted there): the
   node then rejects its pod, and Amphora retries.
-- **Quality checking is rule-based.** Canaries are matched by the rules above; embedding-similarity and
+- **Quality checking is rule-based.** Canaries are matched by [fixed rules](release-gate.md#eval-gate); embedding-similarity and
   judge-model matchers are not implemented. Canaries are sent one at a time to `/v1/completions`.
 - **The eval gate does not test the chat template.** Canary prompts and checker cases go to
   `/v1/completions` as plain text, without the model's chat template. A wrong or tampered template, which
@@ -248,7 +254,7 @@ What Amphora does not do, or does only partly, today.
 - The shipped install (`config/samples/podtls`: manager, proxy, webhook, PKI, TLS sidecar) is
   deployed and checked by `make test-deploy` (a separate CI job) on a single-node kind cluster
   with no real GPU. Every tagged release repeats that install against its published images. The GPU
-  validation suite installs the same manifests, with test settings, on k3s with a real GPU.
+  validation suite installs the same manifests, with test settings, on k3s and AKS with a real GPU.
   Gateway mode (`config/samples/gateway`, `config/gateway/istio` and `config/gateway/agentgateway`) is
   deployed and checked the same way by `make test-gateway` (another CI job, once with Istio and once with
   agentgateway as the gateway); releases do not repeat it.

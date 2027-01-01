@@ -51,8 +51,8 @@ Flags (`go run ./cmd/coldstart-bench -h` for the full list):
 - `-iterations` — bursts per N (median reported, to smooth out noise).
 - `-o-direct` — **use this whenever you don't have root.** Reads bypass
   the OS page cache via `O_DIRECT` instead of standard `mmap`. Without
-  it, a freshly-written file is served from page cache at memory speed
-  (tens of TB/s), which silently invalidates the whole benchmark — it
+  it, a freshly-written file is served from page cache at memory speed,
+  which silently invalidates the whole benchmark — it
   measures RAM, not the disk. `O_DIRECT` falls back to the cached path if
   the filesystem doesn't support it (e.g. tmpfs/overlay).
 - `-keep-files` — keep the synthetic shard files after the run.
@@ -64,8 +64,8 @@ representative) alternative to `-o-direct` is to drop caches between runs
 
 ## ⚠️ Sandbox validation run — not a reference-hardware result
 
-[`sample-results.sandbox.json`](./sample-results.sandbox.json) is a real
-(not fabricated) run of this harness against this development sandbox's
+[`sample-results.sandbox.json`](./sample-results.sandbox.json) is one
+run of this harness against this development sandbox's
 local NVMe-backed volume (`-model-size-gb 1 -concurrency 1,4,8,16
 -iterations 3 -o-direct`):
 
