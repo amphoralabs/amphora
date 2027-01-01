@@ -269,8 +269,9 @@ timestamp and be in the transparency log; it is checked against the trusted root
 Sigstore. Attestations on the same digest, such as build provenance, are not signatures: an image that
 has only those counts as unsigned, even when the trusted signer made them. The controller checks this before any pod is created or hijacked, and
 it **fails closed**: an unpinned image or an invalid signature is `Rejected`, a missing signature or
-an unreachable registry leaves the deployment `Pending` (retried every 30s), and in every case a
-pod already running the deployment is deleted. The result is the `ImageVerified` condition and
+an unreachable registry leaves the deployment `Pending` (retried every 30s), and no pod runs
+that image: any pod of the deployment is deleted. If an earlier version whose image was verified is serving, it keeps
+serving and only the new version is held back. The result is the `ImageVerified` condition and
 `amphora_controller_image_verifications_total`. A passing check is kept until the spec changes.
 
 ## Signed model files (opt-in)
