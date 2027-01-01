@@ -375,7 +375,9 @@ predictor that Amphora does not create, the [pod gate](security-controls.md#pod-
 checks every pod of a namespace you label. Turn on signed images, and signed model files if you use
 them, as above; then mark the namespace and block its outbound connections (below). The gate checks what
 runs, not who reaches it: behind a gateway in gateway mode, such servers are only partly protected
-from another tenant's approved requests (see [limitations](limitations.md)).
+from another tenant's approved requests (see [limitations](limitations.md)). In releases after
+v0.1.0-beta.2 a namespace with a `control-plane` label or `kubernetes.azure.com/managedby=aks` never gets
+the stamp that the last command waits for, on any cluster ([why](#on-aks)): remove that label first.
 
 ```bash
 NS=team-a

@@ -1,5 +1,5 @@
 # Azure Kubernetes Service edits the namespaceSelector of webhooks it finds, so that they skip namespaces
-# with its own labels. That leaves Amphora's checks out there, and Helm then refuses every upgrade
+# with its own labels. That leaves Amphora's checks out there, and Helm 4 then refuses every upgrade
 # (conflict with "admissionsenforcer"). This label tells AKS to leave them alone; elsewhere it does nothing.
 # The empty selectors (every namespace, the default) are written out so that an upgrade clears what AKS added.
 apiVersion: admissionregistration.k8s.io/v1
