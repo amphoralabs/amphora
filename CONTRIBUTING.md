@@ -19,8 +19,8 @@ upgrade notes in each release's notes.
 ## Pull Requests
 
 - One logical change per PR. Keep unrelated refactors out.
-- All PRs require passing CI before review: lint, unit tests, a vulnerability scan, and the end-to-end, install, upgrade and
-  gateway tests on kind.
+- All PRs require passing CI before review: lint, unit tests (also with the race detector), shellcheck, a
+  vulnerability scan, the manifest, chart and audit store checks, and the end-to-end, install, upgrade and gateway tests on kind.
 - Say in the PR description which documented behaviour the change implements or changes, and
   update the docs that describe it in the same PR.
 - **Security-relevant changes** need the extra safeguards below. These are changes to:
@@ -67,8 +67,8 @@ Be respectful and constructive. Maintainers may close issues/PRs that are abusiv
 2. Push a `vX.Y.Z` tag (a tag with a hyphen, such as `v0.1.0-alpha.1`, is published as a
    pre-release). The workflow pushes `amphora-manager`, `amphora-proxy`, `amphora-podtls` and `amphora-modelverify` to ghcr.io,
    signs each keylessly, **verifies its own signature with the command [docs/install.md](docs/install.md#verifying-a-release) documents**,
-   and attaches one CycloneDX SBOM per image to the GitHub release. It does the same for the `amphora-audit` binaries (signed
-   checksums) and the Helm chart, adds build provenance to all of them, and then installs the published release on kind, with kustomize and with Helm.
+   and attaches one CycloneDX SBOM per image to the GitHub release. It also signs and verifies the `amphora-audit` binaries (signed
+   checksums, with an SBOM) and the Helm chart, adds build provenance to all of them, and then installs the published release on kind, with kustomize and with Helm.
 3. **The first release of a new package, by hand:** GHCR creates every new package *private*, and there
    is no API to change that, so the release's smoke tests cannot pull it. An organization owner must open each new package (Packages -> the package -> Package
    settings -> Change visibility) and make it public. Then confirm an anonymous pull works, with no

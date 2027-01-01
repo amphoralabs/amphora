@@ -78,7 +78,7 @@ kubectl wait --for=jsonpath='{.status.phase}'=Serving modeldeployment/llm -n "$N
 ```
 
 All steps were run on Azure Kubernetes Service with an NVIDIA A100 and the published v0.1.0-beta.2
-([result](gpu-validation.md#aks-run-2027-01-01)), and steps 1 to 5 also on one k3s machine with an A100
+([result](gpu-validation.md#aks-run-2027-01-01)), and steps 1 to 5 also on one k3s machine with an A100, with the chart and images built from source
 ([result](gpu-validation.md#a100-mig-run-2026-12-29)). The first start pulls the vLLM image and the weights, which takes a
 while. The first test prompt asks for one token only: on the A100 the model once added a ` -` as the second one, and
 `number` accepts nothing but the number. `kubectl get modeldeployment -n

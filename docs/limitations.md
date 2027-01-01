@@ -19,11 +19,14 @@ What Amphora does not do, or does only partly, today.
   in a node, several nodes with several GPUs each, and other GPUs. The H100 is split into slices the same way as the
   A100, but Amphora has not been run on one. Other model servers and models have had at most a short test outside the
   suite. The CI e2e uses a stub model server and maps the `nvidia` RuntimeClass to `runc`.
-- **Image signature checks are not part of the cluster tests.** They have automated tests without a cluster, and were tried
+- **Some parts are tested without a cluster only.** CI runs each of the five checks on a cluster, but not every variant:
+  model files signed with a certificate or keylessly, the refusal of model folders and settings that run code, OpenID Connect
+  tokens at the proxy (at a gateway they are) and the audit record in Azure Blob Storage have automated tests without a cluster.
+  The GPU validation suite covers certificate signatures. Container image signatures also have such tests, and were tried
   by hand on kind ([what was tested](offline-install.md#what-was-tested)), not with a GPU. The GPU validation suite also
   leaves out the policies that block outbound traffic: CI tests them on kind, and they were tried by hand on AKS and OpenShift with a GPU.
 - **In v0.1.0-beta.2 and earlier, a model whose GPU count is a plain number never starts.** Write it in quotes:
-  `nvidia.com/gpu: "1"`, not `nvidia.com/gpu: 1`. Later releases accept both.
+  `nvidia.com/gpu: "1"`, not `nvidia.com/gpu: 1`. Releases after v0.1.0-beta.2 accept both.
 - **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
   AKS's own labels.** The first upgrade to a later release needs one extra option. In later
   releases, model servers that Amphora did not create are never approved behind an inference gateway in a namespace with a

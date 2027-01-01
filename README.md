@@ -25,8 +25,8 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 
 > **Status: beta** (latest pre-release
 > [`v0.1.0-beta.2`](https://github.com/amphoralabs/amphora/releases/tag/v0.1.0-beta.2)).
-> CI runs the checks below end to end on a real Kubernetes cluster with a stub model server, except container image
-> signatures, which have automated tests without a cluster. The [GPU validation suite](docs/gpu-validation.md) has passed
+> CI runs each of the five checks and the audit record end to end on a real Kubernetes cluster with a stub model server;
+> some parts, such as container image signatures, are tested there [without a cluster](docs/limitations.md). The [GPU validation suite](docs/gpu-validation.md) has passed
 > with vLLM on one NVIDIA L4 (time-sliced), on one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one
 > machine with two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with up to
 > three A100 nodes (without MIG). It does not cover image signatures or the block on outbound traffic. Outside the suite, a shorter set of checks passed
