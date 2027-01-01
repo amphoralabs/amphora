@@ -464,6 +464,31 @@ spec:
 Turn on the [release gate](release-gate.md) with a canary prompt: without one, the server without `HOME` was put into service and failed at its first
 request; with one, it never received traffic.
 
+## On AKS
+
+Tested on 2027-01-01 with v0.1.0-beta.2 on Azure Kubernetes Service 1.36.6 with NVIDIA A100 nodes and Cilium network policies: the
+[GPU validation suite](gpu-validation.md#aks-run-2027-01-01) (kustomize install), the [uninstall guide](uninstall.md) and the
+[quick start](quickstart.md) (Helm). AKS differs in two ways.
+
+**`helm upgrade` needs `--force-conflicts`** (Helm 4, tested with 4.3.3; Helm 3 was not tested). AKS changes the webhooks that Amphora installs, so that they skip AKS's own
+namespaces. Without the option, every upgrade, a changed setting included, stops with `conflict with "admissionsenforcer"`.
+AKS puts its change back afterwards, so add the option each time:
+
+```bash
+helm upgrade amphora oci://ghcr.io/amphoralabs/charts/amphora --version 0.1.0-beta.2 \
+  -n amphora-system --reset-then-reuse-values --force-conflicts
+```
+
+`helm rollback` was not tested there. With kustomize, applying the manifests again with `kubectl apply` worked.
+
+**Never put AKS's own labels on a namespace that runs models.** In a namespace labelled `control-plane=true` or
+`kubernetes.azure.com/managedby=aks`, AKS keeps the API server from calling Amphora's webhooks: an invalid `ModelDeployment` is accepted, and the pod gate
+does not check pods, even with `amphora.amphora.sh/gate=enforce`. (Tested with the first label; the second is in the same rule.)
+With that gate label too, Amphora still counts those pods as checked, so behind an inference gateway it can approve requests for them.
+Setting a label takes permission to change the namespace, which is also enough to turn the pod gate off.
+
+AKS sets the nodes' region label itself and refuses to change it.
+
 ## Going back to the previous release
 
 Tested by hand in kind with a stub model server, from v0.1.0-beta.2 back to v0.1.0-beta.1 and forward again (CI does not repeat it). The

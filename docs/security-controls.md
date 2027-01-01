@@ -326,13 +326,16 @@ Admission webhooks on pods, limited by their `namespaceSelector`
 to namespaces labelled `amphora.amphora.sh/gate=enforce`, so model servers Amphora does not run
 (a vLLM Deployment or KServe predictors) get the same checks. Pods are checked when
 they are created (and images again when they change), so pods already running when a namespace is
-labelled are not checked until they are re-created. Setting it up: [install](install.md).
+labelled are not checked until they are re-created. Setting it up: [install](install.md). On AKS, the webhooks are
+skipped in namespaces that carry AKS's own labels: see [On AKS](install.md#on-aks).
 - **Since when:** the manager stamps each labelled namespace with the annotation
   `amphora.amphora.sh/gated-since` (the time it first saw the label, rounded up to the next second) and
   removes it when the label goes. The webhooks fail closed, so every pod created at or after that time
   went through the gate (or was created by the manager); a pod's creation time is set by the API
   server. Do not edit the annotation: only cluster administrators can, as with the label. A namespace
   whose label is removed and added again between two of the manager's reads keeps its old stamp.
+  On AKS this does not hold in a namespace that also carries AKS's own labels: its pods count as having gone
+  through the gate although they were not checked ([On AKS](install.md#on-aks)).
 - **Images:** with a trusted image signer, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
   by a trusted signer. A passing image is not re-checked for 10 minutes.
