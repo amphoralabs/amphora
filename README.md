@@ -28,8 +28,8 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 > Every check below runs end to end in CI on a real Kubernetes cluster with a stub model server, and has
 > passed the [GPU validation suite](docs/gpu-validation.md) with vLLM: on one NVIDIA L4 (time-sliced), on
 > one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one machine with
-> two A100, and on two-node clusters with one L4 or one A100 per node. It has not had an independent security review, and larger clusters and
-> other GPUs are not validated: try it on a non-critical cluster first. See [known
+> two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with up to three A100 nodes (without MIG). It has
+> not had an independent security review, and larger clusters and other GPUs are not validated: try it on a non-critical cluster first. See [known
 > limitations](docs/limitations.md).
 
 ## The five checks

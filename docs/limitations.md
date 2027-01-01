@@ -4,18 +4,22 @@ What Amphora does not do, or does only partly, today.
 
 - **No independent security review yet.** Nobody outside the project has reviewed its design or code for security.
   Amphora is in beta: try it on a non-critical cluster first.
-- **Validated on at most two nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md) has
-  passed ([results](gpu-validation.md)) on k3s with vLLM: its ten general checks and the pod gate check
+- **Validated on at most three GPU nodes, and at most two GPUs in a node.** The [GPU validation suite](../test/gpu/README.md) has
+  passed ([results](gpu-validation.md)) with vLLM. On k3s: its ten general checks and the pod gate check
   on one NVIDIA L4, time-sliced into four shares; those ten and the four MIG checks on one NVIDIA RTX
   PRO 6000 split into four `1g.24gb-me` MIG slices; the general, pod gate and three two-node
   checks on a two-node cluster with one time-sliced L4 per node; and all twenty checks
   (`c01`-`c20`) on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices; and the
   five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks, on one node with two
-  A100. It has not run on three or more nodes, with more than two GPUs in a node, on several nodes with several
+  A100. On Azure Kubernetes Service: the general and pod gate checks on one A100 node, time-sliced (without moving a node out of its
+  region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three. It has not run with MIG on managed Kubernetes, on other
+  managed Kubernetes services, on more than three GPU nodes, with more than two GPUs in a node, on several nodes with several
   GPUs each, or with other GPUs. The H100 is split into slices
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
+- **On AKS, Helm upgrades need `--force-conflicts`, and namespaces with AKS's own labels are not checked.** AKS changes
+  Amphora's webhooks after they are installed. See [On AKS](install.md#on-aks).
 - **One deployment is one pod on one machine.** Amphora does not run several copies of a model under one name:
   two deployments of the same model have two names, and requests are not shared between them. It also cannot
   split a model across machines. Spreading one model over two whole GPUs of one machine has been tested with

@@ -9,14 +9,15 @@ machine.
 | | Validated | Not validated |
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
-| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each) | three or more nodes, managed Kubernetes, OpenShift (tested [without a GPU](install.md#on-openshift) only) |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one and with three A100 nodes, without MIG | more than three GPU nodes, other managed Kubernetes services, OpenShift (tested [without a GPU](install.md#on-openshift) only) |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
 ([A100 run](#a100-mig-run-2026-12-29)). `c01`-`c20`, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100
 machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)). The checks for several GPUs in one node (`c21`-`c25`) ran on
-a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)).
+a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)). The checks for three nodes (`c26`-`c28`) ran on
+Azure Kubernetes Service ([AKS run](#aks-run-2027-01-01)).
 
 ## Environment
 
@@ -338,8 +339,43 @@ More was tried on the same machine, with scripts written for that session (not p
 | A program that takes all free memory of a time-sliced GPU | The model beside it answered all 436 requests and did not restart. |
 | Data left in GPU memory | A program in a plain pod, not one of Amphora's, filled the GPU memory with a marker and was killed; a second one, in another namespace, then took the memory without clearing it and searched it. It found no marker, and all of the memory it got was zero, with whole GPUs, time-slicing and MIG, and also with both programs on a time-sliced GPU at once. This shows how the GPU and its driver behave, in one test with one driver version; it is not a guarantee: time-slicing gives no memory isolation. |
 
+## AKS run (2027-01-01)
+
+| Component | Version |
+|---|---|
+| Cluster | Azure Kubernetes Service, Kubernetes v1.36.6, Cilium network policies, Ubuntu 24.04.5 nodes |
+| Nodes | one `Standard_D4s_v7`, and one, later three, `Standard_NC24ads_A100_v4` (one NVIDIA A100 80 GB each, time-sliced into 4 shares) |
+| GPU driver | 595.91.07, installed by GPU Operator v26.7.3 |
+| Amphora | the published v0.1.0-beta.2 images, manifests from `main` at `3b87da3` |
+| vLLM, model | as above |
+
+With one GPU node, `c01`-`c10` and `c15` passed, `c08` in a changed form: AKS refuses to change a node's region label, so the first try, which
+relabels the node, failed with the model still serving on a node that had not moved. The check now has a form for such clusters, and it passed: a model allowed only in
+another region got no pod, and it served once its region was allowed. Stopping a model whose node leaves its region was therefore not checked on AKS.
+
+With three GPU nodes:
+
+| Check | Result | What it showed |
+|---|---|---|
+| `c26_three_nodes_spread` | PASS | Three `SingleTenant` models each ran on a node of their own and answered; a fourth waited, and served on the node that was freed. |
+| `c27_three_nodes_drain` | PASS | The node a model ran on was drained; the model served on the only free node after 54 s and answered. |
+| `c28_three_nodes_power_loss` | PASS | The VM a model ran on was switched off without telling Kubernetes; the model served on the only free node after 117 s and answered. The VM was started again and was usable after 143 s; a new model served on it. |
+| `c10_audit` | PASS | The record verified after these checks. |
+
+Timings (single runs, image already on the node): new serving pod to `Serving` 47-71 s, pause-pool pod after the image swap 89 s, release switch 51 s,
+signed model files 82 s, gated vLLM Deployment to ready 55 s.
+
+Also tried on the same cluster, outside the suite:
+
+| What | Result |
+|---|---|
+| Outbound traffic from a model pod | Without Amphora's policy the pod reached the internet, the Kubernetes API and Azure's metadata service; with it, none of them. |
+| [Uninstall guide](uninstall.md) | Its last step found nothing left. |
+| [Quick start](quickstart.md) with the published chart and images | The model was deployed and answered; `helm upgrade` in step 6 then failed, because AKS had changed Amphora's webhooks. With `--force-conflicts` every step worked ([On AKS](install.md#on-aks)). |
+| A namespace with AKS's label `control-plane=true` | Amphora's webhooks were not called there: an invalid `ModelDeployment` was accepted, and the pod gate did not add the region rule to a pod. |
+
 ## Rerunning it
 
 See [test/gpu/README.md](../test/gpu/README.md): `bootstrap.sh`, `run.sh` and `collect.sh` on any
-Ubuntu machine with one or more NVIDIA GPUs, or `aws.sh` / `azure.sh` to rent one. `collect.sh` gathers the
+Ubuntu machine with one or more NVIDIA GPUs, or `aws.sh` / `azure.sh` / `aks.sh` to rent some. `collect.sh` gathers the
 same evidence this page is based on (results, timings, versions, logs, `nvidia-smi`, the audit report).

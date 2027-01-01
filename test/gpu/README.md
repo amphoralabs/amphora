@@ -11,6 +11,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `collect.sh` | Resources, events, logs, `nvidia-smi -q`, results and the audit report in one tarball. |
 | `aws.sh` | Rents one GPU machine (or two) on AWS EC2, runs the three scripts above on it, copies the evidence back and deletes everything it created (below). |
 | `azure.sh` | The same on Azure, for A100 machines, with or without MIG (below). |
+| `aks.sh` | Rents a small Azure Kubernetes Service cluster with one A100 node, runs the scripts against it from this machine and deletes everything it created (below). |
 | `mig-host.sh` | Run by `azure.sh up` and `aws.sh up` for a MIG run: installs the NVIDIA driver if there is none and turns MIG mode on, on every GPU, restarting the VM as needed. `azure.sh up` runs it without MIG too, for the driver only. |
 
 | Check | What it shows |
@@ -22,7 +23,7 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c05_rollout` | Under steady load, a new version gets 10%, then 50%, then all traffic, and the proxy counts its requests. |
 | `c06_identity_and_streaming` | No client certificate gets 401, another tenant's model 403; the pod has the TLS sidecar; streamed answers arrive in chunks. |
 | `c07_model_files` | Model files signed with a key, and the same files signed with a certificate from a test CA, are verified and served. NVIDIA's published signature over a public NGC model (`nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, downloaded by `bootstrap.sh`) verifies against NVIDIA's root and names NVIDIA's signer; vLLM cannot serve that ONNX model, so it is only verified. A copy of either with one changed byte is rejected. |
-| `c08_residency` | Relabelling the node out of the allowed region stops the model; restoring it brings it back. |
+| `c08_residency` | Relabelling the node out of the allowed region stops the model; restoring it brings it back. On AKS, which refuses to change that label: a model allowed only in another region gets no pod, and serves once its region is allowed. |
 | `c09_failures` | A model asking for more GPUs than exist, or given too little GPU memory, never goes live; the serving model is unaffected. |
 | `c15_pod_gate` | A plain vLLM Deployment Amphora does not run, in a namespace labelled for the pod gate, loads its signed model files with vLLM's streaming loader (`--load-format runai_streamer`): the gate adds the verification step and the region rule, and the server answers. A copy with one changed file never starts; a pod pointing the server at `s3://` is refused. Image signing is not turned on in this suite. Runs before `c10_audit`, so its decisions are in the record. |
 | `c10_audit` | `amphora-audit verify` and `report` on the record the run produced. |
@@ -40,8 +41,11 @@ kind cluster with the stub model server, to check the scripts themselves.
 | `c23_gpus_single_tenant` | With several GPUs: a `SingleTenant` model on one GPU keeps the whole node; another model waits although a GPU is free, and serves once the first has gone. |
 | `c24_gpus_too_small` | With several GPUs: a model that fits their memory together but no single one is not placed (the node is relabelled to have small GPUs); with the real memory back it serves. |
 | `c25_gpus_mig_slices` | With MIG on several GPUs: one more `RegulatedMultiTenant` model than one GPU has slices, from two tenants. All serve, each on a slice of its own, on at least two GPUs together. |
+| `c26_three_nodes_spread` | With three GPU nodes: three `SingleTenant` models each get a node of their own and answer; a fourth waits, with the reason in its status, and serves on the node that is freed. |
+| `c27_three_nodes_drain` | With three GPU nodes, two of them in a second region: the node a model runs on is drained (`kubectl drain`); the model starts on the other node of its region, not on the free one outside it. On AKS, where regions are fixed: another model takes one of the nodes, and the drained model starts on the only free one. |
+| `c28_three_nodes_power_loss` | The same two regions: the machine a model runs on is switched off without telling Kubernetes; once Kubernetes gives its pods up, the model serves on the other node of its region. The machine comes back and serves again. On AKS the regions are replaced as in `c27`. |
 
-`c16`-`c18` run with `AMPHORA_GPU_NODES=2` (otherwise SKIP).
+`c16`-`c18` run with `AMPHORA_GPU_NODES=2` and `c26`-`c28` with `AMPHORA_GPU_NODES=3` (on AKS or kind only, without MIG); otherwise SKIP.
 `c11`-`c14` run with `AMPHORA_GPU_MIG=true` (otherwise SKIP); `c19` and `c20` need both settings. In MIG mode the GPU is split into
 `AMPHORA_GPU_MIG_PROFILE` slices (default `1g.10gb`, for an 80 GB A100 or H100; `1g.24gb-me` for an
 RTX PRO 6000) with the GPU Operator's
@@ -74,6 +78,9 @@ On two of these A100 machines (a k3s server and an agent) with the same versions
 
 On one machine with two A100 (Azure `Standard_NC48ads_A100_v4`) with the same versions (2026-12-31, `main` at `8fe9834`): with
 whole GPUs `c01`-`c10`, `c15` and `c21`-`c24`, time-sliced `c21`, `c23` and `c24`, with MIG `c02`, `c10`-`c14` and `c25`, all PASS.
+
+On Azure Kubernetes Service 1.36 (2027-01-01, v0.1.0-beta.2 images, time-sliced): `c01`-`c10` and `c15` PASS with one A100 node, `c26`-`c28`
+and `c10` with three.
 
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 
@@ -184,6 +191,37 @@ AMPHORA_GPU_MIG=true test/gpu/azure.sh again   # MIG slices
 test/gpu/azure.sh down
 ```
 
+## On AKS (A100)
+
+`aks.sh` creates an Azure Kubernetes Service cluster in its own resource group (`AMPHORA_AKS_GROUP`, default `amphora-gpu-aks`): one
+`Standard_D4s_v7` for everything but the models, and one `Standard_NC24ads_A100_v4` on which the GPU Operator installs the driver.
+The scripts run on your machine, which needs `az`, `kubectl`, Go and Python 3. The login must be able to create a role
+assignment on that group (Owner), for the timer below. Needs a "Standard NCADS_A100_v4 Family" quota of 24 vCPUs and a
+"Standard Dsv7 Family" quota of 4 in the region.
+
+```bash
+export AMPHORA_AZURE_REGION=<region> AMPHORA_TAG=<tag of the images to test>
+test/gpu/aks.sh up       # checks sizes, quota and login, arms the timer, creates the cluster
+test/gpu/aks.sh run      # bootstrap.sh, run.sh and collect.sh; evidence in bin/gpu-aks
+test/gpu/aks.sh down     # deletes the resource group and everything in it
+test/gpu/aks.sh status   # anything still left
+```
+
+AKS has no auto-shutdown. Instead a small container in the same resource group deletes the group `AMPHORA_AZURE_HOURS` (default 4)
+after `up`, even if your machine is off. `up` creates the cluster only after that container has signed in and seen the group.
+If the region has no A100 free, `up` tries the availability zones in turn (`AMPHORA_AKS_GPU_ZONES`).
+
+The Amphora images are always pulled, so `AMPHORA_TAG` is required; the manifests come from this checkout. AKS mode has no MIG.
+
+`grow` adds two more GPU nodes to the running cluster (quota: 72 vCPUs of the A100 family in all):
+
+```bash
+test/gpu/aks.sh grow
+AMPHORA_GPU_NODES=3 test/gpu/aks.sh run c26_three_nodes_spread c27_three_nodes_drain c28_three_nodes_power_loss c10_audit
+```
+
+`c28` powers a VM off with `az vmss stop --skip-shutdown` and starts it again; it stays allocated, and billed, in between.
+
 ## Dry run on kind
 
 Needs Docker, Go and Python 3. Uses its own cluster (`amphora-gpu-dryrun`) and kubeconfig, and the
@@ -196,7 +234,7 @@ kind delete cluster --name amphora-gpu-dryrun
 ```
 
 With `AMPHORA_GPU_NODES=2` the kind cluster has a second node (`kind-two-nodes.yaml`), and `c17` stops
-its container. With `AMPHORA_GPU_MIG=true` each node is labelled MIG-capable and advertises 7 slices as a plain
+its container. With `AMPHORA_GPU_NODES=3` it has three (`kind-three-nodes.yaml`), and `c28` freezes one. With `AMPHORA_GPU_MIG=true` each node is labelled MIG-capable and advertises 7 slices as a plain
 Kubernetes resource, so `c12`-`c14`, `c19` and `c20` check placement, admission, a full node and release with the stub model; `c11` and the `nvidia-smi` parts need a GPU.
 
 `AMPHORA_GPU_KIND_GPUS=2` lets each node stand in for a machine with two GPUs: it gets the label NVIDIA's feature

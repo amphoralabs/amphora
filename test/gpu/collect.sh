@@ -50,10 +50,15 @@ if gpu_mode; then
     fi
   done
   # k3s crashes and restarts (each one also drops every port-forward).
-  run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
+  aks_mode || run k3s-restarts.txt sh -c "sudo journalctl -u k3s --no-pager | grep -E 'level=fatal|Main process exited|Started k3s' || true"
 fi
 cp -R "$OUT"/*.tsv "$OUT"/*.txt "$OUT"/*.md "$OUT"/*.log "$dir"/ 2>/dev/null || true
 (cd "$REPO_ROOT" && git rev-parse HEAD) >"$dir/commit.txt"
+
+# An AKS node's address names the Azure subscription.
+if aks_mode; then
+  grep -rlE '/subscriptions/[0-9a-fA-F-]{36}' "$dir" | xargs -r sed -i -E 's#/subscriptions/[0-9a-fA-F-]{36}#/subscriptions/REMOVED#g'
+fi
 
 tarball="$STATE/amphora-gpu-evidence-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
 tar -czf "$tarball" -C "$OUT" evidence
