@@ -195,12 +195,13 @@ test/gpu/azure.sh down
 
 `aks.sh` creates an Azure Kubernetes Service cluster in its own resource group (`AMPHORA_AKS_GROUP`, default `amphora-gpu-aks`): one
 `Standard_D4s_v7` for everything but the models, and one `Standard_NC24ads_A100_v4` on which the GPU Operator installs the driver.
-The scripts run on your machine, which needs `az`, `kubectl`, Go and Python 3. The login must be able to create a role
+The scripts run on your machine, which needs `az`, `kubectl`, Docker, Go and Python 3. The login must be able to create a role
 assignment on that group (Owner), for the timer below. Needs a "Standard NCADS_A100_v4 Family" quota of 24 vCPUs and a
 "Standard Dsv7 Family" quota of 4 in the region.
 
 ```bash
-export AMPHORA_AZURE_REGION=<region> AMPHORA_TAG=<tag of the images to test>
+export AMPHORA_AZURE_REGION=<region>
+export AMPHORA_TAG=<tag of the images to test>     # optional: unset builds the images from this checkout
 test/gpu/aks.sh up       # checks sizes, quota and login, arms the timer, creates the cluster
 test/gpu/aks.sh run      # bootstrap.sh, run.sh and collect.sh; evidence in bin/gpu-aks
 test/gpu/aks.sh down     # deletes the resource group and everything in it
@@ -211,7 +212,15 @@ AKS has no auto-shutdown. Instead a small container in the same resource group d
 after `up`, even if your machine is off. `up` creates the cluster only after that container has signed in and seen the group.
 If the region has no A100 free, `up` tries the availability zones in turn (`AMPHORA_AKS_GPU_ZONES`).
 
-The Amphora images are always pulled, so `AMPHORA_TAG` is required; the manifests come from this checkout. AKS mode has no MIG.
+Without `AMPHORA_TAG` the Amphora images are built on your machine (Docker) from this checkout and loaded onto the nodes; nothing is
+pushed to a registry. The manifests always come from this checkout.
+
+With `AMPHORA_GPU_MIG=true`, `run` has the GPU Operator turn MIG mode on, which restarts the GPU node. It also works on a cluster that
+ran without MIG; turn it on last, as the scripts do not turn it off again. MIG on AKS has run in a rehearsal on kind only, without a GPU:
+
+```bash
+AMPHORA_GPU_MIG=true test/gpu/aks.sh run
+```
 
 `grow` adds two more GPU nodes to the running cluster (quota: 72 vCPUs of the A100 family in all):
 

@@ -17,10 +17,12 @@
 # mode the cluster gets a worker node.
 #
 # aks mode (run by aks.sh) installs the same on an existing AKS cluster, from any machine:
-# the GPU Operator also installs the driver, and the Amphora images are always pulled.
+# the GPU Operator also installs the driver, and with AMPHORA_GPU_MIG=true it turns MIG mode on,
+# which restarts the node. Without AMPHORA_TAG the Amphora images are built where this runs.
 #
 # `bootstrap.sh prepare` only does what needs no cluster (tools, model files, keys), so that
-# aks.sh can do it before it rents anything.
+# aks.sh can do it before it rents anything. `bootstrap.sh amphora` only installs Amphora, from
+# this checkout, over what is there: an upgrade.
 source "$(dirname "$0")/lib.sh"
 
 K3S_VERSION="${AMPHORA_K3S_VERSION:-v1.34.13+k3s1}"
@@ -112,8 +114,6 @@ cluster_gpu() {
 # The cluster aks.sh made: its GPU nodes come without a driver, so the GPU Operator installs one.
 cluster_aks() {
   check_context
-  [ -n "$TAG" ] || die "set AMPHORA_TAG: on AKS the Amphora images are pulled from $REGISTRY"
-  if mig_mode; then die "aks mode has no MIG"; fi
   command -v helm >/dev/null || die "helm is needed"
   # Oldest first, so the first node stays the first when others are added.
   local nodes i roles=(first second third)
@@ -124,7 +124,45 @@ cluster_aks() {
   loader_pods # the model server's image is large: it is pulled while the driver installs
   gpu_operator --set driver.enabled=true
   label_gpu_nodes
+  aks_images
 }
+
+# aks_images: without AMPHORA_TAG, builds the Amphora images here and puts them on every node, so
+# that code that is in no registry can be tested. A node has no shell: a pod there loads them.
+aks_images() {
+  if [ -n "$TAG" ]; then return; fi
+  local node c loads=() load
+  log "building images from this checkout"
+  for c in "${COMPONENTS[@]}"; do
+    docker build -q -t "$(image "${c%%:*}")" -f "$REPO_ROOT/${c#*:}" "$REPO_ROOT" >/dev/null
+  done
+  for c in "${COMPONENTS[@]}"; do image "${c%%:*}"; done | xargs docker save | gzip -1 >"$STATE/images.tar.gz"
+  for node in $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+    kubectl delete pod "images-$node" --ignore-not-found --now >/dev/null
+    kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: "images-$node", namespace: default}
+spec:
+  nodeName: $node
+  restartPolicy: Never
+  containers:
+  - name: images
+    image: $LOADER_IMAGE
+    command: [sleep, "3600"]
+    securityContext: {privileged: true}
+    volumeMounts: [{name: host, mountPath: /host}]
+  volumes: [{name: host, hostPath: {path: /}}]
+EOF
+    (kubectl wait --for=condition=Ready "pod/images-$node" --timeout=300s >/dev/null &&
+      kubectl exec -i "images-$node" -- chroot /host ctr -n k8s.io images import - <"$STATE/images.tar.gz" >/dev/null &&
+      kubectl delete pod "images-$node" --now >/dev/null) &
+    loads+=($!)
+  done
+  for load in "${loads[@]}"; do wait "$load" || die "the images did not reach every node"; done
+  log "the images are on every node"
+}
+LOADER_IMAGE=busybox:1.37
 AKS_GPU_LABEL=amphora-gpu-test/gpu=true # set by aks.sh on its GPU node pools
 
 # gpu_operator [helm flags...]: installs it and waits until every GPU node offers its shares or slices.
@@ -209,12 +247,15 @@ join_agent() {
   kubectl label node "$node" --overwrite "$ROLE_LABEL=second" >/dev/null
 }
 
+# The Amphora images, and the Dockerfile of each.
+COMPONENTS=(manager:Dockerfile proxy:Dockerfile.proxy podtls:Dockerfile.podtls modelverify:Dockerfile.modelverify)
+
 # build_images <import command>: builds the Amphora images from this checkout
 # and pipes each one (docker save) into the import command.
 build_images() {
   log "building images from this checkout"
   local c f
-  for c in manager:Dockerfile proxy:Dockerfile.proxy podtls:Dockerfile.podtls modelverify:Dockerfile.modelverify; do
+  for c in "${COMPONENTS[@]}"; do
     f="${c#*:}"; c="${c%%:*}"
     sudo docker build -q -t "$(image "$c")" -f "$REPO_ROOT/$f" "$REPO_ROOT" >/dev/null
     sudo docker save "$(image "$c")" | $1 >/dev/null
@@ -254,7 +295,7 @@ cluster_kind() {
     kubectl apply -f -
   log "building images from this checkout"
   local c f
-  for c in manager:Dockerfile proxy:Dockerfile.proxy podtls:Dockerfile.podtls modelverify:Dockerfile.modelverify; do
+  for c in "${COMPONENTS[@]}"; do
     f="${c#*:}"; c="${c%%:*}"
     docker build -q -t "$(image "$c")" -f "$REPO_ROOT/$f" "$REPO_ROOT" >/dev/null
     "$kind" load docker-image "$(image "$c")" --name "$KIND_CLUSTER" >/dev/null
@@ -597,7 +638,15 @@ spec:
       - {name: serving-tls, secret: {secretName: amphora-proxy-serving}}
 EOF
   kubectl kustomize "$overlay" >"$STATE/amphora.yaml"
-  kubectl apply -f "$STATE/amphora.yaml" >/dev/null
+  # On AKS as docs/install.md says: its admission plug-in may have changed the webhooks of an older release.
+  local how=(); if aks_mode; then how=(--server-side --force-conflicts); fi
+  kubectl apply "${how[@]}" -f "$STATE/amphora.yaml" >/dev/null
+  # The same tag can name newly built images.
+  if aks_mode && [ -z "$TAG" ]; then kubectl rollout restart -n "$SYSTEM_NS" deployment >/dev/null; fi
+  local d
+  for d in $(kubectl get deployments -n "$SYSTEM_NS" -o name); do
+    kubectl rollout status -n "$SYSTEM_NS" "$d" --timeout=300s >/dev/null
+  done
   kubectl wait -n "$SYSTEM_NS" --for=condition=Available deployment --all --timeout=300s >/dev/null
 }
 
@@ -650,6 +699,10 @@ EOF
 
 main() {
   if [ "${1:-}" = prepare ]; then tools; stage_models; pki; log "prepared"; return; fi
+  if [ "${1:-}" = amphora ]; then
+    aks_mode || die "bootstrap.sh amphora is for the aks mode"
+    check_context; aks_images; amphora; log "Amphora is installed from this checkout"; return
+  fi
   case "$MODE" in
     gpu) cluster_gpu ;;
     aks) cluster_aks ;;

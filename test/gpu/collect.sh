@@ -30,8 +30,10 @@ if gpu_mode; then
   run nvidia-smi.txt host_nvidia_smi -q
   if mig_mode; then
     run mig-devices.txt host_nvidia_smi -L
-    run mig-instances.txt sh -c 'if command -v nvidia-smi >/dev/null; then sudo nvidia-smi mig -lgi
-      else sudo chroot /run/nvidia/driver nvidia-smi mig -lgi; fi'
+    if aks_mode; then run mig-instances.txt host_nvidia_smi mig -lgi; else
+      run mig-instances.txt sh -c 'if command -v nvidia-smi >/dev/null; then sudo nvidia-smi mig -lgi
+        else sudo chroot /run/nvidia/driver nvidia-smi mig -lgi; fi'
+    fi
   fi
   run gpu-operator.txt sh -c 'helm list -n gpu-operator; kubectl get pods -n gpu-operator -o wide'
   # Why the node offers no GPU shares or MIG slices: the operator's own view, its
