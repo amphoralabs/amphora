@@ -336,7 +336,9 @@ earlier skip namespaces that carry AKS's own labels: see [On AKS](install.md#on-
   whose label is removed and added again between two of the manager's reads keeps its old stamp.
   A namespace with a label that AKS uses for its own (`control-plane`, or `kubernetes.azure.com/managedby=aks`) gets no
   stamp, and loses the one it has, because AKS may keep the webhooks from being called there. In v0.1.0-beta.2 its pods
-  counted as having gone through the gate ([On AKS](install.md#on-aks)).
+  counted as having gone through the gate ([On AKS](install.md#on-aks)). The manager has to see the label: if it was
+  removed before you upgraded from v0.1.0-beta.2, or added and removed between two of the manager's reads, the old stamp
+  stays, so re-create the pods that were created while the label was there.
 - **Images:** with a trusted image signer, every container image of the pod (init, regular and
   ephemeral containers, on create and whenever an image changes) must be pinned by digest and signed
   by a trusted signer. A passing image is not re-checked for 10 minutes.

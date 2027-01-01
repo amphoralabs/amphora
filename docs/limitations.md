@@ -18,7 +18,7 @@ What Amphora does not do, or does only partly, today.
   the same way as the A100, but Amphora has not been run on one. Other model
   servers and models have had at most a short test outside the suite. The CI e2e uses a stub model server and
   maps the `nvidia` RuntimeClass to `runc`.
-- **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm upgrade, and do not check namespaces with
+- **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
   AKS's own labels.** The first upgrade to a later release needs one extra option. In later
   releases, model servers in a namespace with a `control-plane` label or `kubernetes.azure.com/managedby=aks` are never
   approved behind an inference gateway, on any cluster. See [On AKS](install.md#on-aks).

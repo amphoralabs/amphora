@@ -482,7 +482,8 @@ configurations, which tells AKS to leave them alone. With v0.1.0-beta.2 on AKS:
 - In a namespace labelled `control-plane=true` or `kubernetes.azure.com/managedby=aks` the API server does not call
   Amphora's webhooks: an invalid `ModelDeployment` is accepted, and the pod gate does not check pods, even with
   `amphora.amphora.sh/gate=enforce`, although Amphora counts them as checked. Do not put these labels on a namespace that
-  runs models. (Tested with the first label; the second is in the same rule.)
+  runs models. If one had such a label, remove it and re-create the pods that were created while it was there: upgrading
+  does not find them once the label is gone. (Tested with the first label; the second is in the same rule.)
 
 **The first upgrade from v0.1.0-beta.2 or earlier to a later release** has to take the webhooks back from AKS, once:
 
