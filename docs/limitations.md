@@ -19,12 +19,17 @@ What Amphora does not do, or does only partly, today.
   in a node, several nodes with several GPUs each, and other GPUs. The H100 is split into slices the same way as the
   A100, but Amphora has not been run on one. Other model servers and models have had at most a short test outside the
   suite. The CI e2e uses a stub model server and maps the `nvidia` RuntimeClass to `runc`.
-- **Some parts are tested without a cluster only.** CI runs each of the five checks on a cluster, but not every variant:
-  model files signed with a certificate or keylessly, the refusal of model folders and settings that run code, OpenID Connect
-  tokens at the proxy (at a gateway they are) and the audit record in Azure Blob Storage have automated tests without a cluster.
-  The GPU validation suite covers certificate signatures. Container image signatures also have such tests; signatures
-  made with a key were also tried by hand on kind ([what was tested](offline-install.md#what-was-tested)), not with a GPU. The GPU validation suite also
-  leaves out the policies that block outbound traffic: CI tests them on kind, and they were tried by hand on AKS and OpenShift with a GPU.
+- **CI tests some parts without a cluster only.** It runs each of the five checks on a cluster, but not every variant. These
+  have automated tests without a cluster:
+  - container image signatures; signatures made with a key were also tried by hand on kind
+    ([what was tested](offline-install.md#what-was-tested)), not with a GPU;
+  - model files signed with a certificate (also covered by the GPU validation suite) or keylessly;
+  - the refusal of model folders and settings that run code;
+  - OpenID Connect tokens at the proxy (at a gateway, CI tests them on a cluster);
+  - the audit record in Azure Blob Storage, also run by hand on a GPU cluster.
+
+  The GPU validation suite leaves out the policies that block outbound traffic: CI tests them on kind, and they were tried
+  by hand on AKS and OpenShift with a GPU.
 - **In v0.1.0-beta.2 and earlier, a model whose GPU count is a plain number never starts.** Write it in quotes:
   `nvidia.com/gpu: "1"`, not `nvidia.com/gpu: 1`. Releases after v0.1.0-beta.2 accept both.
 - **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
