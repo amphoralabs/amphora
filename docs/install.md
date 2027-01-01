@@ -467,6 +467,10 @@ spec:
 Turn on the [release gate](release-gate.md) with a canary prompt: without one, the server without `HOME` was put into service and failed at its first
 request; with one, it never received traffic.
 
+**Upgrading** from v0.1.0-beta.2 to a build of `main` was tested there on 2027-01-01, with Helm and with kustomize, as described above, without options
+specific to OpenShift (only the image names changed), with a stub model server. The running model kept its pod, every request was answered (one every 200 ms), and a `PausePool` that had stayed empty
+filled by itself. Not tested: going back to v0.1.0-beta.2.
+
 ## On AKS
 
 Tested on 2027-01-01 with v0.1.0-beta.2 on Azure Kubernetes Service 1.36.6 with NVIDIA A100 nodes and Cilium network policies: the
