@@ -155,8 +155,9 @@ What Amphora does not do, or does only partly, today.
   retry. Istio had none. The automated tests (`make test-gateway`) cover gateway mode
   with Istio 1.32 and agentgateway 1.8 and a stub model on a single-node kind cluster. With Istio, the
   same checks, adapted to vLLM, also passed once by hand on one NVIDIA A100
-  ([GPU validation](gpu-validation.md)), before the latest change to how a release switches traffic
-  ([#225](https://github.com/amphoralabs/amphora/pull/225)); the version meant to fail was still a
+  ([GPU validation](gpu-validation.md)), before later changes to how a release switches traffic
+  ([#205](https://github.com/amphoralabs/amphora/pull/205),
+  [#225](https://github.com/amphoralabs/amphora/pull/225)); the version meant to fail was still a
   stand-in server. agentgateway on a GPU and other gateways are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
