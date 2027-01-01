@@ -502,7 +502,7 @@ kubectl get mutatingwebhookconfiguration/amphora-mutating-webhook-configuration 
 
 **Pods in namespaces with AKS's labels never count as checked** in releases after v0.1.0-beta.2. While a namespace has a
 `control-plane` label (any value) or `kubernetes.azure.com/managedby=aks`, Amphora does not stamp it as gated, and behind an
-inference gateway it refuses requests for model servers there (reason `NamespaceHasCloudLabels`), on every cluster, not
+inference gateway it refuses requests for model servers there that Amphora did not create (reason `NamespaceHasCloudLabels`), on every cluster, not
 only on AKS. After you remove the label, re-create the pods.
 
 AKS sets the nodes' region label itself and refuses to change it.

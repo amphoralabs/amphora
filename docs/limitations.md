@@ -20,8 +20,8 @@ What Amphora does not do, or does only partly, today.
   maps the `nvidia` RuntimeClass to `runc`.
 - **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
   AKS's own labels.** The first upgrade to a later release needs one extra option. In later
-  releases, model servers in a namespace with a `control-plane` label or `kubernetes.azure.com/managedby=aks` are never
-  approved behind an inference gateway, on any cluster. See [On AKS](install.md#on-aks).
+  releases, model servers that Amphora did not create are never approved behind an inference gateway in a namespace with a
+  `control-plane` label or `kubernetes.azure.com/managedby=aks`, on any cluster. See [On AKS](install.md#on-aks).
 - **One deployment is one pod on one machine.** Amphora does not run several copies of a model under one name:
   two deployments of the same model have two names, and requests are not shared between them. It also cannot
   split a model across machines. Spreading one model over two whole GPUs of one machine has been tested with
