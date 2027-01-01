@@ -70,7 +70,8 @@ still stops them.
 
 In a cluster without internet, follow [Install without internet](offline-install.md) as well.
 
-To upgrade, apply the new release the same way (the new `ref` and image tags); to undo it, see
+To upgrade, apply the new release the same way (the new `ref` and image tags; on AKS, the first upgrade from
+v0.1.0-beta.2 or earlier needs one more option, see [On AKS](#on-aks)); to undo it, see
 [Going back to the previous release](#going-back-to-the-previous-release). Running models keep
 their pods and keep serving: CI upgrades the latest release to every change under traffic
 (`make test-upgrade`) and checks the model pod is not restarted. A proxy that is told to stop reports
