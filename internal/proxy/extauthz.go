@@ -110,6 +110,10 @@ func (h *Handler) serveExtAuthz(w http.ResponseWriter, r *http.Request) {
 		h.deny(w, r, "", "", pathUnauthenticated, http.StatusUnauthorized, "a verified client certificate is required")
 		return
 	}
+	defer h.inFlight.Add(-1)
+	if h.overloaded(w, r, "", tenant) { // before the body is read into memory
+		return
+	}
 	// The gateway's routes may pick a backend by path, which the body's model
 	// does not bind: refuse a path that could name another tenant's server.
 	if !tenantPath(r.URL.EscapedPath(), tenant) {

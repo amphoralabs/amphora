@@ -282,10 +282,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defer h.inFlight.Add(-1)
-	if n := h.inFlight.Add(1); h.cfg.MaxInFlight > 0 && n > int64(h.cfg.MaxInFlight) {
-		w.Header().Set("Retry-After", retryAfterSeconds)
-		h.requestsTotal.WithLabelValues(deniedModelLabel, pathOverloaded).Inc()
-		h.deny(w, r, model, tenant, pathOverloaded, http.StatusServiceUnavailable, "too many requests at the same time")
+	if h.overloaded(w, r, model, tenant) {
 		return
 	}
 

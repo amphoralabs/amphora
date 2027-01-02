@@ -120,8 +120,8 @@ func main() {
 	flag.StringVar(&oidcCfg.CAFile, "oidc-ca", "",
 		"CA bundle the issuer's certificate must chain to, for a private identity provider (-oidc-issuer)")
 	flag.IntVar(&maxConnections, "max-connections", proxy.DefaultMaxConnections,
-		"most client connections, and most requests, served at the same time; beyond it requests get 503 with Retry-After. "+
-			"Raise it together with the container's memory limit")
+		"most requests served at the same time, beyond which they get 503 with Retry-After, and most client connections "+
+			"kept open, beyond which each is closed after one answer. Raise it together with the container's memory limit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))

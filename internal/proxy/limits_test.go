@@ -22,10 +22,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/amphoralabs/amphora/internal/audit"
 )
 
 // Beyond MaxInFlight a request gets 503, does not reach the model, and the
@@ -64,6 +67,58 @@ func TestTooManyRequestsAreRefusedAndRecorded(t *testing.T) {
 	}
 	if refused != 1 {
 		t.Errorf("%d refusals recorded as %q, want 1", refused, pathOverloaded)
+	}
+}
+
+// waitingBody is a request body that arrives only once it is released.
+type waitingBody struct {
+	reading, release chan struct{}
+	data             io.Reader
+}
+
+func (b *waitingBody) Read(p []byte) (int, error) {
+	select {
+	case b.reading <- struct{}{}:
+		<-b.release
+	case <-b.release:
+	}
+	return b.data.Read(p)
+}
+
+// The gateway's authorization check has the same limit, and refuses before it
+// reads the request's body.
+func TestTooManyGatewayChecksAreRefusedAndRecorded(t *testing.T) {
+	reg := NewRegistry()
+	reg.MarkWarm(Target{Model: modelA, Tenant: tenantA, Upstream: splitCurrent})
+	rec := &recordingAudit{entries: make(chan audit.Event, 8)}
+	cfg := Config{ExtAuthzGateways: []string{gatewayCN}, Audit: rec, MaxInFlight: 1}
+	h := NewHandler(reg, nil, cfg, prometheus.NewRegistry(), nil).ExtAuthz()
+	check := func(body io.Reader) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, pathCompletions, body)
+		req.Header.Set(XFCCHeader, xfccA)
+		verifiedAs(req, gatewayCN)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	body := &waitingBody{reading: make(chan struct{}), release: make(chan struct{}), data: strings.NewReader(bodyLlama)}
+	first := make(chan int)
+	go func() { first <- check(body).Code }()
+	<-body.reading
+	rr := check(strings.NewReader(bodyLlama))
+	if rr.Code != http.StatusServiceUnavailable || rr.Header().Get("Retry-After") == "" {
+		t.Errorf("second check: %d, Retry-After %q; want 503 with a Retry-After", rr.Code, rr.Header().Get("Retry-After"))
+	}
+	if e := <-rec.entries; e.Decision != decisionDeny || e.Reason != pathOverloaded || e.Actor != tenantA {
+		t.Errorf("recorded %+v, want a refusal of %s as %q", e, tenantA, pathOverloaded)
+	}
+	close(body.release)
+	if code := <-first; code != http.StatusOK {
+		t.Errorf("first check: %d", code)
+	}
+	if code := check(strings.NewReader(bodyLlama)).Code; code != http.StatusOK {
+		t.Errorf("check after the first had finished: %d", code)
 	}
 }
 

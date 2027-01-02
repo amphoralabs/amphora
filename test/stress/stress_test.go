@@ -59,6 +59,9 @@ const (
 	tenant = "team-a"
 	model  = "team-a/llm"
 	bucket = "audit"
+
+	holdPath = "/hold" // the test's model server keeps these answers open
+
 	s3User = "amphora"
 	s3Pass = "stress-test-only"
 )
@@ -292,20 +295,46 @@ func forTime(d time.Duration) func() bool {
 
 // TestAuditStorageOutage stops the audit store under traffic. The proxy must
 // answer until its queue is full, then refuse, stay alive, and once the store
-// is back the record must hold every request it answered.
+// is back the record must hold every request it answered. The last case does
+// it with nearly as many streams open as the proxy serves.
 func TestAuditStorageOutage(t *testing.T) {
-	for name, path := range map[string]string{
-		"short paths":   "/v1/chat/completions",
-		"longest paths": "/" + strings.Repeat("x", 300), // entries clip a path at 256 bytes
+	longest := "/" + strings.Repeat("x", 300) // entries clip a path at 256 bytes
+	for _, tc := range []struct {
+		name, path string
+		streams    int
+	}{
+		{"short paths", "/v1/chat/completions", 0},
+		{"longest paths", longest, 0},
+		{"longest paths and open streams", longest, proxy.DefaultMaxConnections - 100},
 	} {
-		t.Run(name, func(t *testing.T) {
-			var reached atomic.Int64
-			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Run(tc.name, func(t *testing.T) {
+			path := tc.path
+			var reached, open atomic.Int64
+			released := make(chan struct{})
+			release := sync.OnceFunc(func() { close(released) })
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reached.Add(1)
+				if r.URL.Path == holdPath {
+					_, _ = io.WriteString(w, "begin")
+					w.(http.Flusher).Flush()
+					open.Add(1)
+					<-released
+				}
 				_, _ = io.WriteString(w, "ok")
 			}))
 			defer up.Close()
+			defer release()
 			b := newBed(t, up.URL)
+			var streams sync.WaitGroup
+			var broken atomic.Int64
+			for range tc.streams {
+				streams.Go(func() {
+					if code, err := b.get(holdPath); err != nil || code != http.StatusOK {
+						broken.Add(1)
+					}
+				})
+			}
+			eventually(t, 30*time.Second, "every stream open", func() bool { return open.Load() == int64(tc.streams) })
 			before := b.drive(32, path, forTime(2*time.Second))
 			t.Logf("before: %v, %d errors, %d MiB", before.codes, before.errs, b.memory(t))
 
@@ -346,6 +375,11 @@ func TestAuditStorageOutage(t *testing.T) {
 			close(stopWatch)
 			<-watchDone
 			t.Logf("queue full: %v, %d errors (%v); most memory %d MiB", after.codes, after.errs, after.lastErr, peak)
+			release()
+			streams.Wait()
+			if broken.Load() > 0 {
+				t.Errorf("%d of %d open streams broke", broken.Load(), tc.streams)
+			}
 			docker(t, "unpause", b.minioID)
 			if !b.alive(t) {
 				t.Log(docker(t, "logs", "--tail=5", b.proxyID))

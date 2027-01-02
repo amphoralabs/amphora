@@ -30,7 +30,7 @@ import (
 )
 
 // DefaultMaxConnections fits the memory limit the proxy ships with (512 MiB)
-// together with a full audit queue; `make test-stress` checks it.
+// together with a full audit queue; `make test-stress` checks the two at once.
 const DefaultMaxConnections = 2000
 
 const (
@@ -63,6 +63,18 @@ func LimitConnections(srv *http.Server, l net.Listener, limit int) net.Listener 
 		next.ServeHTTP(w, r)
 	})
 	return netutil.LimitListener(l, limit+spareConnections)
+}
+
+// overloaded counts a request in, and refuses it when that makes more than
+// MaxInFlight. The caller must defer h.inFlight.Add(-1).
+func (h *Handler) overloaded(w http.ResponseWriter, r *http.Request, model, tenant string) bool {
+	if n := h.inFlight.Add(1); h.cfg.MaxInFlight <= 0 || n <= int64(h.cfg.MaxInFlight) {
+		return false
+	}
+	w.Header().Set("Retry-After", retryAfterSeconds)
+	h.requestsTotal.WithLabelValues(deniedModelLabel, pathOverloaded).Inc()
+	h.deny(w, r, model, tenant, pathOverloaded, http.StatusServiceUnavailable, "too many requests at the same time")
+	return true
 }
 
 // cgroupMemoryMax holds the container's memory limit (cgroup v2).
