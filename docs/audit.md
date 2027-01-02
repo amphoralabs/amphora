@@ -16,8 +16,8 @@ example `--audit-retention=24h`).
 - **Proxy:** one entry per request, allowed or refused: model, tenant (and whether it came from a
   verified certificate), method, path without the query string, client address, outcome and reason.
   A request is forwarded only once its entry is queued. Entries are written every 2s; if they have
-  gone unwritten for `--audit-max-unwritten` (default 5 minutes) or the queue (`--audit-max-pending`)
-  is full, new requests get `503` + `Retry-After` until the store is back. Refusals are never held
+  gone unwritten for `--audit-max-unwritten` (default 5 minutes) or the queue is full (100,000 entries, `--audit-max-pending`, or an
+  estimated 128 MiB, `--audit-max-pending-mib`), new requests get `503` + `Retry-After` until the store is back. Refusals are never held
   back. `--audit-fail-open` serves those requests instead and counts them in
   `amphora_proxy_audit_unrecorded_requests_total`; `amphora_proxy_audit_degraded` is `1` while
   requests cannot be recorded.

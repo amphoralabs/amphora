@@ -29,6 +29,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -57,6 +58,7 @@ func main() {
 		shutdownTimeout   time.Duration
 		shutdownDelay     time.Duration
 		readHeaderTimeout time.Duration
+		maxConnections    int
 		syncFromCluster   bool
 		enableAdmin       bool
 		extAuthz          bool
@@ -117,9 +119,15 @@ func main() {
 		"token claim (a string) holding the caller's tenant, which must equal the model's namespace (-oidc-issuer)")
 	flag.StringVar(&oidcCfg.CAFile, "oidc-ca", "",
 		"CA bundle the issuer's certificate must chain to, for a private identity provider (-oidc-issuer)")
+	flag.IntVar(&maxConnections, "max-connections", proxy.DefaultMaxConnections,
+		"most client connections, and most requests, served at the same time; beyond it requests get 503 with Retry-After. "+
+			"Raise it together with the container's memory limit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if limit := proxy.ApplyMemoryLimit(); limit > 0 {
+		logger.Info("memory limit from the container", "bytes", limit)
+	}
 
 	registry := proxy.NewRegistry()
 	notifier := proxy.NoopWakeupNotifier{Logger: logger}
@@ -188,6 +196,7 @@ func main() {
 	}
 	handler := proxy.NewHandler(registry, notifier, proxy.Config{
 		DeferralTimeout:       deferralTimeout,
+		MaxInFlight:           maxConnections,
 		RequireClientIdentity: tlsClientCA != "",
 		UpstreamTLS:           upstreamTLS,
 		Audit:                 accessRecorder,
@@ -237,6 +246,8 @@ func main() {
 		startClusterSync(syncCtx, registry, external, logger)
 	}
 
+	listener := listen(srv, addr, maxConnections, logger)
+
 	serveErr := make(chan error, 1)
 	if metricsAddr != "" {
 		stopMetrics := serveMetrics(metricsAddr, registerer, readHeaderTimeout, logger, serveErr)
@@ -245,10 +256,10 @@ func main() {
 	go func() {
 		logger.Info("proxy listening", "addr", addr)
 		if srv.TLSConfig != nil {
-			serveErr <- srv.ListenAndServeTLS("", "") // certificates come from TLSConfig
+			serveErr <- srv.ServeTLS(listener, "", "") // certificates come from TLSConfig
 			return
 		}
-		serveErr <- srv.ListenAndServe()
+		serveErr <- srv.Serve(listener)
 	}()
 
 	stop := make(chan os.Signal, 1)
@@ -283,6 +294,20 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// listen opens srv's address for at most limit connections.
+func listen(srv *http.Server, addr string, limit int, logger *slog.Logger) net.Listener {
+	if limit < 1 {
+		logger.Error("-max-connections must be at least 1")
+		os.Exit(1)
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error("listening", "addr", addr, "error", err)
+		os.Exit(1)
+	}
+	return proxy.LimitConnections(srv, l, limit)
 }
 
 // serveTLS configures srv for TLS, and warns when callers are not

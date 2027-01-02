@@ -114,11 +114,11 @@ vet: ## Run go vet against code.
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway) -coverprofile cover.out
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway -e /test/stress) -coverprofile cover.out
 
 .PHONY: test-race
 test-race: envtest ## Run the same tests with Go's race detector (needs cgo and a C compiler).
-	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" CGO_ENABLED=1 go test -race $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway)
+	KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" CGO_ENABLED=1 go test -race $$(go list ./... | grep -v -e /e2e -e /deploy -e /test/gateway -e /test/stress)
 
 # Utilize Kind or modify the e2e tests to load the image locally, enabling compatibility with other vendors.
 # MinIO server for the audit Object Lock tests. MinIO no longer publishes community images; this is
@@ -265,6 +265,11 @@ AUDIT_BENCH_DURATION ?= 2m
 bench-audit: ## Measure audit write delay to an Object Lock bucket (needs Docker).
 	AMPHORA_AUDIT_BENCH=1 AMPHORA_AUDIT_BENCH_DURATION=$(AUDIT_BENCH_DURATION) MINIO_IMAGE=$(MINIO_IMAGE) \
 		hack/test-objectlock.sh ./internal/audit/ -run '^TestObjectLockWriteDelay$$' -count=1 -v -timeout 2h
+
+.PHONY: test-stress
+test-stress: ## Load the proxy's image, held to its shipped limits, beyond them: audit storage outage, callers, streams (Linux, Docker).
+	docker build -q -t amphora-proxy:stress -f Dockerfile.proxy .
+	STRESS_PROXY_IMAGE=amphora-proxy:stress MINIO_IMAGE=$(MINIO_IMAGE) go test ./test/stress/ -count=1 -v -timeout 15m
 
 .PHONY: bench-proxy
 bench-proxy: ## Measure warm-path proxy overhead against the p99 < 15ms target (real TCP + TLS on loopback).

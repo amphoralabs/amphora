@@ -241,8 +241,18 @@ What Amphora does not do, or does only partly, today.
   missing its last entries, and verification says so. The proxy records its decision to forward a
   request, not the model's response or its status code. Queued entries are held in memory: size
   `--audit-max-pending` for your request rate (the default, 100,000 entries, covers 5 minutes at about
-  330 requests per second). `--audit-dir` writes to a local directory with no protection against
+  330 requests per second) and `--audit-max-pending-mib` (default 128) with it, well below the proxy's memory limit. **In
+  v0.1.0-beta.2 and earlier the queue has no size limit:** under heavy traffic while the store was down, a proxy with its default
+  256 MiB could run out of memory before it refused requests, and the entries in its queue were lost, for requests it had
+  already forwarded. There, raise the proxy's memory limit to 512 MiB. `--audit-dir` writes to a local directory with no protection against
   deletion; use it for testing only.
+- **A proxy serves at most 2,000 connections and 2,000 requests at the same time** (`-max-connections`, for its default memory limit of
+  512 MiB). Further requests get `503` with `Retry-After`, and the refusal is in the audit record. Callers that have not identified
+  themselves take up connections too. For more, add replicas or raise both settings together. `make test-stress` loads the proxy's image
+  beyond this; it does not cover caller tokens, TLS to the model pods, gateway mode or a real network. In v0.1.0-beta.2 and earlier
+  there is no such limit: about 2,000 callers at once made a proxy with its default memory limit run out of memory and restart.
+- **In v0.1.0-beta.2 and earlier, an answer could be cut off right after it began** when the model server started to answer the moment it
+  had the request: a few in a thousand streams in `make test-stress`. The caller saw a broken connection, not a complete answer.
 - **Client authentication is a client certificate or an OpenID Connect token** (no API keys), and the
   tenant must equal the model's namespace. A single certificate or token cannot span several tenants:
   the tenant claim must be one string (a list of groups or roles is not read). In gateway mode the

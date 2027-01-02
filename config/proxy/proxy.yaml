@@ -73,7 +73,7 @@ spec:
             drop: ["ALL"]
         resources:
           requests: {cpu: 50m, memory: 64Mi}
-          limits: {cpu: "1", memory: 256Mi}
+          limits: {cpu: "1", memory: 512Mi}
       terminationGracePeriodSeconds: 30
 ---
 apiVersion: v1
