@@ -143,7 +143,7 @@ spec:
         livenessProbe:
           httpGet:
             path: /healthz
-            port: http
+            port: health
 {{- if (.Values.proxy.callerCertificates).enabled }}
             scheme: HTTPS
 {{- end }}
@@ -155,6 +155,8 @@ spec:
           name: http
         - containerPort: 9090
           name: metrics
+        - containerPort: 8082
+          name: health
         readinessProbe:
           httpGet:
             path: /readyz

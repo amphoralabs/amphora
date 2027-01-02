@@ -4,7 +4,7 @@ name: Soak
 # proxy every 200ms and a release of the model and of up to 20 more deployments every 15 minutes, for
 # SOAK_DURATION, weekly and on demand. Fails on any failed request, a restarted manager or proxy pod,
 # or memory that keeps growing. The memory samples and the leader's reconcile times are printed at
-# the end of the log.
+# the end of the log. The job "stress" loads the proxy's image beyond its limits (`make test-stress`).
 on:
   schedule:
     - cron: "0 5 * * 4"
@@ -34,3 +34,18 @@ jobs:
         env:
           SOAK_DURATION: ${{ inputs.duration || '2h' }}
         run: make test-soak SOAK_DURATION="$SOAK_DURATION" SOAK_TIMEOUT=5h
+
+  stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Load the proxy beyond its limits
+        run: make test-stress

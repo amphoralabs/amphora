@@ -36,6 +36,8 @@ type Flags struct {
 	// MaxPending bounds entries held in memory while the store cannot be
 	// written (Config.MaxPending).
 	MaxPending int
+	// MaxPendingMiB bounds the memory of those entries (Config.MaxPendingBytes).
+	MaxPendingMiB int
 }
 
 // Bind registers the --audit-* flags on fs.
@@ -58,6 +60,10 @@ func (f *Flags) Bind(fs *flag.FlagSet) {
 	fs.StringVar(&f.Azure.Prefix, "audit-azure-prefix", "", "name prefix for the audit record in the container")
 	fs.IntVar(&f.MaxPending, "audit-max-pending", defaultMaxPending,
 		"most audit entries held in memory while the store cannot be written; beyond it new entries are refused")
+	fs.IntVar(&f.MaxPendingMiB, "audit-max-pending-mib", defaultMaxPendingBytes>>20,
+		"most memory, in MiB, for those entries (estimated); beyond it new entries are refused. "+
+			"Keep it well below the container's memory limit, because a process that runs out of memory loses them: "+
+			"the default is for the proxy (512Mi), so lower it for the manager (128Mi), which records far less")
 	fs.DurationVar(&f.S3.Retention, "audit-retention", DefaultRetention,
 		"how long each part of the audit record is locked against deletion (at least 24h)")
 }
@@ -112,6 +118,7 @@ func (f *Flags) Open(ctx context.Context, component string) (*Recorder, error) {
 	}
 	rec, err := NewRecorder(Config{
 		Chain: ChainID(component, host, time.Now()), Key: key, Store: store, MaxPending: f.MaxPending,
+		MaxPendingBytes: f.MaxPendingMiB << 20,
 	})
 	if err != nil {
 		return nil, err

@@ -27,8 +27,8 @@ import (
 	"time"
 )
 
-// ErrBufferFull means the recorder holds MaxPending unsealed entries, because
-// segments could not be written. The caller decides whether to proceed
+// ErrBufferFull means the recorder holds MaxPending unsealed entries, or
+// MaxPendingBytes of them, because segments could not be written. The caller decides whether to proceed
 // without a record (fail open) or to refuse the action (fail closed).
 var ErrBufferFull = errors.New("audit buffer full: segments are not being written")
 
@@ -37,6 +37,9 @@ var ErrClosed = errors.New("audit recorder closed")
 
 // defaultMaxPending is Config.MaxPending when unset.
 const defaultMaxPending = 100000
+
+// defaultMaxPendingBytes is Config.MaxPendingBytes when unset.
+const defaultMaxPendingBytes = 128 << 20
 
 // DefaultFlushTimeout is Config.FlushTimeout when unset.
 const DefaultFlushTimeout = 30 * time.Second
@@ -63,6 +66,10 @@ type Config struct {
 	Store Store
 	// MaxPending bounds unsealed entries held in memory (default 100000).
 	MaxPending int
+	// MaxPendingBytes bounds the memory those entries take, estimated
+	// (default 128 MiB). Entries differ in size, and a process that runs out of
+	// memory loses every entry it holds.
+	MaxPendingBytes int
 	// MaxSegmentEntries bounds the entries sealed into one segment
 	// (default 10000).
 	MaxSegmentEntries int
@@ -87,6 +94,7 @@ type Recorder struct {
 	seq      uint64
 	prev     string
 	pending  []Entry
+	bytes    int // estimated memory of pending
 	closed   bool
 	segIndex uint64
 
@@ -119,6 +127,9 @@ func NewRecorder(cfg Config) (*Recorder, error) {
 	}
 	if cfg.MaxPending <= 0 {
 		cfg.MaxPending = defaultMaxPending
+	}
+	if cfg.MaxPendingBytes <= 0 {
+		cfg.MaxPendingBytes = defaultMaxPendingBytes
 	}
 	if cfg.MaxSegmentEntries <= 0 {
 		cfg.MaxSegmentEntries = 10000
@@ -155,7 +166,8 @@ func (r *Recorder) Record(ev Event) error {
 }
 
 func (r *Recorder) appendLocked(ev Event) error {
-	if len(r.pending) >= r.cfg.MaxPending {
+	size := memorySize(ev)
+	if len(r.pending) >= r.cfg.MaxPending || r.bytes+size > r.cfg.MaxPendingBytes {
 		return ErrBufferFull
 	}
 	e := Entry{
@@ -171,9 +183,24 @@ func (r *Recorder) appendLocked(ev Event) error {
 	}
 	e.Hash = h
 	r.pending = append(r.pending, e)
+	r.bytes += size
 	r.seq++
 	r.prev = h
 	return nil
+}
+
+// memorySize estimates the memory a pending entry for ev takes: the entry with
+// its hashes and time, a share of the growing slice, and ev's own text.
+func memorySize(ev Event) int {
+	const entry, details, detail = 700, 300, 32
+	n := entry + len(ev.Kind) + len(ev.Subject) + len(ev.Actor) + len(ev.Decision) + len(ev.Reason)
+	if len(ev.Details) > 0 {
+		n += details
+	}
+	for k, v := range ev.Details {
+		n += detail + len(k) + len(v)
+	}
+	return n
 }
 
 // Pending returns the number of entries not yet written to the store.
@@ -230,7 +257,12 @@ func (r *Recorder) Flush(ctx context.Context) error {
 			return fmt.Errorf("writing audit segment %s: %w", r.retry.name, err)
 		}
 		r.mu.Lock()
-		r.pending = r.pending[len(r.retry.entries):]
+		written := r.pending[:len(r.retry.entries)]
+		for _, e := range written {
+			r.bytes -= memorySize(e.Event)
+		}
+		clear(written) // the array lives on; what its entries point to must not
+		r.pending = r.pending[len(written):]
 		r.segIndex++
 		r.mu.Unlock()
 		if r.cfg.OnWritten != nil {

@@ -25,10 +25,12 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -53,10 +55,12 @@ func main() {
 	var (
 		addr              string
 		metricsAddr       string
+		healthAddr        string
 		deferralTimeout   time.Duration
 		shutdownTimeout   time.Duration
 		shutdownDelay     time.Duration
 		readHeaderTimeout time.Duration
+		maxConnections    int
 		syncFromCluster   bool
 		enableAdmin       bool
 		extAuthz          bool
@@ -82,6 +86,9 @@ func main() {
 	flag.StringVar(&metricsAddr, "metrics-addr", "",
 		"also serve /metrics, plain HTTP, on this address (e.g. :9090): the manager reads a rollout's "+
 			"request counts there (--proxy-metrics-port). Off by default")
+	flag.StringVar(&healthAddr, "health-addr", ":8082",
+		"also serve /healthz on this address, over TLS when -addr does, for the liveness probe: callers that take up "+
+			"every connection of -addr must not get the proxy restarted. Empty: off")
 	flag.DurationVar(&deferralTimeout, "deferral-timeout", proxy.DefaultDeferralTimeout,
 		"max time to hold a request open waiting for a cold model to become warm")
 	flag.DurationVar(&shutdownTimeout, "shutdown-timeout", 10*time.Second, "graceful shutdown deadline")
@@ -117,9 +124,15 @@ func main() {
 		"token claim (a string) holding the caller's tenant, which must equal the model's namespace (-oidc-issuer)")
 	flag.StringVar(&oidcCfg.CAFile, "oidc-ca", "",
 		"CA bundle the issuer's certificate must chain to, for a private identity provider (-oidc-issuer)")
+	flag.IntVar(&maxConnections, "max-connections", proxy.DefaultMaxConnections,
+		"most requests served at the same time, beyond which they get 503 with Retry-After. While more client connections "+
+			"than this are open, each is closed after its next answer. Raise it together with the container's memory limit")
 	flag.Parse()
 
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if limit := proxy.ApplyMemoryLimit(); limit > 0 {
+		logger.Info("memory limit from the container", "bytes", limit)
+	}
 
 	registry := proxy.NewRegistry()
 	notifier := proxy.NoopWakeupNotifier{Logger: logger}
@@ -188,6 +201,7 @@ func main() {
 	}
 	handler := proxy.NewHandler(registry, notifier, proxy.Config{
 		DeferralTimeout:       deferralTimeout,
+		MaxInFlight:           maxConnections,
 		RequireClientIdentity: tlsClientCA != "",
 		UpstreamTLS:           upstreamTLS,
 		Audit:                 accessRecorder,
@@ -199,9 +213,7 @@ func main() {
 	}, registerer, logger)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	mux.HandleFunc("/healthz", healthz)
 	var draining atomic.Bool
 	mux.HandleFunc("/readyz", readyHandler(syncFromCluster, registry, external, &draining))
 	mux.Handle("/metrics", promhttp.HandlerFor(registerer, promhttp.HandlerOpts{}))
@@ -237,18 +249,20 @@ func main() {
 		startClusterSync(syncCtx, registry, external, logger)
 	}
 
+	listener := listen(srv, addr, maxConnections, logger)
+
 	serveErr := make(chan error, 1)
-	if metricsAddr != "" {
-		stopMetrics := serveMetrics(metricsAddr, registerer, readHeaderTimeout, logger, serveErr)
-		defer stopMetrics()
-	}
+	metrics := promhttp.HandlerFor(registerer, promhttp.HandlerOpts{})
+	defer serveBeside(metricsAddr, "/metrics", metrics, nil, readHeaderTimeout, logger, serveErr)()
+	defer serveBeside(healthAddr, "/healthz", http.HandlerFunc(healthz), srv.TLSConfig.Clone(), readHeaderTimeout,
+		logger, serveErr)()
 	go func() {
 		logger.Info("proxy listening", "addr", addr)
 		if srv.TLSConfig != nil {
-			serveErr <- srv.ListenAndServeTLS("", "") // certificates come from TLSConfig
+			serveErr <- srv.ServeTLS(listener, "", "") // certificates come from TLSConfig
 			return
 		}
-		serveErr <- srv.ListenAndServe()
+		serveErr <- srv.Serve(listener)
 	}()
 
 	stop := make(chan os.Signal, 1)
@@ -283,6 +297,20 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// listen opens srv's address for at most limit connections.
+func listen(srv *http.Server, addr string, limit int, logger *slog.Logger) net.Listener {
+	if limit < 1 {
+		logger.Error("-max-connections must be at least 1")
+		os.Exit(1)
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		logger.Error("listening", "addr", addr, "error", err)
+		os.Exit(1)
+	}
+	return proxy.LimitConnections(srv, l, limit)
 }
 
 // serveTLS configures srv for TLS, and warns when callers are not
@@ -428,17 +456,28 @@ func adminColdHandler(registry *proxy.Registry, logger *slog.Logger) http.Handle
 	}
 }
 
-// serveMetrics serves /metrics, plain HTTP, on addr: separate from the
-// inference listener, so the manager can read the counts even when that
-// listener requires a client certificate. A failure is sent to errs.
-func serveMetrics(addr string, gatherer prometheus.Gatherer, readHeaderTimeout time.Duration, logger *slog.Logger,
-	errs chan<- error) func() {
+func healthz(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+
+// serveBeside serves one path on an address of its own, apart from inference
+// traffic and its connection limit; over TLS when tlsCfg is set. It returns
+// the function that stops it; a failure is sent to errs. An empty addr serves
+// nothing.
+func serveBeside(addr, path string, h http.Handler, tlsCfg *tls.Config, readHeaderTimeout time.Duration,
+	logger *slog.Logger, errs chan<- error) func() {
+	if addr == "" {
+		return func() {}
+	}
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{}))
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
+	mux.Handle(path, h)
+	srv := &http.Server{Addr: addr, Handler: mux, TLSConfig: tlsCfg, ReadHeaderTimeout: readHeaderTimeout,
+		MaxHeaderBytes: 8 << 10}
 	go func() {
-		logger.Info("metrics listening", "addr", addr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logger.Info("listening", "path", path, "addr", addr)
+		serve := srv.ListenAndServe
+		if tlsCfg != nil {
+			serve = func() error { return srv.ListenAndServeTLS("", "") }
+		}
+		if err := serve(); err != nil && err != http.ErrServerClosed {
 			select {
 			case errs <- err:
 			default:

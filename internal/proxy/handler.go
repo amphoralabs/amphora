@@ -24,6 +24,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -88,6 +89,11 @@ type Config struct {
 	MaxDeferredPerModel int
 	MaxDeferredTotal    int
 
+	// MaxInFlight bounds how many requests are served or waiting at the same
+	// time; beyond it the proxy answers 503 with Retry-After, rather than run
+	// out of memory and drop every caller. Zero: no bound.
+	MaxInFlight int
+
 	// UpstreamTLS are the credentials for https upstreams (model pods fronted
 	// by the TLS sidecar). Without them an https upstream is refused
 	// rather than reached insecurely.
@@ -122,6 +128,8 @@ const (
 	DefaultMaxDeferredPerModel = 256
 	// DefaultMaxDeferredTotal caps parked requests across all models.
 	DefaultMaxDeferredTotal = 4096
+	// pathOverloaded labels requests refused to shed load.
+	pathOverloaded = "overloaded"
 	// retryAfterSeconds is advertised when shedding load.
 	retryAfterSeconds = "5"
 )
@@ -141,6 +149,8 @@ type Handler struct {
 	// plainTransport is shared by every plaintext upstream; one pool keyed by
 	// host is what keeps connections to a model warm.
 	plainTransport *http.Transport
+
+	inFlight atomic.Int64
 
 	deferMu         sync.Mutex
 	deferredTotal   int
@@ -271,6 +281,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		tenant = identity
 	}
 
+	defer h.inFlight.Add(-1)
+	if h.overloaded(w, r, model, tenant) {
+		return
+	}
+
 	start := time.Now()
 	if target, warm := h.registry.Warm(model); warm {
 		h.warmRouteLatency.Observe(time.Since(start).Seconds())
@@ -302,8 +317,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Bound how many connections can be parked (deferral is not free).
 	if !h.acquireDeferral(model) {
 		w.Header().Set("Retry-After", retryAfterSeconds)
-		h.requestsTotal.WithLabelValues(model, "overloaded").Inc()
-		h.deny(w, r, model, tenant, "overloaded", http.StatusServiceUnavailable, "too many requests waiting for this model")
+		h.requestsTotal.WithLabelValues(model, pathOverloaded).Inc()
+		h.deny(w, r, model, tenant, pathOverloaded, http.StatusServiceUnavailable, "too many requests waiting for this model")
 		return
 	}
 	defer h.releaseDeferral(model)
@@ -365,6 +380,11 @@ func (h *Handler) tagAndProxy(w http.ResponseWriter, r *http.Request, target Tar
 		"routed_at", routedAt,
 	)
 
+	// Without this Go's HTTP/1 server closes the request's body as soon as the
+	// answer begins. The transport may still be reading its end then, takes that
+	// for a failed upload and cuts the answer off. HTTP/2 does not need it and
+	// says so with an error.
+	_ = http.NewResponseController(w).EnableFullDuplex()
 	rp.ServeHTTP(w, r)
 }
 

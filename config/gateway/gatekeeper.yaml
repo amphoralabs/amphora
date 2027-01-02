@@ -81,12 +81,14 @@ spec:
         ports:
         - name: http
           containerPort: 8443
+        - name: health
+          containerPort: 8082
         # Ready only once the model list is loaded; until then every check is 503.
         readinessProbe:
           httpGet: {path: /readyz, port: http, scheme: HTTPS}
           periodSeconds: 5
         livenessProbe:
-          httpGet: {path: /healthz, port: http, scheme: HTTPS}
+          httpGet: {path: /healthz, port: health, scheme: HTTPS}
           initialDelaySeconds: 5
           periodSeconds: 20
         volumeMounts:
@@ -98,7 +100,7 @@ spec:
             drop: ["ALL"]
         resources:
           requests: {cpu: 50m, memory: 64Mi}
-          limits: {cpu: "1", memory: 256Mi}
+          limits: {cpu: "1", memory: 512Mi}
       volumes:
       - name: tls
         secret:

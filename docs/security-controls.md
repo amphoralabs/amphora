@@ -48,8 +48,8 @@ the verified certificate's common name, not the `X-Amphora-Tenant` header, and a
 reach models in its own namespace (`<tenant>/<name>`): another tenant's model, a spoofed tenant
 header, and a nonexistent model of another tenant all get the same `403`, and a caller with no
 certificate gets `401`. The serving certificate is re-read on change, so cert-manager rotation
-needs no restart; the client CA file is read when the proxy starts. `/healthz` and `/metrics` stay
-reachable without a client certificate.
+needs no restart; the client CA file is read when the proxy starts. `/healthz` (also on
+port 8082, for the liveness check) and `/metrics` stay reachable without a client certificate.
 Without `-tls-client-ca` the proxy logs that the tenant header is client-asserted.
 
 ### OpenID Connect tokens (opt-in)
