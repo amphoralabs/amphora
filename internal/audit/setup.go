@@ -62,8 +62,8 @@ func (f *Flags) Bind(fs *flag.FlagSet) {
 		"most audit entries held in memory while the store cannot be written; beyond it new entries are refused")
 	fs.IntVar(&f.MaxPendingMiB, "audit-max-pending-mib", defaultMaxPendingBytes>>20,
 		"most memory, in MiB, for those entries (estimated); beyond it new entries are refused. "+
-			"The default is for the proxy's memory limit (512Mi); the manager's is lower. Keep it well below the "+
-			"container's, because a process that runs out of memory loses them")
+			"Keep it well below the container's memory limit, because a process that runs out of memory loses them: "+
+			"the default is for the proxy (512Mi), so lower it for the manager (128Mi), which records far less")
 	fs.DurationVar(&f.S3.Retention, "audit-retention", DefaultRetention,
 		"how long each part of the audit record is locked against deletion (at least 24h)")
 }

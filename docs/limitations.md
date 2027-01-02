@@ -241,7 +241,8 @@ What Amphora does not do, or does only partly, today.
   missing its last entries, and verification says so. The proxy records its decision to forward a
   request, not the model's response or its status code. Queued entries are held in memory: size
   `--audit-max-pending` for your request rate (the default, up to 100,000 entries, covers 5 minutes at about
-  330 requests per second; fewer when entries are large) and `--audit-max-pending-mib` (default 128) with it, well below the proxy's memory limit. **In
+  330 requests per second; fewer when entries are large) and `--audit-max-pending-mib` (default 128) with it, well below the proxy's memory limit. The
+  default does not protect the manager, whose own limit is 128 MiB: set the flag lower there. **In
   v0.1.0-beta.2 and earlier the queue has no size limit:** under heavy traffic while the store was down, a proxy with its default
   256 MiB could run out of memory before it refused requests, and the entries in its queue were lost, for requests it had
   already forwarded. There, raising the proxy's memory limit may help; we have not tested it. `--audit-dir` writes to a local directory with no protection against
