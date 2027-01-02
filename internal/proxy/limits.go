@@ -39,14 +39,19 @@ const (
 	spareConnections = 100
 	// idleTimeout gives back connections that callers keep open unused.
 	idleTimeout = 2 * time.Minute
+	// maxHeaderBytes bounds a request's headers, which are read into memory
+	// before the caller is identified. Envoy's default limit is 60 KiB.
+	maxHeaderBytes = 64 << 10
 )
 
 // LimitConnections returns the listener for srv to serve on. While more than
 // limit connections are open, each is closed after its next answer; a few
-// beyond the limit are accepted, and further callers wait. It must be called before srv is used.
+// beyond the limit are accepted, and further callers wait. It also bounds the
+// headers of a request. It must be called before srv is used.
 func LimitConnections(srv *http.Server, l net.Listener, limit int) net.Listener {
 	var open atomic.Int64
 	srv.IdleTimeout = idleTimeout
+	srv.MaxHeaderBytes = maxHeaderBytes
 	srv.ConnState = func(_ net.Conn, s http.ConnState) {
 		switch s {
 		case http.StateNew:

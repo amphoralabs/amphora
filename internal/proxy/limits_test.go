@@ -148,6 +148,32 @@ func TestConnectionsBeyondTheLimitAreGivenBack(t *testing.T) {
 	}
 }
 
+func TestHugeHeadersAreRefused(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})}
+	limited := LimitConnections(srv, l, 2)
+	go func() { _ = srv.Serve(limited) }()
+	defer func() { _ = srv.Close() }()
+	for size, want := range map[int]int{60 << 10: http.StatusOK, 80 << 10: http.StatusRequestHeaderFieldsTooLarge} {
+		req, err := http.NewRequest(http.MethodGet, "http://"+l.Addr().String(), http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Long", strings.Repeat("x", size))
+		resp, err := newClient(nil).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%d bytes of headers: %d, want %d", size, resp.StatusCode, want)
+		}
+	}
+}
+
 func TestMemoryTarget(t *testing.T) {
 	for in, want := range map[string]int64{"1000000\n": 850000, "max\n": 0, "": 0, "-1": 0} {
 		if got := memoryTarget(in); got != want {

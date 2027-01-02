@@ -469,7 +469,8 @@ func serveBeside(addr, path string, h http.Handler, tlsCfg *tls.Config, readHead
 	}
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
-	srv := &http.Server{Addr: addr, Handler: mux, TLSConfig: tlsCfg, ReadHeaderTimeout: readHeaderTimeout}
+	srv := &http.Server{Addr: addr, Handler: mux, TLSConfig: tlsCfg, ReadHeaderTimeout: readHeaderTimeout,
+		MaxHeaderBytes: 8 << 10}
 	go func() {
 		logger.Info("listening", "path", path, "addr", addr)
 		serve := srv.ListenAndServe

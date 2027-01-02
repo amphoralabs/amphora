@@ -578,6 +578,48 @@ func TestAlivePastFullConnections(t *testing.T) {
 	b.alive(t)
 }
 
+// TestAliveWithHugeHeaders has callers that never identify themselves send
+// request headers that do not end, on every connection at once.
+func TestAliveWithHugeHeaders(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer up.Close()
+	b := newBed(t, up.URL)
+	anonymous := b.client.Transport.(*http.Transport).TLSClientConfig.Clone()
+	anonymous.Certificates = nil
+	header := []byte("GET / HTTP/1.1\r\nHost: proxy.test\r\nX-Long: " + strings.Repeat("x", 1<<20))
+	stop := forTime(15 * time.Second)
+	var wg sync.WaitGroup
+	for range proxy.DefaultMaxConnections {
+		wg.Go(func() {
+			for !stop() {
+				c, err := tls.DialWithDialer(&net.Dialer{Timeout: 10 * time.Second}, "tcp",
+					strings.TrimPrefix(b.url, "https://"), anonymous)
+				if err != nil {
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				_, _ = c.Write(header)
+				_, _ = c.Read(make([]byte, 512)) // until the proxy gives up on it
+				_ = c.Close()
+			}
+		})
+	}
+	peak := 0
+	for !stop() {
+		peak = max(peak, b.memory(t))
+	}
+	wg.Wait()
+	t.Logf("most memory %d MiB", peak)
+	if !b.alive(t) {
+		return
+	}
+	eventually(t, 30*time.Second, "requests served again", func() bool {
+		code, err := b.get("/v1/models")
+		return err == nil && code == http.StatusOK
+	})
+}
+
 // complaints are the proxy's log lines that are not its ordinary JSON ones.
 func (b *bed) complaints(t *testing.T) string {
 	t.Helper()

@@ -244,15 +244,18 @@ What Amphora does not do, or does only partly, today.
   330 requests per second; fewer when entries are large) and `--audit-max-pending-mib` (default 128) with it, well below the proxy's memory limit. **In
   v0.1.0-beta.2 and earlier the queue has no size limit:** under heavy traffic while the store was down, a proxy with its default
   256 MiB could run out of memory before it refused requests, and the entries in its queue were lost, for requests it had
-  already forwarded. There, raising the proxy's memory limit, for example to 512 MiB, makes this less likely. `--audit-dir` writes to a local directory with no protection against
+  already forwarded. There, raising the proxy's memory limit may help; we have not tested it. `--audit-dir` writes to a local directory with no protection against
   deletion; use it for testing only.
 - **A proxy serves at most 2,000 requests at the same time** (`-max-connections`, for its default memory limit of 512 MiB), in gateway
   mode too. Further requests get `503` with `Retry-After`, recorded as `overloaded`. While more than 2,000 client connections
   are open, each is closed after its next answer; beyond 2,100, callers wait to be accepted. **Callers that have not identified
   themselves take up connections too:** one that holds all 2,100 keeps others waiting and the proxy's readiness check from getting
   through, but does not get the proxy restarted (the liveness check has its own port, 8082). Limit who can reach the proxy. For more, add replicas or raise both settings together. `make test-stress` loads the proxy's image
-  beyond this; it does not cover caller tokens, TLS to the model pods, gateway mode or a real network. In v0.1.0-beta.2 and earlier
-  there is no such limit: about 2,000 callers at once made a proxy with its default memory limit run out of memory and restart.
+  beyond this; it does not cover HTTP/2, caller tokens, TLS to the model pods, gateway mode, a real network, or huge headers
+  while the audit queue is full. In v0.1.0-beta.2 and earlier
+  there is no such limit: about 2,000 callers at once made a proxy with its default memory limit run out of memory and restart, and a
+  caller that had not identified itself could do the same with very large request headers. Headers may now take 64 KiB; larger ones
+  get `431`.
 - **In v0.1.0-beta.2 and earlier, an answer to a caller using HTTP/1.1 could now and then be cut off right after it began**, when the
   model server started to answer the moment it had the request. The caller saw a broken connection, not a complete answer.
 - **Client authentication is a client certificate or an OpenID Connect token** (no API keys), and the
