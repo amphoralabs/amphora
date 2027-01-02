@@ -397,7 +397,7 @@ restarted, with seven `1g.10gb` slices. `c01`-`c10` and `c15` passed both times 
 | `c13_mig_tenancy_rules` | PASS | A `TrustedMultiTenant` model was not placed beside them; a `RegulatedMultiTenant` model without a slice was refused. |
 | `c14_mig_release` | PASS | A new version took over on a slice of its own; the old one was removed. |
 
-Timings (single runs, image already on the node), time-sliced and with MIG: new serving pod to `Serving` 50-54 s and 56-57 s, pause-pool pod after the
+Timings (single runs, image already on the node), time-sliced and with MIG: new serving pod to `Serving` 50-54 s and 56-58 s, pause-pool pod after the
 image swap 88 s and 99 s, release switch 50 s and 55 s, signed model files 78 s and 86 s, gated vLLM Deployment to ready 54 s and 64 s.
 
 Also run on the same cluster, outside the suite, once each:
@@ -409,7 +409,7 @@ Also run on the same cluster, outside the suite, once each:
 | Container images signed with a key (cosign v3.1.7) | An image named by tag was refused. An unsigned vLLM image and one signed with another key got no pod; the signed one served. An unsigned update was held back while the old version went on serving, and took over once it was signed. |
 | OpenID Connect tokens at the proxy (from Dex) | The tenant's token reached its model; another tenant's got `403`; no token, and a token with a wrong signature, `401`. |
 | Gateway mode with agentgateway 1.8.1 | By certificate and by token the tenant reached its model and another tenant got `403`; a caller without a certificate got no connection. All 1,230 requests were answered during two releases, one at once and one step by step. With the access check down, nothing got through. |
-| Two hours of traffic to two `RegulatedMultiTenant` models on MIG slices, with a new version every 10 minutes | All 98,193 requests were answered (about 14 per second); all 11 versions took over; no pod of Amphora restarted, and each one's memory stayed at 24 MiB or less. The audit record verified, and for each model it held as many requests as the traffic had sent. |
+| Two hours of traffic to two `RegulatedMultiTenant` models on MIG slices, with a new version every 10 minutes | All 98,193 requests were answered (about 14 per second); all 11 versions took over; no pod of Amphora restarted, and each one's memory stayed under 25 MiB. The audit record verified, and for each model it held as many requests as the traffic had sent. |
 
 ## OpenShift run (2027-01-01)
 

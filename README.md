@@ -29,8 +29,8 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 > some parts, such as keyless signatures, are tested there [without a cluster](docs/limitations.md). The [GPU validation suite](docs/gpu-validation.md) has passed
 > with vLLM on one NVIDIA L4 (time-sliced), on one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one
 > machine with two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with one
-> A100 node (time-sliced and MIG) and three (time-sliced). It does not cover image signatures or the block on outbound traffic; both were checked outside the suite on
-> Azure Kubernetes Service. Also outside it, a shorter set of checks passed on OpenShift 4.22 with one A100. Amphora has not had an independent security review, and larger clusters and other GPUs
+> A100 node (time-sliced and MIG) and three (time-sliced). It does not cover container image signatures or the block on outbound traffic; the block,
+> and signatures made with a key, were checked outside the suite on Azure Kubernetes Service. Also outside it, a shorter set of checks passed on OpenShift 4.22 with one A100. Amphora has not had an independent security review, and larger clusters and other GPUs
 > are not validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
 
 ## The five checks
