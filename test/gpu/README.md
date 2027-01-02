@@ -216,7 +216,7 @@ If the region has no A100 free, `up` tries the availability zones in turn (`AMPH
 Without `AMPHORA_TAG` the Amphora images are built on your machine (Docker) from this checkout and loaded onto the nodes; nothing is
 pushed to a registry. The manifests always come from this checkout.
 
-With `AMPHORA_GPU_MIG=true`, `run` has the GPU Operator turn MIG mode on, which restarts the GPU node. It also works on a cluster that
+With `AMPHORA_GPU_MIG=true`, `run` has the GPU Operator turn MIG mode on, which restarts the GPU node if the change needs it. It also works on a cluster that
 ran without MIG; turn it on last, as the scripts do not turn it off again. It [has run](../../docs/gpu-validation.md#second-aks-run-2027-01-02) on one A100 node:
 
 ```bash

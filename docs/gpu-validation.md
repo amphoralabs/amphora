@@ -387,8 +387,8 @@ Also tried on the same cluster, outside the suite:
 | Amphora | images built from `main` at `b9c561b`, installed over the published v0.1.0-beta.2 |
 | vLLM, model | as above |
 
-The suite ran twice on this cluster: with the GPU time-sliced into 4 shares, then, after the GPU Operator had turned MIG on and the node had
-restarted, with seven `1g.10gb` slices. `c01`-`c10` and `c15` passed both times (`c08` in the form for AKS, see above), and with MIG also:
+The suite ran twice on this cluster: with the GPU time-sliced into 4 shares, then, after the GPU Operator had turned MIG on (the node did
+not need to restart), with seven `1g.10gb` slices. `c01`-`c10` and `c15` passed both times (`c08` in the form for AKS, see above), and with MIG also:
 
 | Check | Result | What it showed |
 |---|---|---|
