@@ -498,8 +498,8 @@ configurations, which tells AKS to leave them alone. With v0.1.0-beta.2 on AKS:
 - With Helm, add `--force-conflicts` to that `helm upgrade`. Later upgrades do not need it. (Tested on AKS 1.36.6 on 2027-01-01
   with the chart and manager built from source; on a fresh install AKS left the webhooks alone.)
 - With kustomize, apply that release once with `kubectl apply --server-side --force-conflicts -k .`. A plain `kubectl apply`
-  reports success but leaves AKS's change in place. (The first command was tested on AKS 1.36.6 on 2027-01-02, under traffic
-  and with images built from source; the second in kind, with AKS's change made by hand.)
+  reports success but leaves AKS's change in place. (`--server-side --force-conflicts` was tested on AKS 1.36.6 on
+  2027-01-02, under traffic and with images built from source; the plain apply in kind, with AKS's change made by hand.)
 
 Then check that AKS's change is gone; this prints nothing:
 
