@@ -97,6 +97,7 @@ func eventually(t *testing.T, within time.Duration, what string, ok func() bool)
 // bed is one proxy container, its audit bucket and the caller's side.
 type bed struct {
 	url, proxyID, minioID string
+	healthURL             string
 	client                *http.Client
 	store                 *audit.ObjectLockStore
 	key                   ed25519.PublicKey
@@ -157,11 +158,13 @@ func newBed(t *testing.T, upstream string) *bed {
 
 	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	b.url = "https://" + addr
+	health := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	b.healthURL = "https://" + health + "/healthz"
 	mem := strconv.Itoa(memoryLimit)
 	b.proxyID = docker(t, "run", "-d", "--network=host", "--read-only",
 		"--cpus="+cpuLimit, "--memory="+mem, "--memory-swap="+mem,
 		"-v", dir+":/pki:ro", "-e", "AWS_ACCESS_KEY_ID="+s3User, "-e", "AWS_SECRET_ACCESS_KEY="+s3Pass, image,
-		"-addr="+addr, "-enable-admin-endpoints",
+		"-addr="+addr, "-health-addr="+health, "-enable-admin-endpoints",
 		"-tls-cert=/pki/tls.crt", "-tls-key=/pki/tls.key", "-tls-client-ca=/pki/ca.crt",
 		"-audit-signing-key=/pki/audit.key", "-audit-s3-endpoint="+s3, "-audit-s3-bucket="+bucket,
 		"-audit-s3-region=us-east-1", "-audit-s3-insecure", "-audit-retention=24h")
@@ -503,6 +506,76 @@ func TestManyStreams(t *testing.T) {
 			return
 		}
 	}
+}
+
+// TestAlivePastFullConnections has a caller that never identifies itself take
+// every connection. The liveness check must still be answered, or Kubernetes
+// would restart the proxy; once the caller is gone, requests are served again.
+func TestAlivePastFullConnections(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer up.Close()
+	b := newBed(t, up.URL)
+	anonymous := b.client.Transport.(*http.Transport).TLSClientConfig.Clone()
+	anonymous.Certificates = nil
+	addr := strings.TrimPrefix(b.url, "https://")
+	quick := &http.Client{Timeout: 2 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: anonymous, DisableKeepAlives: true}}
+	check := func(url string) error {
+		resp, err := quick.Get(url)
+		if err != nil {
+			return err
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("status %d", resp.StatusCode)
+		}
+		return nil
+	}
+
+	// Up to the limit a connection stays open after its answer (401) ...
+	held := make([]net.Conn, proxy.DefaultMaxConnections+300)
+	var wg sync.WaitGroup
+	for i := range proxy.DefaultMaxConnections {
+		wg.Go(func() {
+			time.Sleep(time.Duration(i) * time.Millisecond)
+			c, err := tls.Dial("tcp", addr, anonymous)
+			if err != nil {
+				t.Errorf("connection %d: %v", i, err)
+				return
+			}
+			held[i] = c
+			_, _ = io.WriteString(c, "GET / HTTP/1.1\r\nHost: proxy.test\r\n\r\n")
+			if _, err := c.Read(make([]byte, 512)); err != nil {
+				t.Errorf("connection %d: %v", i, err)
+			}
+		})
+	}
+	wg.Wait()
+	// ... and the places beyond it go to connections that say nothing.
+	for i := proxy.DefaultMaxConnections; i < len(held); i++ {
+		c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			break // the kernel's queue is full too
+		}
+		held[i] = c
+	}
+	if err := check(b.url + "/healthz"); err == nil {
+		t.Error("the proxy still takes connections: this test did not fill it")
+	}
+	if err := check(b.healthURL); err != nil {
+		t.Errorf("liveness check with every connection taken: %v", err)
+	}
+	t.Logf("every connection taken: %d MiB", b.memory(t))
+	for _, c := range held {
+		if c != nil {
+			_ = c.Close()
+		}
+	}
+	eventually(t, 30*time.Second, "requests served again", func() bool {
+		code, err := b.get("/v1/models")
+		return err == nil && code == http.StatusOK
+	})
+	b.alive(t)
 }
 
 // complaints are the proxy's log lines that are not its ordinary JSON ones.

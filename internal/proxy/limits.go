@@ -34,16 +34,16 @@ import (
 const DefaultMaxConnections = 2000
 
 const (
-	// spareConnections are accepted beyond the limit so that health checks and
-	// refusals still get through; each is closed after its answer.
+	// spareConnections are accepted beyond the limit so that readiness checks
+	// and refusals still get through.
 	spareConnections = 100
 	// idleTimeout gives back connections that callers keep open unused.
 	idleTimeout = 2 * time.Minute
 )
 
-// LimitConnections makes srv keep at most limit connections, plus a few that
-// are closed after one answer, and returns the listener to serve on. Callers
-// beyond that wait to be accepted. It must be called before srv is used.
+// LimitConnections returns the listener for srv to serve on. While more than
+// limit connections are open, each is closed after its next answer; a few
+// beyond the limit are accepted, and further callers wait. It must be called before srv is used.
 func LimitConnections(srv *http.Server, l net.Listener, limit int) net.Listener {
 	var open atomic.Int64
 	srv.IdleTimeout = idleTimeout

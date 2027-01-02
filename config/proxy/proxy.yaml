@@ -54,10 +54,13 @@ spec:
           containerPort: 8080
         - name: metrics
           containerPort: 9090
-        # /healthz is served on the same listener as inference traffic and is
-        # reachable without a client certificate when -tls-client-ca is set.
+        - name: health
+          containerPort: 8082
+        # /healthz has a port of its own (-health-addr), so that callers taking
+        # up every connection cannot get the proxy restarted. It needs no client
+        # certificate, but https when inference traffic uses it.
         livenessProbe:
-          httpGet: {path: /healthz, port: http}
+          httpGet: {path: /healthz, port: health}
           initialDelaySeconds: 5
           periodSeconds: 20
         # /readyz: only once the model list is loaded, and no longer once the

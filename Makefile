@@ -267,7 +267,7 @@ bench-audit: ## Measure audit write delay to an Object Lock bucket (needs Docker
 		hack/test-objectlock.sh ./internal/audit/ -run '^TestObjectLockWriteDelay$$' -count=1 -v -timeout 2h
 
 .PHONY: test-stress
-test-stress: ## Load the proxy's image, held to its shipped limits, beyond them: audit storage outage, callers, streams (Linux, Docker).
+test-stress: ## Load the proxy's image, held to its shipped limits, beyond them: audit storage outage, callers, streams, connections (Linux, Docker).
 	docker build -q -t amphora-proxy:stress -f Dockerfile.proxy .
 	STRESS_PROXY_IMAGE=amphora-proxy:stress MINIO_IMAGE=$(MINIO_IMAGE) go test ./test/stress/ -count=1 -v -timeout 15m
 
