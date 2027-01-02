@@ -9,16 +9,17 @@ machine.
 | | Validated | Not validated |
 |---|---|---|
 | GPU | one NVIDIA L4 (24 GB), time-sliced into 4 shares; one NVIDIA RTX PRO 6000 (96 GB), split into 4 MIG slices; one NVIDIA A100 (80 GB) per node, split into 7 MIG slices; two NVIDIA A100 (80 GB) in one node: whole, time-sliced into 4 shares each, and split into 7 MIG slices each | other GPU models, more than two GPUs per node, several nodes with several GPUs each. The H100 is split into slices the same way as the A100, but Amphora has not been run on one. |
-| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one and with three A100 nodes, without MIG; outside the suite, OpenShift 4.22 with one A100 node, time-sliced and with MIG | more than three GPU nodes, other managed Kubernetes services, the suite itself on OpenShift |
+| Cluster | single-node k3s; two-node k3s (server and agent, one L4 or one A100 each); Azure Kubernetes Service with one A100 node, time-sliced and with MIG, and with three, time-sliced; outside the suite, OpenShift 4.22 with one A100 node, time-sliced and with MIG | more than three GPU nodes, MIG on several nodes of a managed service, other managed Kubernetes services, the suite itself on OpenShift |
 | Model server | vLLM v0.34.0, run by Amphora and as a plain Deployment behind the pod gate; outside the suite, SGLang v1.0.1 (one model on the A100) | other servers (TGI, Triton, KServe) |
 | Model | `Qwen/Qwen2.5-0.5B-Instruct` (and `Qwen/Qwen3-0.6B` for `c03`); outside the suite, `Qwen/Qwen2.5-7B-Instruct`, `Qwen/Qwen2.5-14B-Instruct` and `HuggingFaceTB/SmolLM2-1.7B-Instruct` on the A100, and `Qwen/Qwen2.5-1.5B-Instruct` and `Qwen/Qwen2.5-72B-Instruct` on the machine with two; NVIDIA's NGC model `nvidia/tao/dashcamnet:pruned_onnx_v1.0.5`, signature verification only (`c07`) | larger models |
-| Amphora's checks | the [suite's checks](../test/gpu/README.md); outside the suite, the block on outbound traffic (AKS and OpenShift), gateway mode with Istio, and the audit record in Azure Blob Storage | among others: container image signatures, keyless model signatures, OpenID Connect tokens, gateway mode with agentgateway |
+| Amphora's checks | the [suite's checks](../test/gpu/README.md); outside the suite, the block on outbound traffic (AKS and OpenShift), container image signatures made with a key, OpenID Connect tokens, gateway mode with Istio and with agentgateway, an upgrade and two hours of traffic with releases (all AKS except Istio), and the audit record in Azure Blob Storage | among others: keyless image and model signatures |
 
 The MIG checks (`c11`-`c14`) ran on the RTX PRO 6000 ([MIG run](#mig-run-2026-12-13)) and on the A100
 ([A100 run](#a100-mig-run-2026-12-29)). `c01`-`c20`, with the MIG checks for two nodes (`c19`, `c20`), ran on two A100
 machines ([two-node A100 run](#two-node-a100-mig-run-2026-12-30)). The checks for several GPUs in one node (`c21`-`c25`) ran on
 a machine with two A100 ([two-GPU run](#two-gpu-a100-run-2026-12-31)). The checks for three nodes (`c26`-`c28`) ran on
-Azure Kubernetes Service ([AKS run](#aks-run-2027-01-01)). On OpenShift a shorter set of checks ran instead of the suite
+Azure Kubernetes Service ([AKS run](#aks-run-2027-01-01)), and the MIG checks ran there a day later
+([second AKS run](#second-aks-run-2027-01-02)). On OpenShift a shorter set of checks ran instead of the suite
 ([OpenShift run](#openshift-run-2027-01-01)).
 
 ## Environment
@@ -375,6 +376,40 @@ Also tried on the same cluster, outside the suite:
 | [Uninstall guide](uninstall.md) | Its last step found nothing left. |
 | [Quick start](quickstart.md) with the published chart and images | The model was deployed and answered; `helm upgrade` in step 6 then failed, because AKS had changed Amphora's webhooks. With `--force-conflicts` every step worked ([On AKS](install.md#on-aks)). |
 | A namespace with AKS's label `control-plane=true` | Amphora's webhooks were not called there: an invalid `ModelDeployment` was accepted, and the pod gate did not add the region rule to a pod. |
+
+## Second AKS run (2027-01-02)
+
+| Component | Version |
+|---|---|
+| Cluster | Azure Kubernetes Service, Kubernetes v1.36.6, Cilium network policies |
+| Nodes | one `Standard_D4s_v7` and one `Standard_NC24ads_A100_v4` (one NVIDIA A100 80 GB) |
+| GPU driver | 595.91.07, installed by GPU Operator v26.7.3 |
+| Amphora | images built from `main` at `b9c561b`, installed over the published v0.1.0-beta.2 |
+| vLLM, model | as above |
+
+The suite ran twice on this cluster: with the GPU time-sliced into 4 shares, then, after the GPU Operator had turned MIG on and the node had
+restarted, with seven `1g.10gb` slices. `c01`-`c10` and `c15` passed both times (`c08` in the form for AKS, see above), and with MIG also:
+
+| Check | Result | What it showed |
+|---|---|---|
+| `c11_mig_slices` | PASS | Kubernetes offered seven slices. |
+| `c12_mig_tenants` | PASS | Two `RegulatedMultiTenant` models of two tenants each saw only a slice of their own. |
+| `c13_mig_tenancy_rules` | PASS | A `TrustedMultiTenant` model was not placed beside them; a `RegulatedMultiTenant` model without a slice was refused. |
+| `c14_mig_release` | PASS | A new version took over on a slice of its own; the old one was removed. |
+
+Timings (single runs, image already on the node), time-sliced and with MIG: new serving pod to `Serving` 50-54 s and 56-58 s, pause-pool pod after the
+image swap 88 s and 99 s, release switch 50 s and 55 s, signed model files 78 s and 86 s, gated vLLM Deployment to ready 54 s and 64 s.
+
+Also run on the same cluster, outside the suite, once each:
+
+| What | Result |
+|---|---|
+| Upgrade from v0.1.0-beta.2 under traffic, with `kubectl apply --server-side --force-conflicts` | All 823 requests were answered; the model's pod was the same and had not restarted. AKS's change was gone from Amphora's webhooks ([On AKS](install.md#on-aks)). |
+| Outbound traffic from a model pod | As in the first run: blocked by Amphora's policy. |
+| Container images signed with a key (cosign v3.1.7) | An image named by tag was refused. An unsigned vLLM image and one signed with another key got no pod; the signed one served. An unsigned update was held back while the old version went on serving, and took over once it was signed. |
+| OpenID Connect tokens at the proxy (from Dex) | The tenant's token reached its model; another tenant's got `403`; no token, and a token with a wrong signature, `401`. |
+| Gateway mode with agentgateway 1.8.1 | By certificate and by token the tenant reached its model and another tenant got `403`; a caller without a certificate got no connection. All 1,230 requests were answered during two releases, one at once and one step by step. With the access check down, nothing got through. |
+| Two hours of traffic to two `RegulatedMultiTenant` models on MIG slices, with a new version every 10 minutes | All 98,193 requests were answered (about 14 per second); all 11 versions took over; no pod of Amphora restarted, and each one's memory stayed under 25 MiB. The audit record verified, and for each model it held as many requests as the traffic had sent. |
 
 ## OpenShift run (2027-01-01)
 

@@ -41,7 +41,7 @@ NODES="${AMPHORA_GPU_NODES:-1}"
 AGENT="${AMPHORA_GPU_AGENT:-}"
 REGION_B="$REGION-b" # the second node's region in c18
 
-# Images. With AMPHORA_TAG set (gpu mode; required in aks mode) the Amphora images are
+# Images. With AMPHORA_TAG set (gpu and aks mode) the Amphora images are
 # pulled from REGISTRY at TAG; otherwise they are built from this checkout.
 REGISTRY="${AMPHORA_REGISTRY:-ghcr.io/amphoralabs}"
 TAG="${AMPHORA_TAG:-}"

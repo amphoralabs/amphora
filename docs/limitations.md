@@ -11,11 +11,12 @@ What Amphora does not do, or does only partly, today.
   - k3s on two nodes with one time-sliced L4 each: the general, pod gate and three two-node checks;
   - k3s on two nodes with one NVIDIA A100 80 GB each, split into seven `1g.10gb` MIG slices: all twenty checks `c01`-`c20`;
   - k3s on one node with two A100: the five checks for several GPUs (`c21`-`c25`), with the general, pod gate and MIG checks;
-  - Azure Kubernetes Service, time-sliced: the general and pod gate checks on one A100 node (without moving a node out of
-    its region, which AKS does not allow), and the three checks for three nodes (`c26`-`c28`) on three.
+  - Azure Kubernetes Service: the general and pod gate checks on one A100 node, time-sliced and split into seven `1g.10gb` MIG
+    slices (without moving a node out of its region, which AKS does not allow), the four MIG checks there, and the three checks
+    for three nodes (`c26`-`c28`) on three time-sliced nodes.
 
   On OpenShift a [shorter set of checks](gpu-validation.md#openshift-run-2027-01-01) passed on one A100, not the suite. Not
-  validated: MIG on managed Kubernetes, other managed Kubernetes services, more than three GPU nodes, more than two GPUs
+  validated: MIG on several nodes of a managed Kubernetes service, other managed Kubernetes services, more than three GPU nodes, more than two GPUs
   in a node, several nodes with several GPUs each, and other GPUs. The H100 is split into slices the same way as the
   A100, but Amphora has not been run on one. Other model servers and models have had at most a short test outside the
   suite. The CI e2e uses a stub model server and maps the `nvidia` RuntimeClass to `runc`.
@@ -24,11 +25,11 @@ What Amphora does not do, or does only partly, today.
   - keyless container image signatures (signatures made with a key are tested on a cluster);
   - model files signed with a certificate (also covered by the GPU validation suite) or keylessly;
   - the refusal of model folders and settings that run code;
-  - OpenID Connect tokens at the proxy (at a gateway, CI tests them on a cluster);
+  - OpenID Connect tokens at the proxy (at a gateway, CI tests them on a cluster), also run by hand on a GPU cluster;
   - the audit record in Azure Blob Storage, also run by hand on a GPU cluster.
 
   The GPU validation suite leaves out container image signatures and the policies that block outbound traffic. CI tests
-  both on kind; the policies were also tried by hand on AKS and OpenShift with a GPU.
+  both on kind; both were also tried by hand on AKS with a GPU, and the policies on OpenShift.
 - **In v0.1.0-beta.2 and earlier, a model whose GPU count is a plain number never starts.** Write it in quotes:
   `nvidia.com/gpu: "1"`, not `nvidia.com/gpu: 1`. Releases after v0.1.0-beta.2 accept both.
 - **On AKS, v0.1.0-beta.2 and earlier need `--force-conflicts` for every Helm 4 upgrade, and do not check namespaces with
@@ -178,8 +179,10 @@ What Amphora does not do, or does only partly, today.
   [#205](https://github.com/amphoralabs/amphora/pull/205) and
   [#225](https://github.com/amphoralabs/amphora/pull/225), which changed how a release switches traffic, were
   merged; the check added since, that every request is answered while a new version takes over, has not run
-  on a GPU. The version meant to fail was still a stand-in server, and whether the model server receives the
-  caller's token was not checked. agentgateway on a GPU and other gateways are untested.
+  on a GPU with Istio. The version meant to fail was still a stand-in server, and whether the model server receives the
+  caller's token was not checked. With agentgateway, access by certificate and by token and two releases under traffic passed once
+  with vLLM on one A100 ([AKS run](gpu-validation.md#second-aks-run-2027-01-02)): all 1,230 requests were answered, at a far lower rate than
+  in kind. Other gateways are untested.
 - **No scale-to-zero.** A deployed model keeps its pod (and GPU) until it is deleted. The proxy never
   calls the controller; it only watches `ModelDeployment` status, so there is no wakeup channel to
   attack ([#30](https://github.com/amphoralabs/amphora/issues/30)).
