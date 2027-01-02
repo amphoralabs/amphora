@@ -251,7 +251,7 @@ What Amphora does not do, or does only partly, today.
   mode too. Further requests get `503` with `Retry-After`, recorded as `overloaded`. While more than 2,000 client connections
   are open, each is closed after its next answer; beyond 2,100, callers wait to be accepted. **Callers that have not identified
   themselves take up connections too:** one that holds all 2,100 keeps others waiting and the proxy's readiness check from getting
-  through, but does not get the proxy restarted (the liveness check has its own port, 8082). Limit who can reach the proxy. For more, add replicas or raise both settings together. `make test-stress` loads the proxy's image
+  through, but does not get the proxy restarted (the liveness check has its own port, 8082). Limit who can reach the proxy. For more, add replicas, or raise `-max-connections` and the memory limit together. `make test-stress` loads the proxy's image
   beyond this; it does not cover HTTP/2, caller tokens, TLS to the model pods, gateway mode, a real network, or huge headers
   while the audit queue is full. In v0.1.0-beta.2 and earlier
   there is no such limit: about 2,000 callers at once made a proxy with its default memory limit run out of memory and restart, and a
