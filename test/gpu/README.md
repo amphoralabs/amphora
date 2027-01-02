@@ -81,6 +81,7 @@ whole GPUs `c01`-`c10`, `c15` and `c21`-`c24`, time-sliced `c21`, `c23` and `c24
 
 On Azure Kubernetes Service 1.36 (2027-01-01, v0.1.0-beta.2 images, time-sliced): `c01`-`c10` and `c15` PASS with one A100 node, `c26`-`c28`
 and `c10` with three.
+On 2027-01-02, with images built from `main`, on one A100 node: `c01`-`c10` and `c15` PASS time-sliced, and with `c11`-`c14` on MIG slices.
 
 Versions, timings and a sample audit report: [docs/gpu-validation.md](../../docs/gpu-validation.md).
 

@@ -179,7 +179,7 @@ What Amphora does not do, or does only partly, today.
   [#205](https://github.com/amphoralabs/amphora/pull/205) and
   [#225](https://github.com/amphoralabs/amphora/pull/225), which changed how a release switches traffic, were
   merged; the check added since, that every request is answered while a new version takes over, has not run
-  on a GPU. The version meant to fail was still a stand-in server, and whether the model server receives the
+  on a GPU with Istio. The version meant to fail was still a stand-in server, and whether the model server receives the
   caller's token was not checked. With agentgateway, access by certificate and by token and two releases under traffic passed once
   with vLLM on one A100 ([AKS run](gpu-validation.md#second-aks-run-2027-01-02)): all 1,230 requests were answered, at a far lower rate than
   in kind. Other gateways are untested.
