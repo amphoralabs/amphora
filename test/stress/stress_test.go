@@ -115,7 +115,7 @@ func newBed(t *testing.T, upstream string) *bed {
 	dir := t.TempDir()
 
 	s3 := "127.0.0.1:" + strconv.Itoa(freePort(t))
-	b.minioID = docker(t, "run", "-d", "--network=host",
+	b.minioID = docker(t, "run", "-d", "--quiet", "--network=host",
 		"-e", "MINIO_ROOT_USER="+s3User, "-e", "MINIO_ROOT_PASSWORD="+s3Pass,
 		minioImage, "server", "--address", s3, "/data")
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", b.minioID).Run() })
@@ -161,7 +161,7 @@ func newBed(t *testing.T, upstream string) *bed {
 	health := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	b.healthURL = "https://" + health + "/healthz"
 	mem := strconv.Itoa(memoryLimit)
-	b.proxyID = docker(t, "run", "-d", "--network=host", "--read-only",
+	b.proxyID = docker(t, "run", "-d", "--quiet", "--network=host", "--read-only",
 		"--cpus="+cpuLimit, "--memory="+mem, "--memory-swap="+mem,
 		"-v", dir+":/pki:ro", "-e", "AWS_ACCESS_KEY_ID="+s3User, "-e", "AWS_SECRET_ACCESS_KEY="+s3Pass, image,
 		"-addr="+addr, "-health-addr="+health, "-enable-admin-endpoints",
