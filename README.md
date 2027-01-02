@@ -28,9 +28,9 @@ See it yourself on a laptop with no GPU (Docker, `kubectl`, `git`, `curl` and `m
 > CI runs each of the five checks and the audit record end to end on a real Kubernetes cluster with a stub model server;
 > some parts, such as keyless signatures, are tested there [without a cluster](docs/limitations.md). The [GPU validation suite](docs/gpu-validation.md) has passed
 > with vLLM on one NVIDIA L4 (time-sliced), on one NVIDIA RTX PRO 6000 and one NVIDIA A100 split into MIG slices, on one
-> machine with two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with up to
-> three A100 nodes (without MIG). It does not cover image signatures or the block on outbound traffic. Outside the suite, a shorter set of checks passed
-> on OpenShift 4.22 with one A100. Amphora has not had an independent security review, and larger clusters and other GPUs
+> machine with two A100, on two-node clusters with one L4 or one A100 per node, and on Azure Kubernetes Service with one
+> A100 node (time-sliced and MIG) and three (time-sliced). It does not cover image signatures or the block on outbound traffic; both were checked outside the suite on
+> Azure Kubernetes Service. Also outside it, a shorter set of checks passed on OpenShift 4.22 with one A100. Amphora has not had an independent security review, and larger clusters and other GPUs
 > are not validated: try it on a non-critical cluster first. See [known limitations](docs/limitations.md).
 
 ## The five checks
@@ -61,7 +61,7 @@ If you already route requests through an Envoy-based inference gateway, Amphora 
 instead of its own proxy: it answers the gateway's access check for every request, the gateway reaches
 only the versions that passed the release checks, and a gradual rollout is judged on the requests that
 reached the new version. Manifests ship for Istio and agentgateway; both are tested in CI on kind with a
-stub model. With Istio, nearly all of those checks also [passed once](docs/gpu-validation.md) with vLLM on an NVIDIA A100; agentgateway has not run on a GPU. See [behind an inference gateway](docs/security-controls.md#behind-an-inference-gateway-opt-in).
+stub model. Most of those checks also [passed once](docs/gpu-validation.md) with vLLM on an NVIDIA A100, with each of the two gateways. See [behind an inference gateway](docs/security-controls.md#behind-an-inference-gateway-opt-in).
 
 **What it is not:** a model server (it runs yours), a prompt or response filter (it never reads request
 content), or an autoscaler (a deployed model keeps its GPU until it is removed).

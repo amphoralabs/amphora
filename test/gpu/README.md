@@ -216,7 +216,7 @@ Without `AMPHORA_TAG` the Amphora images are built on your machine (Docker) from
 pushed to a registry. The manifests always come from this checkout.
 
 With `AMPHORA_GPU_MIG=true`, `run` has the GPU Operator turn MIG mode on, which restarts the GPU node. It also works on a cluster that
-ran without MIG; turn it on last, as the scripts do not turn it off again. MIG on AKS has run in a rehearsal on kind only, without a GPU:
+ran without MIG; turn it on last, as the scripts do not turn it off again. It [has run](../../docs/gpu-validation.md#second-aks-run-2027-01-02) on one A100 node:
 
 ```bash
 AMPHORA_GPU_MIG=true test/gpu/aks.sh run
